@@ -1,0 +1,27 @@
+# Base de données du projet : PostgreSQL 16 + TimescaleDB.
+#   docker compose up -d      démarre la base (le schéma est appliqué au 1er démarrage)
+#   docker compose down       arrête (les données sont conservées)
+#   docker compose down -v    arrête ET efface les données (le schéma sera réappliqué)
+services:
+  db:
+    image: timescale/timescaledb:latest-pg16
+    container_name: flowmon-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: flowmon
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-flowmon}
+      POSTGRES_DB: flowmon
+    ports:
+      - "127.0.0.1:5432:5432"      # accessible uniquement depuis ta machine
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # Les scripts de ce dossier ne s'exécutent qu'au PREMIER démarrage d'un volume vide.
+      - ./db/schema.sql:/docker-entrypoint-initdb.d/10-schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U flowmon -d flowmon"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  pgdata:

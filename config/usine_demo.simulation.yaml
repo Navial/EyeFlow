@@ -1,0 +1,62 @@
+# Paramètres du SIMULATEUR de l'usine démo (outil de POC uniquement : il disparaît
+# quand les vrais capteurs sont branchés). Séparé de usine_demo.yaml, qui décrit
+# l'usine et resterait inchangé chez un vrai client.
+#
+# Le modèle est piloté par l'activité des deux machines de production : leurs
+# besoins en vapeur, air, eau et électricité déterminent ceux des utilités
+# (chaudière, compresseur, osmoseur, adoucisseur), donc ce que le réseau fournit.
+# Toutes les valeurs sont des ordres de grandeur d'exemple.
+
+seed: 42                       # même graine = mêmes mesures (reproductible)
+
+# Jours fermés (jours fériés...) : aucune production
+closed_dates: [2026-11-11, 2026-12-25, 2027-01-01]
+
+# Horaires de production (heures locales, [début, fin[)
+schedules:
+  formeuse:    { weekdays: [[6, 22]], saturday: [[6, 14]], sunday: [] }
+  premousseur: { weekdays: [[5, 21]], saturday: [[5, 13]], sunday: [] }
+
+# Besoins à pleine charge, par heure
+machines:
+  formeuse:
+    load_mean: 0.85            # taux de charge moyen pendant les horaires
+    load_std: 0.07
+    elec_idle: 6.0             # kWh/h à vide
+    elec_full: 45.0            # kWh/h à pleine charge
+    vapeur_full: 400.0         # kg/h
+    air_full: 230.0            # m3/h (compresseur de 37 kW : ~310 m3/h max à 8,4 m3/kWh)
+    circuit_full: 3.0          # m3/h d'eau douce échangée avec le radiateur
+  premousseur:
+    load_mean: 0.80
+    load_std: 0.08
+    elec_idle: 1.5
+    elec_full: 12.0
+    vapeur_full: 150.0
+
+utilities:
+  circuit_loss: 0.03           # part de l'eau du circuit radiateur/formeuse perdue à chaque passage
+  boiler:
+    steam_kg_per_litre: 11.2   # rendement réel (le nominal du YAML d'usine est 12)
+    standby_litre_per_h: 1.5   # maintien en pression, même sans demande de vapeur
+    elec_base: 3.0             # kWh/h (brûleur, pompes)
+    elec_per_kg: 0.004
+    feedwater_factor: 1.05     # m3 d'eau osmosée par m3 de vapeur produite
+  compressor:
+    air_m3_per_kwh: 8.4        # rendement réel (le nominal du YAML d'usine est 9)
+    elec_idle: 2.0
+    leak_m3_per_h: 30.0        # fuites du réseau d'air, présentes 24 h/24
+    leak_growth_per_month: 0.03   # les fuites augmentent de 3 % par mois depuis drift_epoch
+    drift_epoch: 2026-01-01
+  osmosis:
+    recovery: 0.73             # m3 d'eau osmosée par m3 d'eau adoucie (le nominal est 0,75)
+    elec_per_m3: 0.8
+    elec_idle: 0.2
+  softener:
+    regen_fraction: 0.05       # eau de régénération rejetée par m3 d'eau adoucie produite
+
+solar:
+  kwp: 99.0                    # puissance crête
+  performance_ratio: 0.82
+
+noise: 0.04                    # bruit de mesure relatif

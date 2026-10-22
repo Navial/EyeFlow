@@ -1,0 +1,220 @@
+# =====================================================================
+# Fixolite — Configuration d'une usine FICTIVE (démo / POC)
+#
+# Ce fichier décrit TOUTE l'usine. Ajouter une machine = ajouter une entrée
+# dans `entities` et ses flèches dans `flows`. Retirer une machine = la
+# retirer ici (le loader la désactive, l'historique est conservé).
+# Une autre usine = un autre fichier de ce type, sans toucher au code.
+#
+# Les valeurs numériques (prix, rendements, puissances) sont des EXEMPLES.
+# Les points marqués HYPOTHÈSE sont à valider avec Fixolite.
+# =====================================================================
+
+version: 1
+
+site:
+  code: usine_demo
+  name: "Usine démo (fictive)"
+  timezone: Europe/Brussels
+  currency: EUR
+  sampling_interval_minutes: 60      # 1 mesure par heure
+
+# ---------------------------------------------------------------------
+# Ressources : unité = celle des mesures ET des tarifs. Couleur = flèches.
+# ---------------------------------------------------------------------
+resources:
+  - { code: elec,        name: "Électricité",         unit: kWh, category: energy,  color: "#F5A623" }
+  - { code: mazout,      name: "Mazout",              unit: L,   category: energy,  color: "#6D4C41" }
+  - { code: vapeur,      name: "Vapeur",              unit: kg,  category: energy,  color: "#8E44AD" }
+  - { code: chaleur,     name: "Chaleur perdue",      unit: kWh, category: energy,  color: "#E74C3C" }
+  - { code: air,         name: "Air comprimé",        unit: m3,  category: utility, color: "#27AE60" }
+  - { code: eau_brute,   name: "Eau brute (ville ou pluie)", unit: m3, category: water, color: "#1F618D" }
+  - { code: eau_douce,   name: "Eau adoucie",         unit: m3,  category: water,   color: "#3498DB" }
+  - { code: eau_osmosee, name: "Eau osmosée",         unit: m3,  category: water,   color: "#00BCD4" }
+  - { code: eau_sale,    name: "Eau sale (rejets)",   unit: m3,  category: water,   color: "#7D6608" }
+
+# ---------------------------------------------------------------------
+# Zones : hiérarchie utilisée pour les niveaux de zoom
+# (usine > zone > machine). `exterieur` = hors du périmètre de l'usine.
+# ---------------------------------------------------------------------
+zones:
+  - { code: exterieur,  name: "Extérieur (fournisseurs, environnement)" }
+  - { code: usine,      name: "Usine démo" }
+  - { code: energie,    name: "Énergie",    parent: usine }
+  - { code: utilites,   name: "Utilités",   parent: usine }
+  - { code: production, name: "Production", parent: usine }
+
+# ---------------------------------------------------------------------
+# Entités (nœuds du diagramme)
+#   kind : source | machine | distribution | sink
+#   attributes : métadonnées libres (exemples ci-dessous)
+#   display    : aide optionnelle au dessin, ex. { x: 0, y: 120 }
+#                (sans display, le diagramme se place automatiquement)
+# ---------------------------------------------------------------------
+entities:
+  # --- Sources (producteurs / fournisseurs) ---
+  - { code: reseau_elec,     name: "Réseau électrique", kind: source, type: reseau_electrique, zone: exterieur,
+      description: "Soutirage ET injection du surplus solaire" }
+  - { code: eau_ville,       name: "Eau de ville",      kind: source, type: eau,       zone: exterieur }
+  - { code: eau_pluie,       name: "Eau de pluie",      kind: source, type: eau,       zone: exterieur }
+  - { code: citerne_mazout,  name: "Citerne mazout",    kind: source, type: combustible, zone: energie }
+  - { code: panneau_solaire, name: "Panneaux solaires", kind: source, type: photovoltaique, zone: energie,
+      attributes: { puissance_crete_kwc: 99 } }
+
+  # --- Distribution ---
+  - { code: tableau_elec,    name: "Tableau électrique général", kind: distribution, type: tableau_electrique, zone: energie }
+
+  # --- Machines : utilités ---
+  - { code: chaudiere,   name: "Chaudière",   kind: machine, type: chaudiere,   zone: utilites,
+      attributes: { puissance_kw: 400, combustible: mazout } }
+  - { code: compresseur, name: "Compresseur", kind: machine, type: compresseur, zone: utilites,
+      attributes: { puissance_kw: 37 } }
+  - { code: adoucisseur, name: "Adoucisseur", kind: machine, type: adoucisseur, zone: utilites }
+  - { code: osmoseur,    name: "Osmoseur",    kind: machine, type: osmoseur,    zone: utilites }
+
+  # --- Machines : production ---
+  - { code: premousseur, name: "Prémousseur", kind: machine, type: premousseur, zone: production }
+  - { code: formeuse,    name: "Formeuse",    kind: machine, type: formeuse,    zone: production }
+  - { code: radiateur,   name: "Radiateur",   kind: machine, type: echangeur,   zone: production,
+      description: "Circuit d'eau douce en échange avec la formeuse" }
+
+  # --- Sorties du système (pertes) ---
+  - { code: egout,          name: "Égout (eau sale)",     kind: sink, type: rejet, zone: exterieur }
+  - { code: pertes_chaleur, name: "Pertes de chaleur",    kind: sink, type: perte, zone: exterieur }
+  - { code: fuites_air,     name: "Fuites d'air comprimé", kind: sink, type: perte, zone: exterieur }
+
+# ---------------------------------------------------------------------
+# Flux (flèches). Un flux = une direction + une ressource.
+#   loss: true            -> perte (la destination doit être un `sink`)
+#   mode: measured (défaut) | estimated | computed (déduit d'un bilan)
+#   code: optionnel ; par défaut  <from>><to>:<resource>
+#         (à renseigner quand un tarif ou un capteur doit le référencer)
+#   sensor: optionnel ; capteur associé (voir exemples)
+# ---------------------------------------------------------------------
+flows:
+  # --- Électricité ---
+  - { from: panneau_solaire, to: tableau_elec, resource: elec, description: "Autoconsommation solaire" }
+  - { from: panneau_solaire, to: reseau_elec,  resource: elec, code: injection_pv,
+      description: "Injection du surplus solaire sur le réseau" }
+  - from: reseau_elec
+    to: tableau_elec
+    resource: elec
+    description: "Soutirage sur le réseau"
+    sensor: { code: cpt_reseau, protocol: modbus, model: "Compteur triphasé Modbus (exemple)",
+              status: planned, connection: { host: "192.168.1.50", port: 502, unit_id: 1 } }
+  - { from: tableau_elec, to: compresseur, resource: elec }
+  - { from: tableau_elec, to: chaudiere,   resource: elec, description: "Brûleur, pompes" }       # HYPOTHÈSE
+  - { from: tableau_elec, to: osmoseur,    resource: elec, description: "Pompe haute pression" }  # HYPOTHÈSE
+  - { from: tableau_elec, to: premousseur, resource: elec }                                       # HYPOTHÈSE
+  - { from: tableau_elec, to: formeuse,    resource: elec }
+
+  # --- Mazout et vapeur ---
+  - from: citerne_mazout
+    to: chaudiere
+    resource: mazout
+    sensor: { code: debitmetre_mazout, protocol: pulse, model: "Débitmètre mazout à impulsions (exemple)",
+              status: planned }
+  - { from: chaudiere, to: formeuse,    resource: vapeur }
+  - { from: chaudiere, to: premousseur, resource: vapeur }   # HYPOTHÈSE : le prémousseur utilise la vapeur
+
+  # --- Air comprimé ---
+  - { from: compresseur, to: formeuse, resource: air }
+
+  # --- Eau : ville / pluie -> adoucisseur -> osmoseur -> chaudière ---
+  - { from: eau_ville, to: adoucisseur, resource: eau_brute }
+  - { from: eau_pluie, to: adoucisseur, resource: eau_brute }
+  - { from: adoucisseur, to: osmoseur,  resource: eau_douce }
+  - { from: adoucisseur, to: radiateur, resource: eau_douce }
+  - from: osmoseur
+    to: chaudiere
+    resource: eau_osmosee
+    sensor: { code: cpt_eau_osmosee, protocol: mbus, model: "Compteur d'eau M-Bus (exemple)", status: planned }
+
+  # --- Circuit quasi fermé radiateur <-> formeuse : DEUX flux, un par sens ---
+  - { from: radiateur, to: formeuse,  resource: eau_douce, description: "Aller" }
+  - { from: formeuse,  to: radiateur, resource: eau_douce, description: "Retour" }
+
+  # --- Pertes ---
+  - { from: adoucisseur, to: egout, resource: eau_sale, loss: true, description: "Régénération" }
+  - { from: osmoseur,    to: egout, resource: eau_sale, loss: true, description: "Rejet du concentrat" }
+  - { from: compresseur, to: fuites_air,     resource: air,     loss: true, mode: computed,
+      description: "Réseau non étanche (fonctionnement normal)" }
+  - { from: compresseur, to: pertes_chaleur, resource: chaleur, loss: true, mode: computed }
+  - { from: chaudiere,   to: pertes_chaleur, resource: chaleur, loss: true, mode: computed }
+  - { from: formeuse,    to: pertes_chaleur, resource: chaleur, loss: true, mode: computed }
+
+# ---------------------------------------------------------------------
+# Rendements nominaux : unités de sortie par unité d'entrée.
+# L'écart avec le rendement mesuré révèle les pertes cachées.
+# ---------------------------------------------------------------------
+conversions:
+  - { entity: compresseur, input: elec,      output: air,         nominal_ratio: 9.0,  note: "≈ 0,11 kWh par m³ d'air (exemple)" }
+  - { entity: chaudiere,   input: mazout,    output: vapeur,      nominal_ratio: 12.0, note: "kg de vapeur par litre de mazout (exemple)" }
+  - { entity: osmoseur,    input: eau_douce, output: eau_osmosee, nominal_ratio: 0.75, note: "75 % de récupération (exemple)" }
+
+# ---------------------------------------------------------------------
+# Tarifs (prix hors TVA, valeurs FICTIVES)
+#   Portée : resource seule = prix par défaut ; + entity = flux sortant de
+#   cette source ; + flow = ce flux précis (le plus précis l'emporte).
+#   Plages horaires en heures LOCALES (fin exclue), jours ISO 1 = lundi.
+#   valid_from / valid_to : minuit dans le fuseau du site.
+# ---------------------------------------------------------------------
+tariffs:
+  # Électricité du réseau : heures pleines / creuses (nuits + week-ends en creuses)
+  - code: elec_2026
+    resource: elec
+    valid_from: 2026-01-01
+    valid_to: 2027-01-01
+    periods:
+      - { name: HP, days: [1, 2, 3, 4, 5], hours: [7, 22],  unit_price: 0.2800 }
+      - { name: HC, days: [1, 2, 3, 4, 5], hours: [22, 24], unit_price: 0.1900 }
+      - { name: HC, days: [1, 2, 3, 4, 5], hours: [0, 7],   unit_price: 0.1900 }
+      - { name: HC, days: [6, 7],          hours: [0, 24],  unit_price: 0.1900 }
+
+  # Nouvelle grille au 1er janvier 2027 : l'historique de 2026 reste valorisé au prix de 2026
+  - code: elec_2027
+    resource: elec
+    valid_from: 2027-01-01
+    periods:
+      - { name: HP, days: [1, 2, 3, 4, 5], hours: [7, 22],  unit_price: 0.2900 }
+      - { name: HC, days: [1, 2, 3, 4, 5], hours: [22, 24], unit_price: 0.2000 }
+      - { name: HC, days: [1, 2, 3, 4, 5], hours: [0, 7],   unit_price: 0.2000 }
+      - { name: HC, days: [6, 7],          hours: [0, 24],  unit_price: 0.2000 }
+
+  # Électricité solaire : coût marginal nul (amortissement à ajouter plus tard)
+  - code: elec_solaire
+    resource: elec
+    entity: panneau_solaire
+    valid_from: 2026-01-01
+    periods:
+      - { name: unique, hours: [0, 24], unit_price: 0.0 }
+
+  # Injection du surplus : REVENU (prix fixe, exemple)
+  - code: injection_pv_2026
+    resource: elec
+    flow: injection_pv
+    is_revenue: true
+    valid_from: 2026-01-01
+    periods:
+      - { name: unique, hours: [0, 24], unit_price: 0.0600 }
+
+  - code: mazout_2026
+    resource: mazout
+    valid_from: 2026-01-01
+    periods:
+      - { name: unique, hours: [0, 24], unit_price: 0.9500 }
+
+  # Eau brute : le prix dépend de la SOURCE (tarif par entité)
+  - code: eau_ville_2026
+    resource: eau_brute
+    entity: eau_ville
+    valid_from: 2026-01-01
+    periods:
+      - { name: unique, hours: [0, 24], unit_price: 4.5000 }
+
+  - code: eau_pluie_2026
+    resource: eau_brute
+    entity: eau_pluie
+    valid_from: 2026-01-01
+    periods:
+      - { name: unique, hours: [0, 24], unit_price: 0.0 }
