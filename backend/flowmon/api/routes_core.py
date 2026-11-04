@@ -14,15 +14,17 @@ router = APIRouter(tags=["Socle"])
 def latest_complete_hour(conn):
     """Dernière heure où TOUS les flux actifs mesurés ont une mesure ; à défaut, la dernière heure mesurée.
 
-    Un flux encore sans aucune mesure récente (machine ajoutée depuis l'interface, capteur pas encore posé) ne compte pas."""
-    last = conn.execute("SELECT max(ts) AS ts FROM measurement").fetchone()["ts"]
+    Un flux encore sans aucune mesure récente (machine ajoutée depuis l'interface, capteur pas encore posé) ne compte pas.
+    Les mesures déduites (origin 'computed' : livraison de la citerne, qui n'existe qu'aux heures de plein) ne comptent pas non plus :
+    sinon « l'instant présent » resterait bloqué sur le dernier plein."""
+    last = conn.execute("SELECT max(ts) AS ts FROM measurement WHERE origin <> 'computed'").fetchone()["ts"]
     if last is None:
         return None
     row = conn.execute(
         """SELECT m.ts FROM measurement m JOIN flow f USING (flow_id)
-           WHERE f.active AND m.ts >= %s
+           WHERE f.active AND m.origin <> 'computed' AND m.ts >= %s
            GROUP BY m.ts HAVING count(*) = (SELECT count(DISTINCT m2.flow_id) FROM measurement m2 JOIN flow f2 USING (flow_id)
-                                            WHERE f2.active AND m2.ts >= %s)
+                                            WHERE f2.active AND m2.origin <> 'computed' AND m2.ts >= %s)
            ORDER BY m.ts DESC LIMIT 1""", (last - 48 * HOUR, last - 48 * HOUR)).fetchone()
     return row["ts"] if row else last
 

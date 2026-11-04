@@ -132,6 +132,25 @@ def test_graph_default_is_last_complete_hour_with_all_flows(client):
     assert {r["code"] for r in g["resources"]} >= {"elec", "vapeur", "polystyrene_preexpanse"}
 
 
+def test_live_hour_is_not_stuck_on_the_last_refill_when_the_tank_delivery_has_a_computed_measurement(client):
+    """Régression (vu en ligne) : le flux de livraison de la citerne n'a de mesure (déduite) qu'aux heures de plein ; il ne doit pas
+    empêcher « l'instant présent » d'être la dernière heure mesurée."""
+    from psycopg.rows import dict_row
+    from flowmon.api.routes_core import latest_complete_hour
+    with psycopg.connect(URL, autocommit=True, row_factory=dict_row) as conn:
+        end = conn.execute("SELECT max(ts) AS ts FROM measurement WHERE origin <> 'computed'").fetchone()["ts"]
+        flow = conn.execute("SELECT flow_id FROM flow WHERE code = 'fournisseur_mazout>citerne_mazout:mazout'").fetchone()["flow_id"]
+        early = end - dt.timedelta(hours=5)                                      # un plein dans les 48 dernières heures
+        had = conn.execute("SELECT 1 FROM measurement WHERE flow_id = %s AND ts = %s", (flow, early)).fetchone()
+        conn.execute("""INSERT INTO measurement (ts, flow_id, quantity, origin) VALUES (%s, %s, 1000, 'computed')
+                        ON CONFLICT (flow_id, ts) DO NOTHING""", (early, flow))
+        try:
+            assert latest_complete_hour(conn) == end
+        finally:
+            if not had:
+                conn.execute("DELETE FROM measurement WHERE flow_id = %s AND ts = %s", (flow, early))
+
+
 def test_graph_values_only_the_resources_marked_for_euros(client):
     g = j(client, "/graph?at=2026-10-21T10:00")          # mardi 10 h : heures pleines
     assert g["currency"] == "EUR"
