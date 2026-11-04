@@ -3,7 +3,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { useGraph, useResources, useSite, useTree } from './api/queries'
 import { AuthGate } from './auth/AuthGate'
 import { useAuth, useCan } from './auth/AuthContext'
-import { canEditConfig } from './auth/model'
+import { canEditConfig, canSeeCosts } from './auth/model'
 import { UserMenu } from './auth/UserMenu'
 import { Brand, BrandMark } from './components/Brand'
 import { Icon } from './components/Icon'
@@ -18,6 +18,7 @@ import { AddMenu } from './features/edit/AddMenu'
 import { EditProvider } from './features/edit/EditContext'
 import { usePendingCount } from './features/admin/hooks'
 import { FactoryView } from './features/factory/FactoryView'
+import { RefillPrompt } from './features/refills/RefillPrompt'
 import { LanguageSwitch, RichText, useT } from './i18n'
 import { CostsView } from './features/costs/CostsView'
 import { LayersView } from './features/layers/LayersView'
@@ -69,6 +70,8 @@ function Workspace() {
   const pending = usePendingCount(canAdmin)
   // Ajout / modification de zones, ressources et machines : permission `config.edit` et API qui connaît le fichier d'usine.
   const canEdit = canEditConfig(useAuth().state) && siteQ.data?.editing?.enabled === true
+  // Euros, tarifs et écran Coûts : permission `finance.read` (l'ouvrier ne les voit pas ; le serveur les lui refuse de toute façon).
+  const costsAllowed = canSeeCosts(useAuth().state)
   // Téléphone : le menu (écrans, filtres, heure) est rangé par défaut derrière une barre très fine. Sur grand écran il reste affiché.
   const [menuOpen, setMenuOpen] = useState(false)
   useEffect(() => setMenuOpen(false), [route.name])
@@ -145,7 +148,7 @@ function Workspace() {
           <nav className="tabs" aria-label={t('nav.screens')}>
             <a href="#/usine" aria-current={route.name === 'usine' ? 'page' : undefined}>{t('nav.factory')}</a>
             <a href="#/couches" aria-current={route.name === 'couches' ? 'page' : undefined}>{t('nav.layers')}</a>
-            <a href="#/couts" aria-current={route.name === 'couts' ? 'page' : undefined}>{t('nav.costs')}</a>
+            {costsAllowed && <a href="#/couts" aria-current={route.name === 'couts' ? 'page' : undefined}>{t('nav.costs')}</a>}
             {canAdmin && (
               <a href="#/admin" aria-current={adminRoute ? 'page' : undefined}>{t('nav.admin')}<PendingBadge n={pending} /></a>
             )}
@@ -186,10 +189,13 @@ function Workspace() {
           route.name === 'usine'
             ? <FactoryView site={site} onOpenLayers={(target) => navigate('couches', target)} />
             : route.name === 'couts'
-            ? <CostsView site={site} />
+            ? (costsAllowed
+              ? <CostsView site={site} />
+              : <Message title={t('costs.denied.title')}>{t('costs.denied.text')}</Message>)
             : <LayersView site={site} tree={tree} initialResource={route.params.get('resource') ?? undefined} initialEntity={route.params.get('entity') ?? undefined} />
         ) : null}
         {graphQ.isFetching && route.name === 'usine' && <span className="busy" aria-hidden="true" />}
+        {route.name === 'usine' && <RefillPrompt timezone={timezone} />}
       </main>
     </div>
   )

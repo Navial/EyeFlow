@@ -25,6 +25,7 @@ from flowmon.config import read_config  # noqa: E402
 from flowmon.loader import apply_config, apply_migrations  # noqa: E402
 from flowmon.simulator import (generate, generate_prices, load_sim_config, refresh_daily_aggregate,  # noqa: E402
                                write_measurements, write_prices)
+from flowmon.tank_sim import advance_tanks  # noqa: E402
 
 URL = os.environ.get("TEST_DATABASE_URL")
 pytestmark = pytest.mark.skipif(not URL, reason="TEST_DATABASE_URL non défini (base de test PostgreSQL requise)")
@@ -33,7 +34,7 @@ ROOT = Path(__file__).resolve().parents[2]
 TZ_START = dt.datetime(2026, 10, 11, 22, tzinfo=dt.timezone.utc)      # lundi 12 octobre 00:00 local
 TZ_END = dt.datetime(2026, 10, 25, 23, tzinfo=dt.timezone.utc)        # lundi 26 octobre 00:00 local (heure d'hiver : 25 h le dimanche 25)
 WEEK = "from=2026-10-19&to=2026-10-26"
-TABLES = ("measurement price_hourly sensor conversion tariff_period tariff flow entity zone price_series resource site "
+TABLES = ("storage_refill storage_reading measurement price_hourly sensor conversion tariff_period tariff flow entity zone price_series resource site "
           "config_load app_session app_user")
 TEST_ADMIN = ("api-tests@example.test", "api-tests-password")       # compte admin créé par la fixture : les routes de données exigent une session
 
@@ -53,6 +54,8 @@ def client():
         ts, series = generate(cfg, sim, TZ_START, TZ_END)
         write_measurements(conn, ts, series)
         write_prices(conn, ts, generate_prices(cfg, sim, TZ_START, TZ_END)[1])
+        with conn.transaction():
+            advance_tanks(conn, cfg, sim)                        # niveau de la citerne et pleins détectés (à chiffrer)
         refresh_daily_aggregate(conn)
     # Authentification ACTIVE (explicite, quelle que soit FLOWMON_AUTH du shell) : toutes les routes ci-dessous sont
     # appelées avec le cookie de session d'un admin, comme le fera l'interface.
@@ -76,7 +79,7 @@ def j(client, url, status=200):
 def test_health_and_site(client):
     assert j(client, "/health")["status"] == "ok"
     site = j(client, "/site")
-    assert site["counts"] == {"entities": 20, "flows": 33, "zones": 5, "resources": 12}
+    assert site["counts"] == {"entities": 21, "flows": 34, "zones": 5, "resources": 12}
     assert site["measurements"]["current_hour"] == "2026-10-25T23:00:00+01:00"
     assert site["measurements"]["end_exclusive"] == "2026-10-26T00:00:00+01:00"
     assert site["prices"][0]["series"] == "spot_be"
@@ -94,7 +97,7 @@ def test_tree_contains_every_entity_once_in_its_zone(client):
             else:
                 walk(child, trail + [node["code"]])
     walk(tree, [])
-    assert len(leaves) == 20 and len(set(leaves)) == 20
+    assert len(leaves) == 21 and len(set(leaves)) == 21
     assert path["compresseur"][-2:] == ["usine", "utilites"] or path["compresseur"][-1] == "utilites"
     assert path["formeuse"][-1] == "production"
 
@@ -105,7 +108,7 @@ def test_tree_contains_every_entity_once_in_its_zone(client):
 
 
 def test_entities_filters_and_detail(client):
-    assert [e["code"] for e in j(client, "/entities?kind=storage")] == ["silo_pse"]
+    assert [e["code"] for e in j(client, "/entities?kind=storage")] == ["citerne_mazout", "silo_pse"]
     assert "formeuse" in {e["code"] for e in j(client, "/entities?zone=production")}
     assert "formeuse" in {e["code"] for e in j(client, "/entities?zone=usine")}            # sous-zones incluses
     prem = j(client, "/entities/premousseur")
@@ -119,10 +122,13 @@ def test_entities_filters_and_detail(client):
 # --------------------------------------------------------------------- vue d'usine
 def test_graph_default_is_last_complete_hour_with_all_flows(client):
     g = j(client, "/graph")
-    assert g["at"] == "2026-10-25T23:00:00+01:00" and len(g["nodes"]) == 20 and len(g["edges"]) == 33
+    assert g["at"] == "2026-10-25T23:00:00+01:00" and len(g["nodes"]) == 21 and len(g["edges"]) == 34
     assert all(e["quantity"] is not None for e in g["edges"])
     silo = next(n for n in g["nodes"] if n["code"] == "silo_pse")
-    assert silo["storage"][0]["capacity"] == 8000
+    assert silo["storage"][0]["capacity"] == 8000 and silo["storage"][0]["measured"] is False
+    tank = next(n for n in g["nodes"] if n["code"] == "citerne_mazout")           # niveau relevé par le capteur de la citerne
+    assert tank["kind"] == "storage" and tank["storage"][0]["measured"] is True and tank["storage"][0]["capacity"] == 10000
+    assert 0 < tank["storage"][0]["level"] < 10000
     assert {r["code"] for r in g["resources"]} >= {"elec", "vapeur", "polystyrene_preexpanse"}
 
 
@@ -130,9 +136,9 @@ def test_graph_values_only_the_resources_marked_for_euros(client):
     g = j(client, "/graph?at=2026-10-21T10:00")          # mardi 10 h : heures pleines
     assert g["currency"] == "EUR"
     res = {r["code"]: r for r in g["resources"]}
-    assert res["elec"]["valuation"] == "tariff" and res["elec"]["icon"] == "zap" and res["mazout"]["valuation"] is None
+    assert res["elec"]["valuation"] == "tariff" and res["elec"]["icon"] == "zap" and res["mazout"]["valuation"] == "tariff"
     for e in g["edges"]:
-        if e["resource"] == "elec":
+        if e["resource"] == "elec" or e["code"] == "citerne_mazout>chaudiere:mazout":      # le mazout est valorisé à la sortie de la citerne
             assert e["unit_price"] is not None and e["cost"] is not None
         else:
             assert e["unit_price"] is None and e["cost"] is None
@@ -148,7 +154,7 @@ def test_graph_values_only_the_resources_marked_for_euros(client):
 def test_resources_expose_icon_and_valuation(client):
     rows = j(client, "/resources")
     assert all(r["icon"] for r in rows)
-    assert {r["code"] for r in rows if r["valuation"]} == {"elec"}
+    assert {r["code"] for r in rows if r["valuation"]} == {"elec", "mazout"}
 
 
 def test_graph_gain_of_solar_is_avoided_purchase_plus_injection_revenue(client):
@@ -224,8 +230,8 @@ def test_entity_flows_agree_with_balance_and_costs(client):
         assert mine[("in", line["resource"])] == pytest.approx(line["total"])
     for line in bal["outputs"] + bal["losses"]:
         assert mine[("out", line["resource"])] == pytest.approx(line["total"])
-    # euros : seulement l'électricité (ressource valorisée par tarif), égaux au coût de ce que la machine consomme
-    assert {r["resource"] for r in rows if r["cost"] is not None} == {"elec"}
+    # euros : électricité et mazout (ressources valorisées par tarif), égaux au coût de ce que la machine consomme
+    assert {r["resource"] for r in rows if r["cost"] is not None} == {"elec", "mazout"}
     by_entity = {(r["entity"], r["resource"]): r for r in j(client, f"/costs/by-entity?{WEEK}")["rows"]}
     elec = next(r for r in rows if r["resource"] == "elec")
     assert elec["cost"] == pytest.approx(by_entity[("chaudiere", "elec")]["cost"])
@@ -371,7 +377,8 @@ def test_bill_and_scenarios(client):
     actual = j(client, f"/costs/bill?{WEEK}")
     dynamic = j(client, f"/costs/bill?{WEEK}&scenario=contrat_dynamique")
     by_res = {r["resource"]: r for r in actual["rows"]}
-    assert by_res["elec"]["cost"] > 0 and by_res["mazout"]["cost"] > 0
+    assert by_res["elec"]["cost"] > 0
+    assert "mazout" not in by_res                                  # le mazout s'achète à la livraison (16 octobre), pas cette semaine-là
     assert actual["meta"]["net_total"] == pytest.approx(sum(r["cost"] for r in actual["rows"] if r["cost"] is not None))
     assert dynamic["meta"]["net_total"] != actual["meta"]["net_total"]
     cmp_ = j(client, f"/costs/compare?{WEEK}")
@@ -460,7 +467,7 @@ def test_tree_nodes_carry_names(client):
         for c in node.get("children", []):
             walk(c)
     walk(tree)
-    assert len(seen) == 1 + 5 + 20 and all(set(n["names"]) == LANGS for n in seen)
+    assert len(seen) == 1 + 5 + 21 and all(set(n["names"]) == LANGS for n in seen)
     chaudiere = next(n for n in seen if n["code"] == "chaudiere")
     assert chaudiere["name"] == "Boiler" and chaudiere["names"]["it"] == "Caldaia"
 
@@ -472,10 +479,10 @@ def test_graph_nodes_edges_resources_and_zones_carry_names(client):
     formeuse = next(n for n in g["nodes"] if n["code"] == "formeuse")
     assert formeuse["name"] == "Moulding machine" and formeuse["names"] == {
         "en": "Moulding machine", "fr": "Formeuse", "it": "Stampatrice"}
-    # les flux de la démo n'ont pas de nom, mais 16 ont une description traduite
+    # les flux de la démo n'ont pas de nom, mais 17 ont une description traduite
     assert all(e["names"] is None and e["name"] is None for e in g["edges"])
     described = [e for e in g["edges"] if e["descriptions"]]
-    assert len(described) == 16 and all(set(e["descriptions"]) == LANGS for e in described)
+    assert len(described) == 17 and all(set(e["descriptions"]) == LANGS for e in described)
     retour = next(e for e in g["edges"] if e["code"] == "formeuse>radiateur:eau_douce")
     assert retour["description"] == "Return" and retour["descriptions"]["it"] == "Ritorno"
     assert next(e for e in g["edges"] if e["code"] == "tableau_elec>formeuse:elec")["descriptions"] is None
@@ -564,3 +571,151 @@ def test_migration_003_adds_the_columns_to_an_existing_database(client):
         assert conn.execute("SELECT count(*) FROM information_schema.columns WHERE table_name = 'flow' "
                             "AND column_name = 'description_i18n'").fetchone()[0] == 1
     assert next(r for r in j(client, "/resources") if r["code"] == "mazout")["names"]["it"] == "Olio combustibile"
+
+
+# --------------------------------------------------------------------- droit « coûts » (l'ouvrier ne voit aucun euro)
+def _browser_as(client, role):
+    """Un autre navigateur connecté avec un compte du rôle donné (le client du module est celui de l'admin)."""
+    email = f"{role}-costs@example.test"
+    with psycopg.connect(URL, autocommit=True) as conn:
+        if conn.execute("SELECT 1 FROM app_user WHERE email = %s", (email,)).fetchone() is None:      # le client du module sert à plusieurs tests
+            create_user(conn, email=email, password="costs-password-1", display_name=role, role=role, status="active")
+    c = TestClient(client.app)
+    assert c.post("/api/v1/auth/login", json={"email": email, "password": "costs-password-1"}).status_code == 200
+    return c
+
+
+COST_ROUTES = ["/costs/bill?from=2026-10-19&to=2026-10-26", "/costs/by-entity?from=2026-10-19&to=2026-10-26",
+               "/costs/compare?from=2026-10-19&to=2026-10-26", "/costs/scenarios", "/tariffs", "/tariffs/effective?flow=reseau_elec>tableau_elec:elec&at=2026-10-19T10:00", "/prices"]
+
+
+def _all_keys(node, out=None):
+    out = set() if out is None else out
+    if isinstance(node, dict):
+        for k, v in node.items():
+            out.add(k)
+            _all_keys(v, out)
+    elif isinstance(node, list):
+        for v in node:
+            _all_keys(v, out)
+    return out
+
+
+def test_ouvrier_has_no_access_to_costs_but_viewer_and_manager_do(client):
+    ouvrier = _browser_as(client, "ouvrier")
+    for url in COST_ROUTES:
+        r = ouvrier.get("/api/v1" + url)
+        assert r.status_code == 403 and r.json()["code"] == "forbidden", url
+    for role in ("viewer", "manager"):
+        other = _browser_as(client, role)
+        for url in COST_ROUTES:
+            assert other.get("/api/v1" + url).status_code == 200, (role, url)
+
+
+def test_ouvrier_gets_quantities_without_any_euro(client):
+    ouvrier = _browser_as(client, "ouvrier")
+    forbidden = {"cost", "unit_price", "price_period", "gain", "unit_price_avg", "uncosted_hours", "input_costs", "input_cost_total"}
+    for url in ("/graph?at=2026-10-22T13:00", "/graph?at=2026-10-22T13:00&level=zones", "/entities/chaudiere/flows?from=2026-10-19&to=2026-10-26",
+                "/entities/tableau_elec/balance?from=2026-10-19&to=2026-10-26", "/losses?from=2026-10-19&to=2026-10-26", "/resources", "/site"):
+        body = j(ouvrier, url)
+        assert not (_all_keys(body) & forbidden), (url, _all_keys(body) & forbidden)
+    assert all(r["valuation"] is None for r in j(ouvrier, "/resources"))               # pas de mode euros proposé
+    assert j(ouvrier, "/site")["prices"] == []
+    graph = j(ouvrier, "/graph?at=2026-10-22T13:00")
+    assert any(e["quantity"] for e in graph["edges"])                                   # les quantités, elles, sont là
+    for url in ("/entities/chaudiere/flows", "/losses"):                                  # CSV : plus de colonne d'euros
+        text = get(ouvrier, f"{url}{'?' if '?' not in url else '&'}from=2026-10-19&to=2026-10-26&format=csv").text
+        header = text.lstrip("﻿").splitlines()[0].split(";")
+        assert not (set(header) & forbidden), (url, header)
+
+
+def test_euros_are_still_there_for_a_viewer(client):
+    viewer = _browser_as(client, "viewer")
+    g = j(viewer, "/graph?at=2026-10-22T13:00")
+    assert any(e.get("cost") is not None for e in g["edges"])
+    assert any(r["valuation"] == "tariff" for r in j(viewer, "/resources"))
+    assert j(viewer, "/site")["prices"]
+
+
+def test_full_config_is_reserved_to_those_who_can_edit_it(client):
+    for role in ("ouvrier", "viewer"):
+        r = _browser_as(client, role).get("/api/v1/config?full=true")
+        assert r.status_code == 403 and r.json()["code"] == "forbidden", role
+        assert "content" not in j(_browser_as(client, role), "/config")                 # la version courte reste ouverte
+    assert j(_browser_as(client, "manager"), "/config?full=true")["content"]
+    assert j(client, "/config?full=true")["content"]                                    # admin
+
+
+# --------------------------------------------------------------------- citerne de mazout : pleins détectés, prix, cohérence
+def _post(c, url, body=None):
+    return c.post("/api/v1" + url, json=body or {})
+
+
+def test_the_detected_refill_waits_for_a_price_and_only_those_who_may_can_enter_it(client):
+    rows = j(client, "/storage/refills")["rows"]
+    assert len(rows) == 1 and rows[0]["status"] == "pending" and rows[0]["entity"] == "citerne_mazout" and rows[0]["unit"] == "L"
+    assert rows[0]["t"] == "2026-10-16T08:00:00+02:00" and 3000 < rows[0]["quantity"] < 8000
+    assert rows[0]["unit_price"] is None and rows[0]["total_price"] is None and rows[0]["simulated"] is True
+    assert j(client, "/storage/refills")["meta"] == {"currency": "EUR", "pending": 1}
+    assert j(client, "/storage/refills?status=priced")["rows"] == []
+    j(client, "/storage/refills?status=nimporte", 422)
+    ouvrier, viewer, manager = (_browser_as(client, r) for r in ("ouvrier", "viewer", "manager"))
+    assert ouvrier.get("/api/v1/storage/refills").status_code == 403                    # pas d'euros pour l'ouvrier
+    assert viewer.get("/api/v1/storage/refills").status_code == 200                     # le lecteur voit...
+    refill = rows[0]["id"]
+    assert _post(viewer, f"/storage/refills/{refill}/price", {"unit_price": 1}).status_code == 403    # ...mais ne chiffre pas
+    assert _post(ouvrier, f"/storage/refills/{refill}/dismiss").status_code == 403
+    assert j(client, "/storage/refills")["meta"]["pending"] == 1                          # rien n'a bougé
+    assert _post(client, f"/storage/refills/{refill}/price", {}).status_code == 422                       # ni prix ni total
+    assert _post(client, f"/storage/refills/{refill}/price", {"unit_price": 1, "total_price": 5}).status_code == 422
+    assert _post(client, f"/storage/refills/{refill}/price", {"unit_price": -1}).status_code == 422
+    assert _post(client, f"/storage/refills/{refill}/price", {"unit_price": 1, "autre": 2}).status_code == 422
+    assert _post(client, "/storage/refills/99999/price", {"unit_price": 1}).status_code == 404
+    done = _post(manager, f"/storage/refills/{refill}/price", {"unit_price": 0.9}).json()          # le gestionnaire chiffre
+    assert done["status"] == "priced" and done["unit_price"] == 0.9 and done["total_price"] == pytest.approx(done["quantity"] * 0.9, abs=0.1)
+    assert j(client, "/storage/refills")["meta"]["pending"] == 0
+
+
+def test_a_price_given_as_a_total_is_converted_and_the_euros_follow_everywhere(client):
+    refill = j(client, "/storage/refills")["rows"][0]
+    total = round(refill["quantity"] * 1.05, 2)
+    got = _post(client, f"/storage/refills/{refill['id']}/price", {"total_price": total}).json()
+    assert got["unit_price"] == pytest.approx(total / refill["quantity"], rel=1e-3)
+    window = "from=2026-10-12&to=2026-10-26"
+    bill = {r["flow"]: r for r in j(client, f"/costs/bill?{window}&group_by=flow")["rows"]}
+    delivery = bill["fournisseur_mazout>citerne_mazout:mazout"]
+    assert delivery["cost"] == pytest.approx(refill["quantity"] * got["unit_price"], rel=1e-3) and delivery["uncosted_hours"] == 0
+    by_entity = {(r["entity"], r["resource"]): r for r in j(client, f"/costs/by-entity?{window}")["rows"]}
+    boiler = by_entity[("chaudiere", "mazout")]
+    assert boiler["cost"] > 0
+    # avant le plein, le mazout se valorise au prix du stock de départ (0,95 €/L) ; après, au prix moyen du stock
+    before = j(client, "/graph?at=2026-10-15T10:00")["edges"]
+    after = j(client, "/graph?at=2026-10-16T12:00")["edges"]
+    price = lambda edges: next(e for e in edges if e["code"] == "citerne_mazout>chaudiere:mazout")["unit_price"]
+    assert price(before) == pytest.approx(0.95)
+    assert 0.95 < price(after) < got["unit_price"] and price(after) != pytest.approx(0.95)
+    drop = next(e for e in j(client, "/graph?at=2026-10-16T08:00")["edges"] if e["code"] == "fournisseur_mazout>citerne_mazout:mazout")
+    assert drop["quantity"] == pytest.approx(refill["quantity"], abs=0.1) and drop["cost"] == pytest.approx(delivery["cost"], rel=1e-3)
+    quiet = next(e for e in j(client, "/graph?at=2026-10-20T08:00")["edges"] if e["code"] == "fournisseur_mazout>citerne_mazout:mazout")
+    assert quiet["quantity"] == 0                                                        # niveau relevé, pas de plein : 0 livré
+
+
+def test_dismissing_and_pricing_again_through_the_api(client):
+    refill = j(client, "/storage/refills")["rows"][0]
+    out = _post(client, f"/storage/refills/{refill['id']}/dismiss").json()
+    assert out["status"] == "dismissed" and out["unit_price"] is None
+    assert j(client, "/storage/refills")["meta"]["pending"] == 0
+    again = _post(client, f"/storage/refills/{refill['id']}/price", {"unit_price": 0.88}).json()                        # on peut revenir dessus
+    assert again["status"] == "priced" and again["simulated"] is False                                                 # prix saisi : plus « fictif »
+    assert _post(client, f"/storage/refills/{refill['id']}/price", {"unit_price": 0}).status_code == 422             # 0 = faute de frappe
+
+
+def test_consistency_compares_the_level_with_the_outgoing_flow_meter(client):
+    c = j(client, "/storage/citerne_mazout/consistency?from=2026-10-12&to=2026-10-26")
+    assert c["available"] is True and c["meta"]["unit"] == "L" and c["meta"]["resource"] == "mazout"
+    assert c["status"] == "ok" and abs(c["difference_pct"]) < 3 and c["hours"] > 200
+    assert c["difference"] == pytest.approx(c["level_drop"] - c["flow_out"]) and len(c["days"]) >= 10
+    assert _browser_as(client, "ouvrier").get("/api/v1/storage/citerne_mazout/consistency").status_code == 200      # pas d'euros dedans
+    assert j(client, "/storage/silo_pse/consistency?from=2026-10-12&to=2026-10-26")["available"] is False
+    j(client, "/storage/chaudiere/consistency", 422)
+    j(client, "/storage/fantome/consistency", 404)

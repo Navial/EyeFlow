@@ -215,10 +215,15 @@ def test_settings_from_env_can_switch_the_simulation_off_or_degrade_gracefully(t
     assert live.settings_from_env({"FLOWMON_LIVE_DAYS": "beaucoup"}) is None
 
 
+def sim_flows(cfg):
+    """Flux qui ont un modèle de simulation : tous sauf la livraison de mazout, déduite du niveau de la citerne (storage.py)."""
+    return [f for f in cfg["flows"] if f["to"] != "citerne_mazout"]
+
+
 # --------------------------------------------------------------------- DÉTERMINISME : heure par heure = lot
 def hourly(cfg, sim, hours):
     """Génère chaque heure séparément (comme le fait la boucle en direct) et recolle les séries."""
-    out = {f["code"]: [] for f in cfg["flows"]}
+    out = {f["code"]: [] for f in sim_flows(cfg)}
     price = []
     for ts in hours:
         _, series = generate(cfg, sim, ts, ts + HOUR)
@@ -243,7 +248,7 @@ def test_live_equals_batch_when_the_clock_comes_through_pending_hours_and_batche
     """Le chemin réel de la boucle : pending_hours -> lots de 7 jours, lots qui coupent les journées en plein milieu."""
     now = local(2026, 10, 27, 9, 30)
     hours = pending_hours(None, now, TZ, margin=S5, days=6)
-    series = {f["code"]: [] for f in cfg["flows"]}
+    series = {f["code"]: [] for f in sim_flows(cfg)}
     for batch in split_batches(hours, 50):                                    # 50 h : coupe au milieu des jours
         ts, part = generate(cfg, sim, batch[0], batch[-1] + HOUR)
         assert ts == batch

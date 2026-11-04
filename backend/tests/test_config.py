@@ -24,8 +24,8 @@ def has(errors, text):
 def test_demo_config_is_valid():
     cfg = read_config(DEMO)
     assert len(cfg["resources"]) == 12
-    assert len(cfg["entities"]) == 20
-    assert len(cfg["flows"]) == 33
+    assert len(cfg["entities"]) == 21
+    assert len(cfg["flows"]) == 34
     assert len(cfg["price_series"]) == 1
     assert len(cfg["_sha256"]) == 64
     assert cfg["_warnings"] == []
@@ -154,7 +154,7 @@ def dynamic_tariff(raw):
 
 def test_storage_is_a_valid_entity_kind():
     cfg = read_config(DEMO)
-    assert {e["code"] for e in cfg["entities"] if e["kind"] == "storage"} == {"silo_pse"}
+    assert {e["code"] for e in cfg["entities"] if e["kind"] == "storage"} == {"citerne_mazout", "silo_pse"}
 
 
 def test_dynamic_tariff_defaults_and_scenario():
@@ -225,7 +225,7 @@ def test_demo_resources_and_entities_have_icons_and_electricity_is_valued():
     cfg = read_config(DEMO)
     assert all(r.get("icon") for r in cfg["resources"])
     assert all((e.get("display") or {}).get("icon") for e in cfg["entities"])
-    assert [r["code"] for r in cfg["resources"] if r.get("valuation") == "tariff"] == ["elec"]
+    assert [r["code"] for r in cfg["resources"] if r.get("valuation") == "tariff"] == ["elec", "mazout"]
 
 
 def test_invalid_icon_names_are_rejected():
@@ -264,11 +264,11 @@ def test_demo_names_are_translated_into_every_language():
     cfg = read_config(DEMO)
     labelled = ([cfg["site"]] + cfg["resources"] + cfg["zones"] + cfg["entities"]
                 + [f for f in cfg["flows"] if f.get("name")])
-    assert len(labelled) == 1 + 12 + 5 + 20
+    assert len(labelled) == 1 + 12 + 5 + 21
     for item in labelled:
         assert isinstance(item["name"], dict) and set(item["name"]) == set(I18N_LANGS), item.get("code", "site")
     described = [f for f in cfg["flows"] if isinstance(f.get("description"), dict)]
-    assert len(described) == 16
+    assert len(described) == 17
     assert all(set(f["description"]) == set(I18N_LANGS) for f in described)
     assert i18n_split(cfg["resources"][1]["name"])[0] == "Heating oil"             # `name` en base = anglais
 

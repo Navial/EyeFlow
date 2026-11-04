@@ -4,6 +4,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from ..live import DEFAULT_MARGIN, last_simulated_hour, live_status, utc_now
+from .auth_deps import costs_visible, hide_costs
 from .i18n import NO_ZONE_NAME, NO_ZONE_NAMES, Names, get_names
 from .util import HOUR, data_end, get_conn, get_site, local_iso
 
@@ -30,7 +31,8 @@ def latest_complete_hour(conn):
 
 
 @router.get("/site", summary="Usine, fuseau, couverture des données, heure « instant présent », état de la simulation en continu")
-def site(request: Request, conn=Depends(get_conn), site=Depends(get_site), names: Names = Depends(get_names)):
+def site(request: Request, conn=Depends(get_conn), site=Depends(get_site), names: Names = Depends(get_names),
+         costs: bool = Depends(costs_visible)):
     tz = site["tz"]
     cov = conn.execute("SELECT min(ts) AS first, max(ts) AS last, count(*) AS n FROM measurement").fetchone()
     load = conn.execute("SELECT id, loaded_at, left(sha256, 12) AS sha FROM config_load ORDER BY id DESC LIMIT 1").fetchone()
@@ -46,7 +48,7 @@ def site(request: Request, conn=Depends(get_conn), site=Depends(get_site), names
         "measurements": {"first": local_iso(cov["first"], tz), "last": local_iso(cov["last"], tz),
                          "end_exclusive": local_iso(data_end(conn), tz), "rows": cov["n"],
                          "current_hour": local_iso(current, tz)},
-        "prices": [{"series": p["series_code"], "first": local_iso(p["first"], tz), "last": local_iso(p["last"], tz)} for p in prices],
+        "prices": [{"series": p["series_code"], "first": local_iso(p["first"], tz), "last": local_iso(p["last"], tz)} for p in prices] if costs else [],
         "config_load": None if load is None else {"id": load["id"], "loaded_at": local_iso(load["loaded_at"], tz), "sha": load["sha"]},
         # État de la simulation en continu, lu en base : tous les workers répondent la même chose (voir live.live_status).
         "live": live_status(last_simulated_hour(conn), getattr(request.app.state, "clock", utc_now)(), tz,
@@ -58,10 +60,10 @@ def site(request: Request, conn=Depends(get_conn), site=Depends(get_site), names
 
 
 @router.get("/resources", summary="Ressources : unité, catégorie (= groupe), couleur, icône, valorisation en euros (légende, cases à cocher)")
-def resources(conn=Depends(get_conn), names: Names = Depends(get_names)):
+def resources(conn=Depends(get_conn), names: Names = Depends(get_names), costs: bool = Depends(costs_visible)):
     rows = conn.execute(
         "SELECT code, name, unit, category, color, description, icon, valuation FROM resource ORDER BY category, code").fetchall()
-    return names.add(rows, "resource")
+    return hide_costs(costs, names.add(rows, "resource"))
 
 
 @router.get("/zones", summary="Zones (liste à plat avec parent)")

@@ -15,6 +15,11 @@ TZ = ZoneInfo("Europe/Brussels")
 TOL = 1e-3
 
 
+def sim_flows(cfg):
+    """Flux qui ont un modèle de simulation : tous sauf la livraison de mazout, déduite du niveau de la citerne (storage.py)."""
+    return [f for f in cfg["flows"] if f["to"] != "citerne_mazout"]
+
+
 @pytest.fixture(scope="module")
 def cfg():
     return read_config(ROOT / "config" / "usine_demo.yaml")
@@ -40,7 +45,7 @@ def run(cfg, sim):
 def test_every_flow_is_simulated_with_one_value_per_hour(cfg, run):
     timestamps, series, _ = run
     assert len(timestamps) == 96
-    assert set(series) == {f["code"] for f in cfg["flows"]}
+    assert set(series) == {f["code"] for f in sim_flows(cfg)}
     assert all(len(values) == 96 for values in series.values())
 
 
@@ -159,14 +164,14 @@ def test_running_simulation_skips_a_flow_removed_from_the_interface(cfg, sim):
     reduced = copy.deepcopy(cfg)
     reduced["flows"] = [f for f in reduced["flows"] if f["code"] != "injection_pv"]
     _, s = generate(reduced, sim, dt.datetime(2026, 10, 23, tzinfo=UTC), dt.datetime(2026, 10, 24, tzinfo=UTC), strict=False)
-    assert "injection_pv" not in s and len(s) == len(cfg["flows"]) - 1
+    assert "injection_pv" not in s and len(s) == len(sim_flows(cfg)) - 1
 
 
 def test_flow_added_from_the_interface_is_left_unsimulated(cfg, sim):
     extended = copy.deepcopy(cfg)
     extended["flows"].append({"from": "tableau_elec", "to": "radiateur", "resource": "elec", "code": "nouveau", "loss": False})
     _, s = generate(extended, sim, dt.datetime(2026, 10, 23, tzinfo=UTC), dt.datetime(2026, 10, 24, tzinfo=UTC))
-    assert "nouveau" not in s and len(s) == len(cfg["flows"])
+    assert "nouveau" not in s and len(s) == len(sim_flows(cfg))
 
 
 # --------------------------------------------------------------------- chaîne du polystyrène

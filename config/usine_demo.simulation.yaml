@@ -64,6 +64,21 @@ solar:
 
 noise: 0.04                    # bruit de mesure relatif
 
+# Capteur de niveau de la citerne de mazout (voir flowmon/tank_sim.py). Le niveau se déduit de la consommation de la
+# chaudière ; un camion remplit la citerne quand elle passe sous le seuil. Les pleins sont ensuite DÉTECTÉS par
+# l'application comme avec un vrai capteur. Valeurs en litres.
+tanks:
+  citerne_mazout:
+    refill_below: 2500         # commande d'un plein sous ce niveau (livré un jour ouvré, à refill_hour)
+    refill_hour: 8             # heure locale de livraison
+    refill_fraction: [0.62, 0.80]   # niveau après plein, en fraction de la capacité (tirage dans l'intervalle)
+    reading_noise: 0.003       # bruit du capteur de niveau (fraction de la capacité)
+    meter_bias: 0.015          # le débitmètre de sortie lit 1,5 % trop bas : le contrôle de cohérence le montre
+    history_days: 14           # pleins plus anciens : prix fictif (historique) ; plus récents : prix à saisir
+    price_base: 0.92           # €/L de l'historique fictif
+    price_seasonal: 0.08
+    price_noise: 0.03
+
 # Prix horaires du marché, par code de série (voir price_series dans usine_demo.yaml).
 # Une série sans modèle ici n'est pas simulée (elle serait alimentée par un connecteur).
 prices:

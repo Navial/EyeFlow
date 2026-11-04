@@ -125,9 +125,11 @@ def test_every_role_has_permissions_and_only_declared_ones():
 def test_data_read_for_everyone_users_manage_for_admin_only():
     assert all("data.read" in perms.permissions_for(r) for r in perms.ROLES)
     assert [r for r in perms.ROLES if "users.manage" in perms.permissions_for(r)] == ["admin"]
-    assert perms.permissions_for("admin") == ["data.read", "users.manage", "config.edit"]       # ordre du registre
-    assert perms.permissions_for("viewer") == ["data.read"]
+    assert perms.permissions_for("admin") == ["data.read", "finance.read", "finance.edit", "users.manage", "config.edit"]       # ordre du registre
+    assert perms.permissions_for("viewer") == ["data.read", "finance.read"]
+    assert perms.permissions_for("ouvrier") == ["data.read"]                                  # l'ouvrier ne voit aucun euro
     assert [r for r in perms.ROLES if "config.edit" in perms.permissions_for(r)] == ["admin", "manager"]
+    assert [r for r in perms.ROLES if "finance.read" in perms.permissions_for(r)] == ["admin", "manager", "viewer"]
 
 
 def test_unknown_role_has_no_permission_and_unknown_permission_is_an_error():

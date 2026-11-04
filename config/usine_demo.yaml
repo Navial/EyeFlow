@@ -31,11 +31,12 @@ site:
 #               « Ressources » de l'application (cocher un groupe coche toutes ses ressources).
 #   icon      : pictogramme (optionnel ; noms dans frontend/src/lib/icons.ts, sinon choisi d'après la catégorie).
 #   valuation : tariff = valeur en euros affichée en temps réel au tarif en vigueur (absent = pas d'euros).
-#               Seule l'électricité l'a pour l'instant ; les autres ressources suivront (prix saisis par commande).
+#               L'électricité (tarifs du contrat) et le mazout (prix saisi à chaque plein de la citerne, voir NOTES_F.md) l'ont ;
+#               les autres ressources suivront (prix saisis par commande).
 # ---------------------------------------------------------------------
 resources:
   - { code: elec,        name: { en: "Electricity", fr: "Électricité", it: "Elettricità" },         unit: kWh, category: energy,  color: "#F5A623", icon: zap, valuation: tariff }
-  - { code: mazout,      name: { en: "Heating oil", fr: "Mazout", it: "Olio combustibile" },              unit: L,   category: energy,  color: "#6D4C41", icon: fuel }
+  - { code: mazout,      name: { en: "Heating oil", fr: "Mazout", it: "Olio combustibile" },              unit: L,   category: energy,  color: "#6D4C41", icon: fuel, valuation: tariff }
   - { code: vapeur,      name: { en: "Steam", fr: "Vapeur", it: "Vapore" },              unit: kg,  category: energy,  color: "#8E44AD", icon: cloud-fog }
   - { code: chaleur,     name: { en: "Waste heat", fr: "Chaleur perdue", it: "Calore di scarto" },      unit: kWh, category: energy,  color: "#E74C3C", icon: thermometer-sun }
   - { code: air,         name: { en: "Compressed air", fr: "Air comprimé", it: "Aria compressa" },        unit: m3,  category: utility, color: "#27AE60", icon: wind }
@@ -79,7 +80,13 @@ entities:
       description: "Soutirage ET injection du surplus solaire" }
   - { code: eau_ville,       name: { en: "Mains water", fr: "Eau de ville", it: "Acqua di rete" },      kind: source, type: eau,       zone: exterieur, display: { icon: building-2 } }
   - { code: eau_pluie,       name: { en: "Rainwater", fr: "Eau de pluie", it: "Acqua piovana" },      kind: source, type: eau,       zone: exterieur, display: { icon: cloud-rain } }
-  - { code: citerne_mazout,  name: { en: "Heating oil tank", fr: "Citerne mazout", it: "Cisterna olio combustibile" },    kind: source, type: combustible, zone: energie, display: { icon: barrel } }
+  # Citerne : un capteur de niveau (relevés) ET un débitmètre de sortie, dont on recoupe les valeurs. Un plein est
+  # détecté quand le niveau monte ; son prix est alors demandé (écran Administration et fenêtre orange de la vue Usine).
+  # refill_min (facultatif) : hausse minimale en une heure pour parler de plein (défaut : 3 % de la capacité).
+  - { code: citerne_mazout,  name: { en: "Heating oil tank", fr: "Citerne mazout", it: "Cisterna olio combustibile" },    kind: storage, type: citerne, zone: energie, display: { icon: barrel },
+      attributes: { capacity: 10000, initial_level: 5000 },
+      description: "Capteur de niveau intégré + débitmètre de sortie (recoupés pour vérifier la cohérence)" }
+  - { code: fournisseur_mazout, name: { en: "Heating oil supplier", fr: "Fournisseur de mazout", it: "Fornitore di olio combustibile" }, kind: source, type: combustible, zone: exterieur, display: { icon: truck } }
   - { code: fournisseur_pse, name: { en: "Polystyrene supplier", fr: "Fournisseur de polystyrène", it: "Fornitore di polistirene" }, kind: source, type: matiere_premiere, zone: exterieur, display: { icon: truck },
       description: "Billes de polystyrène expansible (matière première)" }
   - { code: panneau_solaire, name: { en: "Solar panels", fr: "Panneaux solaires", it: "Pannelli solari" }, kind: source, type: photovoltaique, zone: energie, display: { icon: sun },
@@ -141,6 +148,12 @@ flows:
   - { from: tableau_elec, to: formeuse,    resource: elec }
 
   # --- Mazout et vapeur ---
+  # Livraison de mazout : pas de capteur, déduite du niveau (hausse de niveau + sortie de l'heure), donc `computed`.
+  - from: fournisseur_mazout
+    to: citerne_mazout
+    resource: mazout
+    mode: computed
+    description: { en: "Fuel deliveries (deduced from the tank level)", fr: "Livraisons de mazout (déduites du niveau de la citerne)", it: "Consegne di olio combustibile (dedotte dal livello della cisterna)" }
   - from: citerne_mazout
     to: chaudiere
     resource: mazout
@@ -251,8 +264,11 @@ tariffs:
     periods:
       - { name: unique, hours: [0, 24], unit_price: 0.0600 }
 
+  # Mazout : prix du stock de départ. Chaque plein chiffré dans l'application crée ensuite ses propres tarifs
+  # (plein_<n> = prix moyen du stock, achat_<n> = prix payé) : ils n'ont pas à figurer dans ce fichier.
   - code: mazout_2026
     resource: mazout
+    entity: citerne_mazout
     valid_from: 2026-01-01
     periods:
       - { name: unique, hours: [0, 24], unit_price: 0.9500 }

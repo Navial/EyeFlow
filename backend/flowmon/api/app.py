@@ -15,7 +15,7 @@ from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
 from ..auth import store
-from ..auth.ratelimit import LoginRateLimiter
+from ..auth.ratelimit import MAX_PENDING_ACCOUNTS, LoginRateLimiter, RegistrationLimiter
 from ..auth.settings import AuthSettings
 from ..live import DEFAULT_MARGIN, LiveSettings, LiveSimulator, configure_logging, settings_from_env, utc_now
 
@@ -27,7 +27,8 @@ AUTH_OFF_WARNING = ("AUTHENTIFICATION DÉSACTIVÉE (FLOWMON_AUTH=off) : toutes l
 
 
 def create_app(database_url: str | None = None, live: LiveSettings | None = None, *, auth: AuthSettings | None = None,
-               limiter: LoginRateLimiter | None = None, config_path=None) -> FastAPI:
+               limiter: LoginRateLimiter | None = None,
+               registration_limiter: RegistrationLimiter | None = None, max_pending: int | None = None, config_path=None) -> FastAPI:
     """`auth` : réglages d'authentification (défaut : variables FLOWMON_AUTH, FLOWMON_SESSION_HOURS, FLOWMON_COOKIE_SECURE).
     `live` : réglages du simulateur en continu (live.py). None = pas de simulation (cas des tests de l'API).
     `config_path` : fichier d'usine modifiable depuis l'interface (routes_edit.py, permission config.edit). None = lecture seule."""
@@ -74,6 +75,8 @@ def create_app(database_url: str | None = None, live: LiveSettings | None = None
                               "les requêtes qui modifient exigent `Content-Type: application/json`.")
     app.state.auth_settings = settings
     app.state.login_limiter = limiter or LoginRateLimiter()
+    app.state.registration_limiter = registration_limiter or RegistrationLimiter()
+    app.state.max_pending = MAX_PENDING_ACCOUNTS if max_pending is None else max_pending
 
     from .auth_deps import ApiError, require_permission
     from .middleware import ApiGuardMiddleware
@@ -99,13 +102,16 @@ def create_app(database_url: str | None = None, live: LiveSettings | None = None
     app.add_middleware(CORSMiddleware, allow_origins=origins, allow_credentials=True,
                        allow_methods=["GET", "POST", "PATCH", "DELETE"], allow_headers=["*"])
 
-    from . import routes_admin, routes_analysis, routes_auth, routes_core, routes_costs, routes_edit, routes_graph, routes_users
+    from . import routes_admin, routes_analysis, routes_auth, routes_core, routes_costs, routes_edit, routes_graph, routes_storage, routes_users
     app.state.editor = routes_edit.ConfigEditor(config_path) if config_path else None
     data_read = [Depends(require_permission("data.read"))]
     # Toute route de données exige la permission `data.read`. Une nouvelle route de données DOIT être dans cette boucle
     # (ou porter elle-même Depends(require_permission(...))) : un test vérifie que rien n'est ouvert par oubli.
-    for module in (routes_core, routes_graph, routes_analysis, routes_costs, routes_admin):
+    for module in (routes_core, routes_graph, routes_analysis, routes_admin, routes_storage):
         app.include_router(module.router, prefix="/api/v1", dependencies=data_read)
+    # Écran Coûts, tarifs, prix du marché : en plus de `data.read`, la permission `finance.read` (pas l'ouvrier). Les routes de
+    # données qui mêlent quantités et euros (/graph, flux et bilan d'une machine, pertes...) retirent les euros elles-mêmes.
+    app.include_router(routes_costs.router, prefix="/api/v1", dependencies=data_read + [Depends(require_permission("finance.read"))])
     # Routes ouvertes ou gérant elles-mêmes leur accès : /health, /auth/* (register et login ouverts, le reste exige une session)
     # /admin/users... (permission users.manage déclarée dans le routeur) et l'édition de la configuration (config.edit, idem).
     for router in (routes_auth.health_router, routes_auth.router, routes_users.router, routes_edit.router):

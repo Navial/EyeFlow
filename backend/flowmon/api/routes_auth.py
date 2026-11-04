@@ -14,10 +14,10 @@ from pydantic import BaseModel, Field
 from ..auth import store
 from ..auth.passwords import WeakPassword, dummy_hash, verify_password
 from ..auth.permissions import DEFAULT_ROLE, permissions_for
-from ..auth.ratelimit import LoginRateLimiter
+from ..auth.ratelimit import LoginRateLimiter, RegistrationLimiter
 from ..auth.settings import AuthSettings
 from .auth_deps import (ApiError, SessionInfo, auth_settings, clear_session_cookie, client_ip, current_session, error,
-                        login_limiter, optional_session, set_session_cookie)
+                        login_limiter, optional_session, registration_limiter, set_session_cookie)
 from .util import get_conn
 
 router = APIRouter(prefix="/auth", tags=["Authentification"])
@@ -95,7 +95,16 @@ def health(request: Request):
 
 @router.post("/register", status_code=201, summary="Inscription libre : crée un compte « en attente » (ne connecte pas)")
 @account_errors
-def register(body: RegisterBody, conn=Depends(get_conn)):
+def register(body: RegisterBody, request: Request, conn=Depends(get_conn),
+             limiter: RegistrationLimiter = Depends(registration_limiter)):
+    # Deux freins contre le remplissage de la liste d'attente : un débit par adresse IP (toute demande compte, réussie ou non),
+    # puis un plafond de comptes en attente de validation (au-delà, un administrateur doit d'abord traiter la file).
+    wait = limiter.hit(client_ip(request))
+    if wait:
+        raise error("too_many_registrations", headers={"Retry-After": str(wait)})
+    pending = conn.execute("SELECT count(*) AS n FROM app_user WHERE status = 'pending'").fetchone()["n"]
+    if pending >= request.app.state.max_pending:
+        raise error("registrations_full")
     name = store.normalize_name(body.display_name)          # obligatoire ici (la CLI, elle, a une valeur de repli)
     store.create_user(conn, email=body.email, password=body.password, display_name=name, role=DEFAULT_ROLE,
                       status="pending", language=body.language)

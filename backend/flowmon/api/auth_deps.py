@@ -18,7 +18,7 @@ from fastapi import Depends, Request, Response
 
 from ..auth import store
 from ..auth.permissions import PERMISSIONS, has_permission
-from ..auth.ratelimit import LoginRateLimiter
+from ..auth.ratelimit import LoginRateLimiter, RegistrationLimiter
 from ..auth.settings import AuthSettings
 from ..auth.tokens import plausible_token
 from .util import get_conn
@@ -47,9 +47,13 @@ MESSAGES = {
     "forbidden": "You do not have permission to perform this action",
     "must_change_password": "You must change your temporary password before continuing",
     "too_many_attempts": "Too many failed attempts, please try again later",
+    "auth_disabled": "Account management is unavailable while authentication is turned off",
+    "too_many_registrations": "Too many registration requests from this address, please try again later",
+    "registrations_full": "Registrations are temporarily closed: too many accounts are waiting for approval",
 }
 STATUS = {"invalid_credentials": 401, "not_authenticated": 401, "account_pending": 403, "account_disabled": 403,
-          "forbidden": 403, "must_change_password": 403, "too_many_attempts": 429}
+          "forbidden": 403, "must_change_password": 403, "too_many_attempts": 429,
+          "too_many_registrations": 429, "registrations_full": 503, "auth_disabled": 403}
 
 
 def error(code: str, detail: str | None = None, *, status: int | None = None, headers: dict[str, str] | None = None) -> ApiError:
@@ -69,6 +73,10 @@ def auth_settings(request: Request) -> AuthSettings:
 
 def login_limiter(request: Request) -> LoginRateLimiter:
     return request.app.state.login_limiter
+
+
+def registration_limiter(request: Request) -> RegistrationLimiter:
+    return request.app.state.registration_limiter
 
 
 def client_ip(request: Request) -> str:
@@ -118,6 +126,44 @@ def current_session(session: SessionInfo | None = Depends(optional_session)) -> 
 
 
 @functools.cache
+def permission_flag(permission: str):
+    """Dépendance qui répond True/False : la personne a-t-elle `permission` ? Sert aux routes ouvertes à tous les rôles dont
+    la réponse change selon le droit (euros retirés, contenu complet réservé). Sans authentification (développement) : True.
+    Ne remplace pas `require_permission` : la session est exigée en amont par `data.read`."""
+    if permission not in PERMISSIONS:
+        raise ValueError(f"permission inconnue : {permission!r} (voir PERMISSIONS dans flowmon/auth/permissions.py)")
+
+    def dependency(request: Request, session: SessionInfo | None = Depends(optional_session)) -> bool:
+        if not auth_settings(request).enabled:
+            return True
+        return session is not None and has_permission(session.user["role"], permission)
+
+    dependency.__name__ = "flag_" + permission.replace(".", "_")
+    return dependency
+
+
+# Permissions qui ne s'ouvrent JAMAIS à tout le monde, même sans authentification (développement) : gestion des comptes.
+ACCOUNT_PERMISSIONS = frozenset({"users.manage"})
+
+costs_visible = permission_flag("finance.read")
+
+# Champs d'une réponse qui portent des euros ou des prix : retirés pour un rôle sans `finance.read`.
+COST_KEYS = frozenset({"cost", "unit_price", "price_period", "gain", "unit_price_avg", "uncosted_hours", "input_costs", "input_cost_total"})
+
+
+def hide_costs(visible: bool, data):
+    """Renvoie `data` tel quel si les coûts sont visibles ; sinon une copie sans les champs d'euros (`COST_KEYS`) et avec
+    `valuation` à None (l'interface n'offre alors pas le mode euros). Récursif sur dictionnaires et listes."""
+    if visible:
+        return data
+    if isinstance(data, dict):
+        return {k: (None if k == "valuation" else hide_costs(False, v)) for k, v in data.items() if k not in COST_KEYS}
+    if isinstance(data, list):
+        return [hide_costs(False, v) for v in data]
+    return data
+
+
+@functools.cache
 def require_permission(permission: str):
     """Dépendance qui exige `permission` : 401 sans session, 403 must_change_password (mot de passe temporaire), 403 forbidden.
 
@@ -129,6 +175,8 @@ def require_permission(permission: str):
 
     def dependency(request: Request, session: SessionInfo | None = Depends(optional_session)) -> dict | None:
         if not auth_settings(request).enabled:
+            if permission in ACCOUNT_PERMISSIONS:
+                raise error("auth_disabled")        # sans authentification il n'y a pas de comptes : on ne laisse personne les créer ni les modifier
             return None
         if session is None:
             raise error("not_authenticated")

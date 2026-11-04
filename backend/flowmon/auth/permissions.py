@@ -4,14 +4,18 @@ Pour ajouter un droit : l'ajouter à `PERMISSIONS`, le donner aux rôles voulus 
 route avec `Depends(require_permission("le.droit"))` (voir `flowmon/api/auth_deps.py`). Rien d'autre à toucher : ni la base
 ni l'interface (qui lit `permissions` dans GET /auth/me et GET /admin/roles).
 
-`data.read` : tous les rôles ; `users.manage` : admin ; `config.edit` (ajouter / modifier zones, ressources et machines
-depuis l'interface) : admin et manager. Ouvrier et viewer sont identiques en pratique.
+`data.read` : tous les rôles ; `finance.read` (euros, tarifs, prix du marché, écran Coûts) : tous SAUF ouvrier ;
+`finance.edit` (saisir le prix d'un plein de mazout) : admin et manager ;
+`users.manage` : admin ; `config.edit` (ajouter / modifier zones, ressources et machines depuis l'interface, et lire le
+contenu complet de la configuration) : admin et manager.
 """
 from __future__ import annotations
 
 # code -> description (anglais ; affichée telle quelle seulement aux administrateurs)
 PERMISSIONS: dict[str, str] = {
-    "data.read": "View the factory data (diagram, series, costs, configuration)",
+    "data.read": "View the factory data (diagram, series, configuration)",
+    "finance.read": "View costs: amounts in euros, tariffs, market prices and the Costs screen",
+    "finance.edit": "Enter the price paid for a delivery (e.g. heating oil refill)",
     "users.manage": "Manage user accounts and roles",
     "config.edit": "Add and edit zones, resources and machines (written to the factory file)",
 }
@@ -21,10 +25,10 @@ ROLES: tuple[str, ...] = ("admin", "manager", "ouvrier", "viewer")
 DEFAULT_ROLE = "viewer"
 
 ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
-    "admin": frozenset({"data.read", "users.manage", "config.edit"}),
-    "manager": frozenset({"data.read", "config.edit"}),
+    "admin": frozenset({"data.read", "finance.read", "finance.edit", "users.manage", "config.edit"}),
+    "manager": frozenset({"data.read", "finance.read", "finance.edit", "config.edit"}),
     "ouvrier": frozenset({"data.read"}),
-    "viewer": frozenset({"data.read"}),
+    "viewer": frozenset({"data.read", "finance.read"}),
 }
 
 

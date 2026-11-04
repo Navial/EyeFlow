@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
+from .auth_deps import COST_KEYS, costs_visible, hide_costs
 from .i18n import Names, get_names
 from .queries import SERIES_COLUMNS, compute_series, series_rows
 from .util import (Period, floor_hour, format_param, get_conn, get_site, granularity_param, local_iso, parse_time,
@@ -130,7 +131,7 @@ def sankey(resource: str = Query(..., description="une ressource (les unités ne
 
 @router.get("/losses", summary="Pertes sur la période, par flux, avec leur part des entrées de la machine")
 def losses(scenario: str = Depends(scenario_param), period: Period = Depends(period_params), fmt: str = Depends(format_param), conn=Depends(get_conn),
-           names: Names = Depends(get_names)):
+           names: Names = Depends(get_names), show_costs: bool = Depends(costs_visible)):
     rows = conn.execute(
         """SELECT f.code AS flow_code, f.from_entity, fe.name AS from_name, f.to_entity, f.resource_code AS resource, r.unit,
                   sum(m.quantity) AS total
@@ -150,6 +151,9 @@ def losses(scenario: str = Depends(scenario_param), period: Period = Depends(per
         r["cost"] = costs.get(r["flow_code"])
     names.add(rows, "entity", "from_entity", "from_names")
     cols = ["flow_code", "from_entity", "from_name", "to_entity", "resource", "unit", "total", "share_of_entity_input", "cost"]
+    if not show_costs:
+        cols = [c for c in cols if c not in COST_KEYS]
+        rows = hide_costs(False, rows)
     return table_response(rows, cols, fmt, {**period.meta(), "scenario": scenario,
                                             "note": "share_of_entity_input vide quand la machine ne reçoit pas cette ressource ; cost vide sans tarif"}, "pertes")
 

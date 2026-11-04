@@ -13,6 +13,8 @@ const BY_CODE: Record<string, TKey> = {
   account_pending: 'auth.error.account_pending',
   account_disabled: 'auth.error.account_disabled',
   too_many_attempts: 'auth.error.too_many_attempts',
+  too_many_registrations: 'auth.error.too_many_registrations',
+  registrations_full: 'auth.error.registrations_full',
   email_taken: 'auth.error.email_taken',
   invalid_email: 'auth.error.invalid_email',
   invalid_display_name: 'auth.error.invalid_display_name',

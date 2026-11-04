@@ -1,0 +1,60 @@
+/* ------------------------------------------------------------------ pleins de citerne : fenêtre orange, liste, recoupement des capteurs
+   Couleurs d'état (--warn, --ok, --danger...) : auth.css. Mêmes thèmes clair / sombre que le reste. */
+
+:root { --warn-edge: #e8920c; }
+@media (prefers-color-scheme: dark) { :root:where(:not([data-theme='light'])) { --warn-edge: #f0a53a; } }
+:root[data-theme='dark'] { --warn-edge: #f0a53a; }
+
+/* ---- fenêtre orange de la vue Usine : en bas à gauche, à droite des boutons de zoom ; ne bloque rien */
+.refill-toast {
+  position: fixed; z-index: 30; left: 64px; bottom: 16px; width: min(500px, calc(100vw - 80px));
+  display: flex; flex-direction: column; gap: 6px; padding: 12px 14px;
+  background: linear-gradient(var(--warn-soft), var(--warn-soft)), var(--surface);
+  border: 1px solid var(--warn-edge); border-left-width: 5px; border-radius: 12px; box-shadow: var(--shadow);
+}
+.refill-toast-head { display: flex; align-items: center; gap: 8px; }
+.refill-toast-head strong { font: 600 15px/1.2 var(--font-cond); }
+.refill-toast-ico { display: inline-flex; color: var(--warn); }
+.refill-toast-x { margin-left: auto; width: 28px; height: 28px; display: inline-grid; place-items: center; padding: 0; }
+.refill-toast-body { margin: 0; color: var(--ink); }
+.refill-toast-more { margin: 2px 0 0; font-size: 13px; }
+
+/* ---- formulaire de prix (fenêtre et liste) */
+.refill-form { display: flex; flex-direction: column; gap: 6px; }
+.refill-field { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.refill-field label { font-weight: 500; }
+.refill-input { display: inline-flex; align-items: center; height: 36px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); overflow: hidden; }
+.refill-input:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
+.refill-input:has(input[aria-invalid='true']) { border-color: var(--danger); }
+.refill-input input { border: 0; outline: none; background: transparent; color: var(--ink); font: inherit; width: 92px; height: 34px; padding: 0 8px; text-align: right; }
+.refill-unit { padding: 0 10px 0 2px; color: var(--muted); font-size: 13px; white-space: nowrap; }
+.refill-hint { margin: 0; font-size: 13px; min-height: 1.3em; }
+.refill-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.refill-actions .link-btn { color: var(--ink-2); font-size: 13px; }
+
+/* ---- liste (Administration, Coûts) */
+.refill-table td { vertical-align: middle; }
+.refill-row.is-dismissed td { color: var(--muted); }
+.refill-edit-tr td { background: var(--surface-2); padding: 10px 12px; }
+.refill-badge.is-pending { background: var(--warn-soft); color: var(--warn); border-color: var(--warn-edge); }
+.refill-badge.is-priced { background: var(--ok-soft); color: var(--ok); border-color: var(--ok); }
+.refill-badge.is-dismissed { background: var(--surface-2); color: var(--muted); border-color: var(--line-strong); }
+.refill-table .tag { margin-left: 6px; }
+
+/* ---- recoupement niveau / débitmètre (panneau de détail) */
+.consistency-badge.is-ok { background: var(--ok-soft); color: var(--ok); border-color: var(--ok); }
+.consistency-badge.is-warning { background: var(--warn-soft); color: var(--warn); border-color: var(--warn-edge); }
+.consistency-badge.is-alert { background: var(--danger-soft); color: var(--danger); border-color: var(--danger); }
+.consistency-badge.is-unknown { background: var(--surface-2); color: var(--muted); border-color: var(--line-strong); }
+.consistency-pct { font-weight: 600; margin-left: 4px; }
+
+@media (max-width: 760px), (max-height: 520px) and (pointer: coarse) {
+  /* sur téléphone : fenêtre plus basse (texte réduit, actions sur une seule ligne) pour garder le schéma visible */
+  .refill-toast { left: 8px; right: 8px; bottom: 8px; width: auto; gap: 4px; padding: 8px 10px; font-size: 13px; }
+  .refill-toast-head strong { font-size: 14px; }
+  .refill-toast .refill-hint { font-size: 12px; min-height: 0; }
+  .refill-toast .refill-actions { flex-wrap: nowrap; gap: 6px 8px; }
+  .refill-toast .refill-actions .btn { padding-inline: 10px; white-space: nowrap; }
+  .refill-toast .refill-actions .link-btn { font-size: 12px; white-space: nowrap; }
+  .refill-edit-tr td { display: block; width: 100%; }
+}

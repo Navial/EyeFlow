@@ -280,7 +280,9 @@ def apply_config(conn, cfg: dict, *, allow_site_change: bool = False) -> dict:
                 "prix modifiés sur des tarifs existants (l'historique sera revalorisé) : "
                 + ", ".join(stats["modified_periods"])
                 + " -> pour un changement de prix, ajoute plutôt un nouveau tarif avec une nouvelle `valid_from`")
-        cur.execute("SELECT code FROM tariff WHERE code <> ALL(%s::text[])", ([t["code"] for t in cfg["tariffs"]],))
+        # plein_* / achat_* : tarifs dérivés des prix de remplissage saisis dans l'application (flowmon/storage.py), jamais dans le fichier
+        cur.execute("""SELECT code FROM tariff WHERE code <> ALL(%s::text[])
+                       AND code NOT LIKE 'plein\\_%%' AND code NOT LIKE 'achat\\_%%'""", ([t["code"] for t in cfg["tariffs"]],))
         stale = [c for (c,) in cur.fetchall()]
         if stale:
             summary["warnings"].append(f"tarifs en base mais absents du fichier (conservés) : {', '.join(stale)}")

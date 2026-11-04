@@ -10,6 +10,8 @@ export const ROLE_KEYS: Record<string, TKey> = {
 
 export const PERMISSION_KEYS: Record<string, TKey> = {
   'data.read': 'permission.data.read',
+  'finance.read': 'permission.finance.read',
+  'finance.edit': 'permission.finance.edit',
   'users.manage': 'permission.users.manage',
   'config.edit': 'permission.config.edit',
 }

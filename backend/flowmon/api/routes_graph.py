@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
+from .auth_deps import COST_KEYS, costs_visible, hide_costs
 from .i18n import NO_ZONE_NAME, NO_ZONE_NAMES, Names, get_names
 from .queries import ENTITY_FLOWS_COLUMNS, SERIES_COLUMNS, compute_series, entity_flow_rows, series_rows
 from .routes_core import latest_complete_hour
@@ -56,7 +57,8 @@ def _add_gains(conn, site, ts, edges, valued):
 @router.get("/graph", summary="Graphe de l'usine et valeurs d'une heure (vue d'usine)")
 def graph(at: str | None = Query(None, description="heure affichée (AAAA-MM-JJTHH:00, heure locale) ; défaut : dernière heure complète"),
           level: str = Query("flows", description="flows = entités et flèches ; zones = zones et flux entre zones"),
-          conn=Depends(get_conn), site=Depends(get_site), names: Names = Depends(get_names)):
+          conn=Depends(get_conn), site=Depends(get_site), names: Names = Depends(get_names),
+          costs: bool = Depends(costs_visible)):
     """Renvoie tout le graphe : le filtrage (ressources, zones, machines, pertes) se fait côté navigateur."""
     if level not in ("flows", "zones"):
         raise HTTPException(422, "`level` doit être flows ou zones")
@@ -66,8 +68,13 @@ def graph(at: str | None = Query(None, description="heure affichée (AAAA-MM-JJT
     zones = conn.execute("SELECT code, name, parent_code FROM zone ORDER BY code").fetchall()
     edges = conn.execute(
         """SELECT g.flow_code AS code, g.flow_name AS name, g.from_entity, g.to_entity, g.from_zone, g.to_zone, g.resource_code AS resource,
-                  g.unit, g.color, g.is_loss, g.measurement_mode AS mode, m.quantity, m.quality
-           FROM v_flow_graph g LEFT JOIN measurement m ON m.flow_id = g.flow_id AND m.ts = %s ORDER BY g.flow_code""", (ts,)).fetchall()
+                  g.unit, g.color, g.is_loss, g.measurement_mode AS mode,
+                  -- livraison déduite du niveau (mode computed) : si le niveau a été relevé cette heure-là et qu'aucun plein n'est
+                  -- détecté, la livraison vaut 0 (et non « pas de donnée »)
+                  COALESCE(m.quantity, CASE WHEN g.measurement_mode = 'computed' AND EXISTS (
+                      SELECT 1 FROM storage_reading r WHERE r.entity_code = g.to_entity AND r.resource_code = g.resource_code
+                      AND r.ts = %(ts)s) THEN 0.0 END) AS quantity, m.quality
+           FROM v_flow_graph g LEFT JOIN measurement m ON m.flow_id = g.flow_id AND m.ts = %(ts)s ORDER BY g.flow_code""", {"ts": ts}).fetchall()
     # Valeur en euros (tarif réel de l'heure) des seules ressources valorisées par tarif ; NULL = pas de tarif ce jour-là.
     valued = {r["code"] for r in resources if r["valuation"] == "tariff"}
     prices = {r["flow_code"]: r for r in conn.execute(
@@ -97,21 +104,31 @@ def graph(at: str | None = Query(None, description="heure affichée (AAAA-MM-JJT
         nodes = [{"code": z["code"], "name": z["name"], "names": z["names"], "parent_code": z["parent_code"]} for z in zones]
         if any(k[0] == "_none" or k[1] == "_none" for k in agg):
             nodes.append({"code": "_none", "name": NO_ZONE_NAME, "names": NO_ZONE_NAMES, "parent_code": None})
-        return {**base, "nodes": nodes, "edges": list(agg.values())}
+        return hide_costs(costs, {**base, "nodes": nodes, "edges": list(agg.values())})
     nodes = conn.execute(
         """SELECT e.code, e.name, e.kind, e.type, e.zone_code AS zone, e.display, e.attributes
            FROM entity e WHERE e.active ORDER BY e.code""").fetchall()
     levels = {(r["entity_code"], r["resource_code"]): r for r in conn.execute(
         "SELECT entity_code, resource_code, level, capacity FROM v_storage_level WHERE ts = %s", (ts,)).fetchall()}
+    # Niveau RELEVÉ par un capteur (citerne) : il remplace le niveau calculé (entrées - sorties) qui dérive avec le temps.
+    readings = {(r["entity_code"], r["resource_code"]): r["level"] for r in conn.execute(
+        "SELECT entity_code, resource_code, level FROM storage_reading WHERE ts = %s", (ts,)).fetchall()}
     for n in nodes:
-        n["storage"] = [{"resource": res, "level": lv["level"], "capacity": lv["capacity"]}
-                        for (ent, res), lv in levels.items() if ent == n["code"]] if n["kind"] == "storage" else None
+        if n["kind"] != "storage":
+            n["storage"] = None
+            continue
+        capacity = (n["attributes"] or {}).get("capacity")
+        n["storage"] = [{"resource": res,
+                         "level": readings[(ent, res)] if (ent, res) in readings else levels[(ent, res)]["level"],
+                         "capacity": levels[(ent, res)]["capacity"] if (ent, res) in levels else capacity,
+                         "measured": (ent, res) in readings}
+                        for (ent, res) in sorted(set(levels) | set(readings)) if ent == n["code"]]
     names.add(nodes, "entity")
     for e in edges:
         e.pop("from_zone"), e.pop("to_zone")
         e["names"] = names.of("flow", e["code"])
         e["description"], e["descriptions"] = names.flow_description(e["code"])
-    return {**base, "nodes": nodes, "edges": edges}
+    return hide_costs(costs, {**base, "nodes": nodes, "edges": edges})
 
 
 @router.get("/graph/hours", summary="Heures disponibles (curseur de temps de la vue d'usine)")
@@ -131,7 +148,7 @@ def _entity_or_404(conn, code):
 
 @router.get("/entities/{code}/balance", summary="Bilan d'une machine sur une période : entrées, sorties, pertes, rendement, coût")
 def entity_balance(code: str, period: Period = Depends(period_params), scenario: str = Depends(scenario_param), conn=Depends(get_conn),
-                   names: Names = Depends(get_names)):
+                   names: Names = Depends(get_names), show_costs: bool = Depends(costs_visible)):
     e = _entity_or_404(conn, code)
     e["names"] = names.of("entity", code)
     rows = conn.execute(
@@ -164,23 +181,25 @@ def entity_balance(code: str, period: Period = Depends(period_params), scenario:
            FROM v_flow_cost_by_scenario WHERE scenario = %(sc)s AND to_entity = %(c)s AND ts >= %(s)s AND ts < %(e)s
            GROUP BY 1 ORDER BY 1""", {"sc": scenario, "c": code, "s": period.start, "e": period.end}).fetchall()
     strip = lambda lst: [{k: v for k, v in r.items() if k not in ("is_input", "is_loss")} for r in lst]
-    return {"entity": e, "period": period.meta(), "scenario": scenario, "hours": period.hours,
+    return hide_costs(show_costs, {"entity": e, "period": period.meta(), "scenario": scenario, "hours": period.hours,
             "inputs": strip(inputs), "outputs": strip(outputs), "losses": strip(losses),
             "by_resource": per_resource, "efficiency": efficiency,
-            "input_costs": costs, "input_cost_total": sum(c["cost"] for c in costs if c["cost"] is not None) if costs else None}
+            "input_costs": costs, "input_cost_total": sum(c["cost"] for c in costs if c["cost"] is not None) if costs else None})
 
 
 @router.get("/entities/{code}/flows", summary="Flux entrants et sortants d'une machine sur la période, avec valeur en euros (vue Sankey)")
 def entity_flows(code: str, period: Period = Depends(period_params), scenario: str = Depends(scenario_param),
-                 fmt: str = Depends(format_param), conn=Depends(get_conn), names: Names = Depends(get_names)):
+                 fmt: str = Depends(format_param), conn=Depends(get_conn), names: Names = Depends(get_names),
+                 costs: bool = Depends(costs_visible)):
     """Une ligne par flux actif qui touche l'entité (`direction` in = arrive, out = sort, pertes comprises `is_loss`), avec la quantité
     totalisée sur la période et, pour les seules ressources valorisées par tarif (électricité), le coût au tarif du `scenario`
     (négatif = revenu) et le prix moyen. Un flux sans aucune mesure sur la période est absent."""
     e = _entity_or_404(conn, code)
     e["names"] = names.of("entity", code)
-    rows = entity_flow_rows(conn, code, period, scenario, names)
+    rows = hide_costs(costs, entity_flow_rows(conn, code, period, scenario, names))
     if fmt == "csv":
-        return table_response(rows, ENTITY_FLOWS_COLUMNS, fmt, filename=f"{code}_flux")
+        columns = ENTITY_FLOWS_COLUMNS if costs else [c for c in ENTITY_FLOWS_COLUMNS if c not in COST_KEYS]
+        return table_response(rows, columns, fmt, filename=f"{code}_flux")
     if fmt != "json":
         raise HTTPException(422, "`format` doit être json ou csv")
     return {"entity": e, "period": period.meta(), "scenario": scenario, "hours": period.hours, "rows": rows}

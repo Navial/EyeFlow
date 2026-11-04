@@ -22,7 +22,7 @@ from flowmon import cli  # noqa: E402
 from flowmon.api.app import create_app  # noqa: E402
 from flowmon.auth import store  # noqa: E402
 from flowmon.auth.permissions import ROLES  # noqa: E402
-from flowmon.auth.ratelimit import LoginRateLimiter  # noqa: E402
+from flowmon.auth.ratelimit import LoginRateLimiter, RegistrationLimiter  # noqa: E402
 from flowmon.auth.settings import AuthSettings  # noqa: E402
 from flowmon.auth.tokens import hash_token  # noqa: E402
 from flowmon.loader import apply_migrations  # noqa: E402
@@ -95,7 +95,8 @@ def clean_accounts():
 
 @pytest.fixture
 def client():
-    with TestClient(create_app(URL, auth=AuthSettings(enabled=True))) as c:
+    # Limite d'inscriptions relevée : les tests ordinaires créent beaucoup de comptes depuis la même adresse (testés à part plus bas).
+    with TestClient(create_app(URL, auth=AuthSettings(enabled=True), registration_limiter=RegistrationLimiter(max_attempts=10_000))) as c:
         yield c
 
 
@@ -138,7 +139,7 @@ def test_full_account_journey(client, admin):
     assert r.status_code == 200 and set(r.json()) == {"user"}
     me = client.get(u("/auth/me")).json()
     assert set(me) == ME_FIELDS and me["email"] == "newbie@example.test" and me["role"] == "viewer"
-    assert (me["status"], me["language"], me["must_change_password"], me["permissions"]) == ("active", "fr", False, ["data.read"])
+    assert (me["status"], me["language"], me["must_change_password"], me["permissions"]) == ("active", "fr", False, ["data.read", "finance.read"])
     assert r.json()["user"] == me
     assert client.get(u("/zones")).status_code == 200
     assert rows("SELECT last_login_at FROM app_user WHERE id = %s", (uid,))[0]["last_login_at"] is not None
@@ -372,7 +373,7 @@ def test_a_role_change_applies_to_the_very_next_request(client, admin):
     assert code(c.get(u("/admin/users")), 403) == "forbidden"
     assert patch(admin, f"/admin/users/{user['id']}", {"role": "admin"}).status_code == 200
     assert c.get(u("/admin/users")).status_code == 200
-    assert c.get(u("/auth/me")).json()["permissions"] == ["data.read", "users.manage", "config.edit"]
+    assert c.get(u("/auth/me")).json()["permissions"] == ["data.read", "finance.read", "finance.edit", "users.manage", "config.edit"]
     assert patch(admin, f"/admin/users/{user['id']}", {"role": "viewer"}).status_code == 200
     assert code(c.get(u("/admin/users")), 403) == "forbidden"
 
@@ -397,8 +398,9 @@ def test_roles_listing(admin):
     roles = admin.get(u("/admin/roles")).json()["roles"]
     assert [r["code"] for r in roles] == ["admin", "manager", "ouvrier", "viewer"]
     assert all(set(r) == {"code", "label", "permissions"} and r["label"] for r in roles)
-    assert {r["code"]: r["permissions"] for r in roles} == {"admin": ["data.read", "users.manage", "config.edit"], "manager": ["data.read", "config.edit"],
-                                                            "ouvrier": ["data.read"], "viewer": ["data.read"]}
+    assert {r["code"]: r["permissions"] for r in roles} == {"admin": ["data.read", "finance.read", "finance.edit", "users.manage", "config.edit"],
+                                                            "manager": ["data.read", "finance.read", "finance.edit", "config.edit"],
+                                                            "ouvrier": ["data.read"], "viewer": ["data.read", "finance.read"]}
 
 
 def test_approve_reject_and_their_edge_cases(admin):
@@ -587,6 +589,51 @@ def test_unknown_emails_are_limited_too_and_a_success_resets_the_counter():
         assert code(login(c, "a@example.test", "faux-faux-faux"), 401) == "invalid_credentials"   # 5e échec : encore 401
 
 
+def test_registration_limiter_counts_each_address_in_a_sliding_window():
+    now = [0.0]
+    lim = RegistrationLimiter(max_attempts=2, window_seconds=100, clock=lambda: now[0])
+    assert lim.hit("1.1.1.1") == 0
+    now[0] = 30
+    assert lim.hit("1.1.1.1") == 0
+    assert lim.hit("2.2.2.2") == 0                                  # une autre adresse n'est pas touchée
+    now[0] = 40
+    assert lim.hit("1.1.1.1") == 60                                 # refusée : la plus ancienne demande sort de la fenêtre à t = 100
+    now[0] = 99
+    assert lim.hit("1.1.1.1") == 1
+    now[0] = 101
+    assert lim.hit("1.1.1.1") == 0                                  # la 1re demande est sortie de la fenêtre (la refusée n'a pas compté)
+
+
+def test_register_is_limited_per_address_and_every_attempt_counts():
+    now = [0.0]
+    lim = RegistrationLimiter(max_attempts=3, window_seconds=3600, clock=lambda: now[0])
+    good = {"email": "a@example.test", "password": "longpassword", "display_name": "A"}
+    with TestClient(create_app(URL, auth=AuthSettings(enabled=True), registration_limiter=lim)) as c:
+        assert post(c, "/auth/register", good).status_code == 201
+        assert code(post(c, "/auth/register", good), 409) == "email_taken"                  # un échec compte aussi (pas de sondage d'e-mails)
+        assert code(post(c, "/auth/register", {**good, "email": "pas un mail"}), 422) == "invalid_email"
+        r = post(c, "/auth/register", {**good, "email": "b@example.test"})
+        assert code(r, 429) == "too_many_registrations" and 1 <= int(r.headers["retry-after"]) <= 3600
+        assert rows("SELECT 1 FROM app_user WHERE email = 'b@example.test'") == []             # refusée : rien n'est créé
+        now[0] = 3601
+        assert post(c, "/auth/register", {**good, "email": "b@example.test"}).status_code == 201
+
+
+def test_register_stops_when_too_many_accounts_wait_for_approval():
+    lim = RegistrationLimiter(max_attempts=10_000)
+    good = {"email": "a@example.test", "password": "longpassword", "display_name": "A"}
+    with TestClient(create_app(URL, auth=AuthSettings(enabled=True), registration_limiter=lim, max_pending=2)) as c:
+        assert post(c, "/auth/register", good).status_code == 201
+        assert post(c, "/auth/register", {**good, "email": "b@example.test"}).status_code == 201
+        r = post(c, "/auth/register", {**good, "email": "c@example.test"})
+        assert code(r, 503) == "registrations_full"
+        make_user("boss@example.test", role="admin", display_name="Boss")                 # les comptes actifs ne comptent pas
+        admin = logged_in(c.app, "boss@example.test")
+        pid = rows("SELECT id FROM app_user WHERE email = 'a@example.test'")[0]["id"]
+        assert post(admin, f"/admin/users/{pid}/approve").status_code == 200
+        assert post(c, "/auth/register", {**good, "email": "c@example.test"}).status_code == 201     # une place s'est libérée
+
+
 def test_wrong_current_password_on_change_password_is_limited_too(client):
     make_user("a@example.test")
     login(client, "a@example.test")
@@ -641,7 +688,10 @@ def test_auth_off_mode(caplog):
             assert c.get(u("/health")).json() == {"status": "ok", "database": True, "auth": "off"}
             assert c.get(u("/zones")).status_code == 200 and c.get(u("/resources")).status_code == 200      # données ouvertes
             assert code(c.get(u("/auth/me")), 401) == "not_authenticated"                # /auth/me : toujours 401 dans ce mode
-            assert c.get(u("/admin/users")).status_code == 200                           # tout est ouvert, administration comprise
+            assert c.get(u("/zones")).status_code == 200
+            for path in ("/admin/users", "/admin/roles"):                                # données ouvertes, MAIS pas la gestion des comptes
+                assert code(c.get(u(path)), 403) == "auth_disabled", path
+            assert code(post(c, "/admin/users/1/approve"), 403) == "auth_disabled"
             r = login(c, "a@example.test")                                              # la connexion fonctionne mais ne sert à rien
             assert r.status_code == 200 and code(c.get(u("/auth/me")), 401) == "not_authenticated"
             assert code(c.post(u("/auth/logout"), content=b"", headers={"Content-Type": "text/plain"}), 415)   # le garde CSRF reste actif

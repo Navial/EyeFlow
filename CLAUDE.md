@@ -40,20 +40,20 @@ Analyse fonctionnelle (document partagé, à garder à jour) : https://claude.ai
 - Un échange dans les deux sens = **2 flux**. Une perte = un flux `is_loss` vers une entité `kind = 'sink'`.
 - **Les coûts ne sont jamais stockés** : calculés à la lecture (`v_flow_cost`) avec le tarif de l'heure locale
   (heures pleines/creuses, week-end, changements de prix datés). Portée d'un tarif : flux > entité source > ressource.
-- Un stock (silo) est une entité `kind: storage`. Son niveau n'est **pas mesuré** : il est calculé (`v_storage_level` =
-  `attributes.initial_level` + cumul entrées - sorties) et peut dériver tant qu'il n'y a pas de capteur de niveau.
+- Un stock (silo) est une entité `kind: storage`. Sans capteur de niveau (silo de polystyrène), son niveau n'est **pas mesuré** : il est calculé (`v_storage_level` =
+  `attributes.initial_level` + cumul entrées - sorties) et peut dériver. La citerne de mazout, elle, a un capteur de niveau (`storage_reading`).
 - Chaîne polystyrène : fournisseur_pse -> premousseur (+ vapeur, air, électricité) -> **silo_pse** -> formeuse -> expedition ;
   rebuts vers `dechets_matiere`. Le prémousseur n'est pas en flux tendu : il remplit le silo, les formeuses le vident.
 - **Groupes de ressources = `resource.category`** (energy, utility, water, material) : pas de table de plus. Libellés et ordre côté
   front (`GROUP_LABEL`, `GROUP_ORDER` dans `frontend/src/lib/icons.ts`), catégorie inconnue = groupe en fin de liste.
 - **Icônes** : `resource.icon` et `entity.display.icon` (nom Lucide en minuscules-tirets, validé par regex dans `config.py`) ;
   catalogue réel dans `frontend/src/lib/icons.ts` ; nom inconnu = icône de repli par catégorie/type (jamais une erreur).
-- **Euros en temps réel** : `resource.valuation = 'tariff'` (seule valeur pour l'instant, électricité uniquement). Rien n'est stocké :
+- **Euros en temps réel** : `resource.valuation = 'tariff'` (seule valeur pour l'instant ; électricité et mazout). Rien n'est stocké :
   `/graph` joint `v_flow_cost` à l'heure demandée et ne renvoie `cost`/`unit_price` que pour les ressources valorisées. Un montant par
   flux est une valeur au tarif du réseau (le solaire entre à 0 € : une sortie peut dépasser une entrée) ; la dépense réelle est la
   facture nette (flux sortant des entités `source` : achats moins injection), affichée dans la bande `CostStrip` (heure via `/graph`,
   jour via `/costs/bill`). Les autres ressources seront valorisées plus tard par **commandes/livraisons saisies par commande**
-  (quantité + prix) : `valuation: orders` est réservé, pas implémenté.
+  (quantité + prix) : `valuation: orders` est réservé, pas implémenté. Le mazout est le premier cas : voir « Citerne de mazout » ci-dessous.
 - **Migrations** : `db/migrations/NNN_*.sql`, idempotentes, appliquées par `apply_migrations(conn)` dans `flowmon load-config` (même
   transaction) et `flowmon serve` (au mieux). `db/schema.sql` contient aussi les nouveautés pour les bases neuves. Plus besoin de
   `docker compose down -v` pour ces changements-là.
@@ -87,15 +87,20 @@ Analyse fonctionnelle (document partagé, à garder à jour) : https://claude.ai
   = jour entier, y compris le silo (tests `test_live.py`) : ne pas casser cette propriété. Une base sans mesure repart de minuit local, 60 jours en arrière. État : bloc `live` de `GET /site` (lu en base).
   Plus tard (capteurs) : la clé `(flow_id, ts)` n'autorise qu'une valeur par flux et par heure : décider comment garder estimation ET mesure réelle (voir NOTES_A.md) avant de brancher le premier capteur.
 - **Comptes et authentification** : tables `role`, `app_user`, `app_session` (migration `002_auth.sql` + `schema.sql` section 5). Inscription libre, compte `pending` jusqu'à validation par un admin, pas de vérification
-  d'e-mail. Rôles `admin|manager|ouvrier|viewer` ; permissions déclarées dans le CODE (`flowmon/auth/permissions.py` : `PERMISSIONS`, `ROLE_PERMISSIONS`), seules `data.read` (tous) et `users.manage` (admin) existent ;
+  d'e-mail. Rôles `admin|manager|ouvrier|viewer` ; permissions déclarées dans le CODE (`flowmon/auth/permissions.py` : `PERMISSIONS`, `ROLE_PERMISSIONS`), existent `data.read` (tous), `finance.read` (euros, tarifs, prix du marché, écran Coûts : tous SAUF `ouvrier`), `finance.edit` (admin, manager : saisir le prix d'un plein de citerne, voir `NOTES_F.md`), `config.edit` (admin, manager ; aussi la lecture de `GET /config?full=true`) et `users.manage` (admin) ; les routes qui mêlent quantités et euros (`/graph`, flux et bilan d'une machine, `/losses`, `/resources`, `/site`) retirent les champs d'euros pour un rôle sans `finance.read` (`hide_costs`, `COST_KEYS` dans `api/auth_deps.py` : tout NOUVEAU champ d'euros doit y être ajouté) ;
   pour un droit futur : `Depends(require_permission("..."))`. Session = cookie `flowmon_session` (HttpOnly, SameSite=Lax), seul le SHA-256 du jeton est en base, durée absolue `FLOWMON_SESSION_HOURS` (168). Mots de passe : `hashlib.scrypt`
-  (bibliothèque standard, aucune dépendance), 8 caractères minimum. CSRF : `Content-Type: application/json` obligatoire sur POST/PATCH/DELETE (415) + SameSite. Connexions limitées (5 échecs par (IP, e-mail) → 60 s, en mémoire).
-  `FLOWMON_AUTH=off` / `serve --no-auth` : développement seulement, TOUT est ouvert (administration comprise). Une nouvelle route de données se range dans la boucle de `api/app.py` (permission `data.read`) ; un test vérifie qu'aucune route n'est ouverte par oubli.
+  (bibliothèque standard, aucune dépendance), 8 caractères minimum. CSRF : `Content-Type: application/json` obligatoire sur POST/PATCH/DELETE (415) + SameSite. Connexions limitées (5 échecs par (IP, e-mail) → 60 s, en mémoire). Inscriptions limitées (`RegistrationLimiter`, `auth/ratelimit.py`) : 5 demandes par heure et par IP (toute demande compte, réussie ou non) → 429 `too_many_registrations` + `Retry-After` ; au plus 50 comptes `pending` (`MAX_PENDING_ACCOUNTS`) → 503 `registrations_full`.
+  `FLOWMON_AUTH=off` / `serve --no-auth` : développement seulement, les DONNÉES (et l'édition de la configuration) sont ouvertes, mais PAS la gestion des comptes : les routes `/admin/*` répondent 403 `auth_disabled` (`ACCOUNT_PERMISSIONS` dans `api/auth_deps.py`) ; les comptes se gèrent en CLI (`flowmon create-user`). Une nouvelle route de données se range dans la boucle de `api/app.py` (permission `data.read`) ; un test vérifie qu'aucune route n'est ouverte par oubli.
   Le garde-fou « il reste toujours un admin actif » (`last_admin`) est sous verrou SQL. Contrat détaillé des routes et des codes d'erreur : `NOTES_B.md`.
 - **Langues** (en, fr, it ; anglais par défaut) : i18n maison (pas de bibliothèque) dans `frontend/src/i18n/` : `en.ts` est la référence, `fr.ts` et `it.ts` doivent avoir les mêmes clés
   (TypeScript + `i18n.test.ts`). Tout texte visible passe par `useT()` / `translate()` ; jamais de français en dur dans un composant. Langue de départ : mémorisée (`flowmon.lang`) > langue du compte > langue du navigateur (en/fr/it) > anglais.
   Vocabulaire : « Input » / « Output » dans toutes les langues (plus de « Reçoit / Fournit »). Noms traduits : colonnes `name_i18n` (et `description_i18n` pour les flux, migration `003`), API `name` + `names`, front `select: localize`.
   Les messages du code et des tests restent en français, les textes de l'interface sont dans les dictionnaires. Termes italiens à faire relire par une personne du métier (liste dans `NOTES_C.md`).
+- **Citerne de mazout (flux F, `NOTES_F.md`)** : `citerne_mazout` est un stock `storage` AVEC capteur de niveau (`storage_reading`, niveau de fin d'heure) et un flux de livraison `fournisseur_mazout -> citerne_mazout`
+  (`measurement_mode: computed`). Quand le niveau monte, un plein est DÉTECTÉ (`storage_refill`, `flowmon/storage.py`) et son prix est demandé : fenêtre orange sur la vue Usine + liste dans Administration et Coûts
+  (`finance.edit` = admin, manager ; `finance.read` pour la liste). Prix par litre (le total se déduit), jamais 0. Les coûts restent calculés : chaque prix saisi recalcule des tarifs dérivés `plein_<id>` (prix moyen
+  pondéré du stock) et `achat_<id>` (facture du jour du plein) ; un plein non chiffré n'a pas de tarif. Recoupement niveau / débitmètre sur `GET /storage/{code}/consistency` (heures sans plein, ok <= 3 %, warning <= 8 %).
+  Simulation : `flowmon/tank_sim.py` + bloc `tanks:` du YAML de simulation (déterministe ; `flowmon simulate` rejoue niveau, pleins et prix saisis) ; elle disparaît avec le vrai capteur, qui écrira `storage_reading`.
 - Mobile : application web responsive / PWA (pas d'application native).
 - Hébergement : hébergeur externe (à choisir plus tard).
 
@@ -110,7 +115,7 @@ Analyse fonctionnelle (document partagé, à garder à jour) : https://claude.ai
 
 ## État actuel
 
-Fait : schéma SQL, configuration YAML de l'usine démo (12 ressources, 20 entités, 33 flux, 9 tarifs, 1 série de prix),
+Fait : schéma SQL, configuration YAML de l'usine démo (12 ressources, 21 entités, 34 flux, 9 tarifs, 1 série de prix),
 validation + loader idempotent, simulateur cohérent (bilans respectés, fuites d'air 24 h/24, dérive du compresseur,
 silo équilibré chaque jour, prix du marché simulés), CLI (`check-config`, `load-config`, `simulate`, `status`),
 **API FastAPI** (`backend/flowmon/api/`, 31 routes de données + comptes sous `/api/v1`, `flowmon serve`, doc sur `/docs`),
@@ -158,7 +163,7 @@ ressources groupées par famille, pertes), thème clair/sombre, mobile, icônes 
   de `App.tsx` (jamais mémorisé : toujours rangé au chargement ; se ferme au changement d'écran, au toucher du fond, avec Échap).
 - Diagramme : `ReactFlow` est enveloppé dans `.canvas-area` (haut = `--strip-h` + `--tools-h`) car React Flow impose `height:100%` en
   ligne, qui ignorait toute marge. Sur téléphone la rangée `.canvas-tools` est réservée (`--tools-h: 44px`), elle ne recouvre plus rien.
-- Commandes : `cd frontend; npm install; npm run dev` (proxy `/api` vers `flowmon serve`), `npm test` (vitest, 164 tests), `npm run build`.
+- Commandes : `cd frontend; npm install; npm run dev` (proxy `/api` vers `flowmon serve`), `npm test` (vitest, 205 tests), `npm run build`.
   `npm install` est obligatoire après la mise à jour qui ajoute `lucide-react`.
 - **Couches / Sankey par machine** (`features/layers/buildSankey.ts` pur, `sankeyOption.ts`, `MachineSankey.tsx`, `MachineView.tsx`), alimenté par `GET /entities/{code}/flows`. Épaisseur normalisée PAR RESSOURCE (max(total Input, total Output) = 100, plancher 2), calculée avant les filtres : ne jamais la comparer entre ressources. Pertes = hachures. `layoutIterations: 0`. Filtres `flowmon.filters.v2` + `layersView` / `layersEntity`. Détails : `NOTES_D.md`.
 - **Comptes (flux E)** : `AuthProvider` (`auth/AuthContext.tsx`) enveloppe tout ; `AuthGate` ne monte l'application (donc ne lance AUCUNE requête de données) que si `resolveAuthState(health, me)` vaut `ready` ou `off` (`auth/model.ts`). On réagit aux CODES d'erreur (`api/client.ts` : 401 `not_authenticated` = session perdue, 403 `must_change_password`), jamais au seul statut ; un 401 `invalid_credentials` n'est PAS une session perdue. Le cache TanStack est vidé à chaque connexion/déconnexion. Messages d'erreur issus du `code` (`auth/errors.ts`). Langue du compte prioritaire à la connexion (`applyAccountLanguage`). Page `#/admin` (`features/admin/`, permission `users.manage`). i18n : le test exige des clés écrites en toutes lettres (pas de `` t(`x.${v}`) ``). Détails : `NOTES_E.md`.
@@ -200,6 +205,14 @@ Prochaines étapes :
 - Le simulateur est propre à l'usine démo ; ne pas le généraliser, il disparaît avec les vrais capteurs. Il est
   déterministe (graine + heure) et équilibre le silo par jour local ; ne pas casser ces deux propriétés (tests). Il tourne en continu dans `flowmon serve`.
 - Un test de base de données manuel existe : `python backend/scripts/verify_costs.py` (voir son en-tête).
+
+## Avant le déploiement (à ne pas oublier au setup du serveur)
+
+Promis à l'utilisateur : ces points ne gênent pas en local mais comptent dès que l'application est sur un serveur (OVH).
+1. **Adresse IP réelle derrière un relais** (nginx, Caddy, Traefik) : sans réglage, toutes les demandes semblent venir du relais, donc la limite d'inscriptions (5/h/IP) devient globale et le limiteur de connexion ne joue plus que par e-mail. À faire : lancer uvicorn avec `--proxy-headers --forwarded-allow-ips <adresse du relais>` (ne JAMAIS faire confiance à `X-Forwarded-For` venant de n'importe qui) et vérifier que `client_ip()` (`api/auth_deps.py`) voit l'adresse du visiteur.
+2. **HTTPS et cookie de session** : `FLOWMON_COOKIE_SECURE=1` dès qu'il y a HTTPS (le relais termine TLS) ; `FLOWMON_CORS_ORIGINS` = l'adresse publique du site.
+3. **Jamais `FLOWMON_AUTH=off` / `--no-auth` sur le serveur** (les données et l'édition de la configuration sont ouvertes à tous ; la gestion des comptes est déjà refusée dans ce mode).
+4. Mot de passe PostgreSQL (`POSTGRES_PASSWORD`) autre que `flowmon`, base non exposée hors Docker, sauvegardes.
 
 ## Commandes
 

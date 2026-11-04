@@ -21,6 +21,7 @@ from .live import (DEFAULT_DAYS, DEFAULT_MARGIN, LiveSimulator, LiveUnavailable,
 from .loader import LoaderError, apply_config, apply_migrations
 from .simulator import (SimulationError, generate, generate_prices, load_sim_config,
                         refresh_daily_aggregate, write_measurements, write_prices)
+from .tank_sim import advance_tanks
 
 DEFAULT_URL = "postgresql://flowmon:flowmon@127.0.0.1:5432/flowmon"
 
@@ -135,13 +136,19 @@ def cmd_simulate(args):
     with _connect(args.database_url) as conn:
         rows = write_measurements(conn, timestamps, series)
         price_rows = write_prices(conn, timestamps, prices) if prices else 0
+        with conn.transaction():          # citerne : niveaux relevés, pleins détectés (rejoués depuis le début de la période)
+            tanks = advance_tanks(conn, cfg, sim, reset_from=timestamps[0])
         message = refresh_daily_aggregate(conn)
     local = lambda t: t.astimezone(tz).strftime("%Y-%m-%d %H:%M")
     print(f"{rows} mesures écrites ({len(series)} flux x {len(timestamps)} heures), "
           f"du {local(timestamps[0])} au {local(timestamps[-1])} ({cfg['site']['timezone']}).")
     if prices:
         print(f"{price_rows} prix horaires écrits ({', '.join(sorted(prices))}).")
-    unsimulated = [f["code"] for f in cfg["flows"] if f["code"] not in series]
+    for code, info in tanks.items():
+        print(f"Citerne '{code}' : {info['readings']} relevés de niveau, {len(info['refills'])} plein(s) détecté(s) "
+              f"({info['auto_priced']} chiffré(s) avec un prix fictif d'historique, "
+              f"{len(info['refills']) - info['auto_priced']} à chiffrer dans l'application).")
+    unsimulated = [f["code"] for f in cfg["flows"] if f["code"] not in series and f["to"] not in tanks]
     if unsimulated:
         print(f"Flux sans modèle de simulation (pas de mesures fictives) : {', '.join(unsimulated)}")
     for item in cfg["price_series"]:

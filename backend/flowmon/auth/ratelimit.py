@@ -77,3 +77,49 @@ class LoginRateLimiter:
             oldest = sorted(self._entries, key=lambda k: self._entries[k].last_failure)
             for k in oldest[: len(oldest) // 2]:
                 del self._entries[k]
+
+
+REGISTRATIONS_PER_WINDOW = 5
+REGISTRATION_WINDOW_SECONDS = 60 * 60.0
+MAX_PENDING_ACCOUNTS = 50
+
+
+class RegistrationLimiter:
+    """Inscriptions libres : au plus `max_attempts` demandes par adresse IP et par fenêtre glissante (1 h par défaut).
+
+    Toute demande compte, qu'elle réussisse ou non (une adresse déjà prise compte aussi : sinon on pourrait sonder les
+    e-mails à volonté). Même limite assumée que `LoginRateLimiter` : état en mémoire, propre au processus, et derrière un
+    proxy inverse toutes les demandes semblent venir de la même adresse (la limite devient alors globale, ce qui reste sûr).
+    """
+
+    def __init__(self, max_attempts: int = REGISTRATIONS_PER_WINDOW, window_seconds: float = REGISTRATION_WINDOW_SECONDS,
+                 clock: Callable[[], float] = time.monotonic, max_entries: int = MAX_ENTRIES):
+        self.max_attempts = max_attempts
+        self.window_seconds = window_seconds
+        self.max_entries = max_entries
+        self._clock = clock
+        self._hits: dict[str, list[float]] = {}
+        self._lock = threading.Lock()
+
+    def hit(self, ip: str | None) -> int:
+        """Enregistre une demande. Renvoie 0 si elle est permise, sinon les secondes à attendre (la demande refusée n'est pas comptée)."""
+        key = ip or "unknown"
+        now = self._clock()
+        with self._lock:
+            if len(self._hits) >= self.max_entries:
+                self._purge(now)
+            recent = [t for t in self._hits.get(key, ()) if now - t < self.window_seconds]
+            if len(recent) >= self.max_attempts:
+                self._hits[key] = recent
+                return max(1, math.ceil(recent[0] + self.window_seconds - now))
+            recent.append(now)
+            self._hits[key] = recent
+            return 0
+
+    def _purge(self, now: float) -> None:
+        for k in [k for k, v in self._hits.items() if not v or now - v[-1] >= self.window_seconds]:
+            del self._hits[k]
+        if len(self._hits) >= self.max_entries:
+            oldest = sorted(self._hits, key=lambda k: self._hits[k][-1])
+            for k in oldest[: len(oldest) // 2]:
+                del self._hits[k]

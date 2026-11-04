@@ -26,7 +26,7 @@ pytestmark = pytest.mark.skipif(not URL, reason="TEST_DATABASE_URL non défini (
 ROOT = Path(__file__).resolve().parents[2]
 UTC = dt.timezone.utc
 TZ = ZoneInfo("Europe/Brussels")
-TABLES = ("measurement price_hourly sensor conversion tariff_period tariff flow entity zone price_series resource site "
+TABLES = ("storage_refill storage_reading measurement price_hourly sensor conversion tariff_period tariff flow entity zone price_series resource site "
           "config_load")
 
 
@@ -74,7 +74,7 @@ def db(cfg):
 @pytest.fixture()
 def conn(db):
     """Connexion de test ; mesures et prix vidés avant chaque test (la configuration reste chargée)."""
-    db.execute("TRUNCATE measurement, price_hourly")
+    db.execute("TRUNCATE measurement, price_hourly, storage_reading, storage_refill")
     return db
 
 
@@ -95,8 +95,14 @@ def make(cfg, sim, now, **kwargs):
     return simulator, clock
 
 
+def sim_flows(cfg):
+    """Flux simulés : tous sauf la livraison de mazout, déduite du niveau de la citerne (mesures `computed`, hors décompte)."""
+    return [f for f in cfg["flows"] if f["to"] != "citerne_mazout"]
+
+
 def count(conn, table="measurement"):
-    return conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
+    where = " WHERE origin <> 'computed'" if table == "measurement" else ""
+    return conn.execute(f"SELECT count(*) FROM {table}{where}").fetchone()[0]
 
 
 def db_series(conn):
@@ -114,7 +120,7 @@ def test_catch_up_from_an_empty_base_writes_every_finished_hour_exactly_as_a_bat
     now = local(2026, 10, 27, 9, 30)                       # 3 jours de départ, dont le dimanche de 25 h
     simulator, _ = make(cfg, sim, now, days=3)
     assert simulator.tick(conn) == 24 + 25 + 24 + 9        # 24/10 à 27/10 08:00 inclus
-    n_flows = len(cfg["flows"])
+    n_flows = len(sim_flows(cfg))
     assert count(conn) == 82 * n_flows == 2706 and count(conn, "price_hourly") == 82
     assert conn.execute("SELECT DISTINCT origin FROM measurement").fetchall() == [("simulated",)]
     assert last_simulated_hour(conn) == local(2026, 10, 27, 8).astimezone(UTC)      # 9 h-10 h n'est pas terminée
@@ -127,6 +133,20 @@ def test_catch_up_from_an_empty_base_writes_every_finished_hour_exactly_as_a_bat
     _, prices = generate_prices(cfg, sim, local(2026, 10, 24).astimezone(UTC), local(2026, 10, 27, 9).astimezone(UTC))
     rows = conn.execute("SELECT price FROM price_hourly WHERE series_code = 'spot_be' ORDER BY ts").fetchall()
     assert [float(r[0]) for r in rows] == pytest.approx(prices["spot_be"], abs=1e-5)
+
+
+def test_the_tank_level_is_written_with_the_hours_and_refills_are_left_to_be_priced(conn, cfg, sim):
+    """Départ 10 jours en arrière : au moins un plein (niveau de départ 5 000 L, consommation ~600 L/jour), récent donc à chiffrer."""
+    now = local(2026, 10, 27, 9, 30)
+    simulator, _ = make(cfg, sim, now, days=10)
+    n = simulator.tick(conn)
+    assert conn.execute("SELECT count(*) FROM storage_reading WHERE entity_code = 'citerne_mazout'").fetchone()[0] == n
+    refills = conn.execute("SELECT status, origin FROM storage_refill").fetchall()
+    assert refills and all(r == ("pending", "simulated") for r in refills)              # moins de 14 jours : personne n'a encore chiffré
+    assert simulator.tick(conn) == 0                                                    # rien de neuf : rien de réécrit
+    assert conn.execute("SELECT count(*) FROM storage_reading").fetchone()[0] == n
+    later, _ = make(cfg, sim, local(2026, 10, 27, 12, 30), days=10)
+    assert later.tick(conn) == 3 and conn.execute("SELECT count(*) FROM storage_reading").fetchone()[0] == n + 3   # le niveau suit, heure après heure
 
 
 def test_silo_level_in_the_database_matches_the_batch_and_returns_to_its_start_each_day(conn, cfg, sim):
@@ -166,7 +186,7 @@ def test_a_gap_of_several_weeks_is_filled_in_batches(conn, cfg, sim):
     simulator, _ = make(cfg, sim, local(2026, 11, 2, 9, 0, 10), batch_hours=100)    # 33 jours : plusieurs lots
     written = simulator.tick(conn)
     assert written == int((local(2026, 11, 2, 8).astimezone(UTC) - stop_ts) / HOUR)
-    assert written > 700 and count(conn) == (24 + written) * len(cfg["flows"])
+    assert written > 700 and count(conn) == (24 + written) * len(sim_flows(cfg))
     hours = conn.execute("SELECT count(DISTINCT ts), max(ts) - min(ts) FROM measurement").fetchone()
     assert hours[0] == 24 + written and hours[1] == (24 + written - 1) * HOUR               # aucun trou
 
@@ -207,7 +227,7 @@ def test_an_existing_measurement_is_never_overwritten(conn, cfg, sim):
     assert simulator.tick(conn) == 1                              # l'heure est « à refaire »...
     row = conn.execute("SELECT quantity, origin FROM measurement WHERE ts = %s AND flow_id = (SELECT min(flow_id) FROM flow)", (h,)).fetchone()
     assert row == (12345, "sensor")                               # ...mais rien n'est écrasé
-    assert conn.execute("SELECT count(*) FROM measurement WHERE ts = %s", (h,)).fetchone()[0] == len(cfg["flows"])
+    assert conn.execute("SELECT count(*) FROM measurement WHERE ts = %s AND origin <> 'computed'", (h,)).fetchone()[0] == len(sim_flows(cfg))
 
 
 # --------------------------------------------------------------------- verrou consultatif
@@ -232,7 +252,7 @@ def test_only_one_process_writes_and_the_other_takes_over(conn, cfg, sim):
     standby.stop()
     thread.join(5)
     assert not thread.is_alive() and standby.status == "stopped"
-    assert count(conn) == (24 + 9) * len(cfg["flows"])                         # 26/10 entier + 27/10 de 00:00 à 08:00
+    assert count(conn) == (24 + 9) * len(sim_flows(cfg))                         # 26/10 entier + 27/10 de 00:00 à 08:00
 
 
 def test_two_concurrent_writers_never_duplicate(conn, cfg, sim):
@@ -254,7 +274,7 @@ def test_two_concurrent_writers_never_duplicate(conn, cfg, sim):
     [t.join(30) for t in threads]
     assert not errors
     hours = conn.execute("SELECT count(DISTINCT ts) FROM measurement").fetchone()[0]
-    assert count(conn) == hours * len(cfg["flows"])
+    assert count(conn) == hours * len(sim_flows(cfg))
 
 
 # --------------------------------------------------------------------- la boucle complète avec horloge simulée

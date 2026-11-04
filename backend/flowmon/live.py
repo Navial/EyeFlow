@@ -42,6 +42,7 @@ import yaml
 from .config import ConfigError, read_config
 from .simulator import (HOUR, UTC, SimulationError, _floor_hour, _hours, generate, generate_prices, load_sim_config,
                         refresh_daily_aggregate, write_measurements, write_prices)
+from .tank_sim import advance_tanks
 
 log = logging.getLogger("flowmon.live")
 
@@ -301,6 +302,7 @@ class LiveSimulator:
         last = last_simulated_hour(conn)
         hours = pending_hours(last, now, self.tz, margin=self.s.margin, days=self.s.days)
         if not hours:
+            self._advance_tanks(conn)         # rattrape aussi le niveau d'une citerne ajoutée à une base déjà remplie
             return 0
         batches = split_batches(hours, self.s.batch_hours)
         if len(hours) > 1:
@@ -327,8 +329,23 @@ class LiveSimulator:
         if len(hours) > 1 and done:
             log.info("rattrapage terminé : %d heures, %d mesures%s, en %.1f s", done, rows_total,
                      f" et {prices_total} prix" if prices_total else "", time.monotonic() - started)
+        self._advance_tanks(conn)
         self._maybe_refresh_aggregate(conn, done)
         return done
+
+    def _advance_tanks(self, conn) -> None:
+        """Niveau de la citerne et pleins détectés pour les heures écrites. Une erreur ici n'arrête pas les mesures : journalisée,
+        et la passe suivante repart du dernier relevé en base."""
+        try:
+            with conn.transaction():
+                report = advance_tanks(conn, self.s.cfg, self.s.sim)
+        except (psycopg.Error, ValueError, SimulationError) as exc:
+            log.warning("niveau de citerne non mis à jour : %s", _first_line(exc))
+            return
+        for code, info in report.items():
+            if info["refills"]:
+                log.info("citerne '%s' : %d plein(s) détecté(s)%s", code, len(info["refills"]),
+                         f" ({info['auto_priced']} chiffré(s) en historique)" if info["auto_priced"] else " : prix à saisir")
 
     @property
     def site_tz_name(self) -> str:

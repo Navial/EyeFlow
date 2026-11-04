@@ -110,6 +110,8 @@ Traduits avec soin mais à valider par quelqu'un du métier (EPS = polystyrène 
 
 - Édition et plus-value solaire (clés `edit.*`, `panel.gain.*`, `panel.revenue.*`, `node.gain*`) : « guadagno » pour la plus-value,
   « ricavo » pour le revenu de l'injection, « immissione in rete », « riacquistato », « stoccaggio », « uscita » (sortie du système).
+- Citerne de mazout (clés `refill.*`, `consistency.*`) : « rifornimento » (plein), « cisterna » (citerne), « consegna » (livraison), « fittizio » (prix d'historique inventé),
+  « verifica incrociata dei sensori » (recoupement niveau / débitmètre), « livello rilevato » (niveau mesuré par le capteur).
 
 ## 8. Points de fusion probables (fichiers que d'autres flux modifient aussi)
 `frontend/src/App.tsx` (en-tête : `<LanguageSwitch />` avant `ThemeButton`, textes), `main.tsx` (`I18nProvider`), `api/client.ts`

@@ -15,6 +15,7 @@ import { MONEY_EPS, type DisplayEdge, type Structure } from './model'
 import { periodLabel } from './CostStrip'
 import { isSelectableKind } from '../layers/buildSankey'
 import { kindLabel, NodeIcon } from './nodes'
+import { ConsistencySection } from '../refills/Consistency'
 
 /** Mode de mesure d'un flux -> libellé (« estimated » existe dans la configuration ; un mélange de modes = « mixed »). */
 const MODE_KEY: Record<string, TKey> = {
@@ -278,9 +279,10 @@ export function DetailPanel({ site, graph, selection, structure, edges, onClose,
           <section className="panel-sec">
             <h3>{t('panel.storage.title')}</h3>
             <div className="big-number">{fmtQty(storage.level, resources.get(storage.resource)?.unit ?? '')}</div>
-            <p className="muted">{t('panel.storage.capacity', { capacity: fmtNumber(storage.capacity ?? 0), unit: prettyUnit(resources.get(storage.resource)?.unit ?? '') })}</p>
+            <p className="muted">{t(storage.measured ? 'panel.storage.capacityMeasured' : 'panel.storage.capacity', { capacity: fmtNumber(storage.capacity ?? 0), unit: prettyUnit(resources.get(storage.resource)?.unit ?? '') })}</p>
           </section>
         )}
+        {storage?.measured && <ConsistencySection entity={content.code} unit={resources.get(storage.resource)?.unit ?? ''} />}
         <Balance site={site} entity={content.code} graph={graph} nameOf={nameOf} fmt={fmt} />
         {attrs.length > 0 && (
           <section className="panel-sec">

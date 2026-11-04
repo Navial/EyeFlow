@@ -5,7 +5,7 @@ import { hasKey, setCurrentLang, translate, translateIn, LANGS } from '../i18n'
 import { authErrorKey, authErrorTone, isKnownCode, isRateLimited, retryAfterOf } from './errors'
 import { PERMISSION_KEYS, ROLE_KEYS, permissionLabel, roleLabel } from './labels'
 import {
-  MIN_PASSWORD, adminAccess, canEditConfig, hasPermission, initials, looksLikeEmail, passwordChecks, passwordOk, resolveAuthState, sameUser, secondsLeft, userOf,
+  MIN_PASSWORD, adminAccess, canEditConfig, canEditPrices, canSeeCosts, hasPermission, initials, looksLikeEmail, passwordChecks, passwordOk, resolveAuthState, sameUser, secondsLeft, userOf,
 } from './model'
 
 const user = (over: Partial<AuthUser> = {}): AuthUser => ({
@@ -65,6 +65,15 @@ describe('permissions', () => {
   it('édition de la configuration : permission config.edit ; sans authentification, ouverte comme le serveur', () => {
     expect(canEditConfig({ kind: 'ready', user: user({ role: 'manager', permissions: ['data.read', 'config.edit'] }) })).toBe(true)
     expect(canEditConfig({ kind: 'ready', user: user() })).toBe(false)
+    expect(canSeeCosts({ kind: 'ready', user: user({ permissions: ['data.read', 'finance.read'] }) })).toBe(true)
+    expect(canSeeCosts({ kind: 'ready', user: user() })).toBe(false)          // l'ouvrier : pas d'euros
+    expect(canSeeCosts({ kind: 'must_change', user: user({ permissions: ['finance.read'] }) })).toBe(false)
+    expect(canSeeCosts({ kind: 'off' })).toBe(true)
+    expect(canEditPrices({ kind: 'ready', user: user({ role: 'manager', permissions: ['data.read', 'finance.read', 'finance.edit'] }) })).toBe(true)
+    expect(canEditPrices({ kind: 'ready', user: user({ permissions: ['data.read', 'finance.read'] }) })).toBe(false)     // le lecteur voit les prix, ne les saisit pas
+    expect(canEditPrices({ kind: 'must_change', user: user({ permissions: ['finance.edit'] }) })).toBe(false)
+    expect(canEditPrices({ kind: 'anonymous' })).toBe(false)
+    expect(canEditPrices({ kind: 'off' })).toBe(true)
     expect(canEditConfig({ kind: 'must_change', user: user({ permissions: ['config.edit'] }) })).toBe(false)
     expect(canEditConfig({ kind: 'anonymous' })).toBe(false)
     expect(canEditConfig({ kind: 'off' })).toBe(true)
@@ -121,7 +130,7 @@ describe('codes d’erreur -> messages', () => {
   const CODES: [number, string][] = [
     [401, 'invalid_credentials'], [403, 'account_pending'], [403, 'account_disabled'], [429, 'too_many_attempts'], [409, 'email_taken'],
     [422, 'invalid_email'], [422, 'invalid_display_name'], [422, 'weak_password'], [422, 'validation_error'], [401, 'not_authenticated'],
-    [403, 'must_change_password'], [403, 'forbidden'], [409, 'last_admin'], [404, 'not_found'], [409, 'invalid_state'], [422, 'invalid_role'],
+    [403, 'must_change_password'], [403, 'forbidden'], [429, 'too_many_registrations'], [503, 'registrations_full'], [409, 'last_admin'], [404, 'not_found'], [409, 'invalid_state'], [422, 'invalid_role'],
   ]
   it('chaque code du contrat du flux B a son message propre (pas le message générique du statut)', () => {
     for (const [status, code] of CODES) {
@@ -192,9 +201,9 @@ describe('libellés des rôles et des permissions', () => {
     expect(roleLabel(t, 'stagiaire', 'Intern')).toBe('Intern')
     expect(roleLabel(t, 'stagiaire')).toBe('stagiaire')
   })
-  it('permissions du registre du serveur (data.read, users.manage) traduites ; une inconnue reste son code', () => {
+  it('permissions du registre du serveur (data.read, finance.read, finance.edit, users.manage, config.edit) traduites ; une inconnue reste son code', () => {
     const t = (k: Parameters<typeof translate>[0]) => translate(k)
-    expect(Object.keys(PERMISSION_KEYS).sort()).toEqual(['config.edit', 'data.read', 'users.manage'])
+    expect(Object.keys(PERMISSION_KEYS).sort()).toEqual(['config.edit', 'data.read', 'finance.edit', 'finance.read', 'users.manage'])
     expect(permissionLabel(t, 'users.manage')).toBe('Manage user accounts and roles')
     expect(permissionLabel(t, 'reports.export')).toBe('reports.export')
   })

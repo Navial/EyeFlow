@@ -8,7 +8,7 @@ import { resourceIcon } from '../../lib/icons'
 import { addDays, localDate } from '../../lib/time'
 import { useFilters } from '../../state/filters'
 import { useIconColor } from '../../state/theme'
-import { MONEY_EPS } from './model'
+import { MONEY_EPS, hourBill, stripPrice } from './model'
 
 /** Plage tarifaire (HP, HC, spot, unique...) dans la langue courante ; une plage inconnue s'écrit telle quelle. */
 export const periodLabel = (period: string): string => translateOptional(`tariff.period.${period}`) ?? period
@@ -33,14 +33,13 @@ export function CostStrip({ graph, site }: { graph: GraphResponse; site: SiteInf
     const kind = new Map(graph.nodes.map((n) => [n.code, n.kind]))
     return valued.map((r) => {
       const edges = graph.edges.filter((e) => e.resource === r.code)
-      const bill = edges.filter((e) => kind.get(e.from_entity) === 'source' && e.cost !== null && e.cost !== undefined)
-      const hour = bill.length ? bill.reduce((sum, e) => sum + (e.cost ?? 0), 0) : null
-      // Prix du réseau : le plus gros achat de l'heure (hors injection vers une source).
-      const buy = edges
-        .filter((e) => kind.get(e.from_entity) === 'source' && kind.get(e.to_entity) !== 'source' && (e.unit_price ?? 0) > 0)
-        .sort((a, b) => (b.quantity ?? 0) - (a.quantity ?? 0))[0]
-      const dayCost = billQ.data?.rows.find((x) => x.resource === r.code)?.cost ?? null
-      return { r, hour, price: buy?.unit_price ?? null, period: buy?.price_period ?? null, dayCost }
+      const kindOf = (code: string) => kind.get(code)
+      const hour = hourBill(edges, kindOf)
+      const { price, period } = stripPrice(edges, kindOf)
+      // Aucune ligne de facture ce jour-là (pas de livraison de mazout) : rien n'a été acheté, 0 € ; une ligne sans tarif reste « — ».
+      const row = billQ.data?.rows.find((x) => x.resource === r.code)
+      const dayCost = billQ.data ? (row ? row.cost : 0) : null
+      return { r, hour, price, period, dayCost }
     })
   }, [graph, valued, billQ.data])
 

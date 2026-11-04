@@ -14,6 +14,7 @@ import { FiltersProvider } from './state/filters'
 import { ThemeProvider } from './state/theme'
 import './styles.css'
 import './auth.css'
+import './features/refills/refills.css'
 
 // Une erreur 4xx (401 session perdue, 403 refus, 404...) ne change pas en réessayant : on ne la répète pas. Réseau et 5xx : un essai de plus.
 const client = new QueryClient({

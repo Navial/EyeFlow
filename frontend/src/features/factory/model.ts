@@ -233,3 +233,31 @@ export function widthScale(edges: DisplayEdge[], schematic = false): (e: Display
     return q > 0 && m > 0 ? 2.5 + 9.5 * Math.sqrt(q / m) : 1.6
   }
 }
+
+// ----------------------------------------------------------------------------- bandeau « argent »
+type PricedEdge = Pick<GraphEdge, 'resource' | 'from_entity' | 'to_entity' | 'quantity' | 'cost' | 'unit_price' | 'price_period'>
+
+/**
+ * Facture de l'heure d'une ressource : somme des coûts des flux qui sortent d'une source (achats moins injection).
+ * Un flux de quantité nulle coûte 0 même sans tarif (pas de livraison de mazout cette heure-là : 0 €, pas « — »).
+ * Null s'il n'y a aucun flux chiffrable (ressource sans tarif ce jour-là).
+ */
+export function hourBill(edges: readonly PricedEdge[], kindOf: (entity: string) => string | undefined): number | null {
+  const costs = edges
+    .filter((e) => kindOf(e.from_entity) === 'source')
+    .map((e) => e.cost ?? (e.quantity === 0 ? 0 : null))
+    .filter((c): c is number => c !== null)
+  return costs.length ? costs.reduce((a, c) => a + c, 0) : null
+}
+
+/**
+ * Prix à afficher pour une ressource : le plus gros achat de l'heure (flux d'une source vers autre chose qu'une source). Sans achat
+ * cette heure-là (la citerne de mazout n'est livrée que de temps en temps), le prix de ce que le stock fournit : son prix moyen.
+ */
+export function stripPrice(edges: readonly PricedEdge[], kindOf: (entity: string) => string | undefined): { price: number | null; period: string | null } {
+  const biggest = (from: string, notTo?: string) => edges
+    .filter((e) => kindOf(e.from_entity) === from && (notTo === undefined || kindOf(e.to_entity) !== notTo) && (e.unit_price ?? 0) > 0)
+    .sort((a, b) => (b.quantity ?? 0) - (a.quantity ?? 0))[0]
+  const edge = biggest('source', 'source') ?? biggest('storage')
+  return { price: edge?.unit_price ?? null, period: edge?.price_period ?? null }
+}

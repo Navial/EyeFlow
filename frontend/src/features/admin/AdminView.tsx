@@ -16,6 +16,7 @@ import { Icon } from '../../components/Icon'
 import { useT } from '../../i18n'
 import type { TKey } from '../../i18n/core'
 import { copyText, selectContents } from '../../lib/clipboard'
+import { RefillList } from '../refills/RefillList'
 import { ADMIN_USERS_KEY, useAdminRoles, useAdminUsers } from './hooks'
 import {
   STATUS_FILTERS, filterUsers, fmtInstant, needsSelfDemotionConfirm, pendingUsers, sortUsers, statusCounts,
@@ -190,6 +191,8 @@ function AdminPage({ timezone }: { timezone: string }) {
               </ul>
             )}
           </section>
+
+          <RefillList timezone={timezone} titleId="refills-title" />
 
           <section className="admin-card" aria-labelledby="users-title">
             <div className="admin-card-head">

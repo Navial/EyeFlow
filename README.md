@@ -20,6 +20,7 @@ et les coûts (heures pleines/creuses incluses). Une installation = une usine = 
 | Comptes et authentification (inscription validée par un admin, rôles, sessions par cookie, CLI) | fait (backend ; écrans : voir plus bas) |
 | Interface en anglais, français et italien (noms de l'usine traduits) | fait |
 | Écran Coûts (facture, comparaison de contrats, coût par machine) | fait |
+| Citerne de mazout : niveau par capteur, pleins détectés, prix demandé à chaque plein, recoupement niveau / débit (`NOTES_F.md`) | fait |
 | Qualité des données, PWA installable | à faire (l'API de qualité est prête) |
 
 ## Prérequis (à installer une fois)
@@ -120,11 +121,11 @@ des flux quasi nuls à ces heures-là sont normaux (fuites d'air et veille de la
 
 L'API exige une session (cookie `flowmon_session`) pour toutes les routes de données. Restent ouvertes : `GET /api/v1/health`, `POST /api/v1/auth/register`, `POST /api/v1/auth/login` (+ `logout`), `/docs`, `/openapi.json`.
 
-- **Inscription libre, compte « en attente »** : un administrateur le valide (ou le refuse) dans l'administration ; pas de vérification d'e-mail.
-- **Rôles** : `admin`, `manager`, `ouvrier`, `viewer`. Pour l'instant seul `admin` a un effet (gestion des comptes) ; les autres lisent les données.
+- **Inscription libre, compte « en attente »** : un administrateur le valide (ou le refuse) dans l'administration ; pas de vérification d'e-mail. Freins : 5 demandes par heure et par adresse IP (429 `too_many_registrations`) et 50 comptes en attente au plus (503 `registrations_full` : un administrateur doit d'abord traiter la file).
+- **Rôles** : `admin`, `manager`, `ouvrier`, `viewer`. `admin` gère les comptes ; `admin` et `manager` modifient la configuration (et lisent le contenu complet de `GET /config?full=true`) ; `ouvrier` ne voit **aucun euro** (ni l'écran Coûts, ni les montants sur le diagramme, ni les tarifs : le serveur retire ces champs) ; `viewer` lit tout, euros compris.
 - **Mot de passe temporaire** : un admin (ou `flowmon reset-password --email ...`) en génère un, affiché une seule fois ; la personne doit le changer à sa connexion suivante.
 - **Premier administrateur** : `flowmon create-user --email vous@exemple.be --role admin`. Autres commandes : `flowmon list-users`, `flowmon reset-password --email ...`.
-- **Développement sans connexion** : `flowmon serve --no-auth` (ou `$env:FLOWMON_AUTH = "off"`). Tout est alors ouvert, administration comprise ; un avertissement s'affiche au démarrage. Ne jamais l'utiliser sur un serveur accessible par d'autres.
+- **Développement sans connexion** : `flowmon serve --no-auth` (ou `$env:FLOWMON_AUTH = "off"`). Les données sont alors ouvertes, mais pas la gestion des comptes (elle répond 403 ; les comptes se créent avec `flowmon create-user`) ; un avertissement s'affiche au démarrage. Ne jamais l'utiliser sur un serveur accessible par d'autres.
 - Réglages : `FLOWMON_AUTH` (on/off), `FLOWMON_SESSION_HOURS` (168), `FLOWMON_COOKIE_SECURE=1` (cookie réservé à HTTPS : à activer dès qu'il y a HTTPS), `FLOWMON_CORS_ORIGINS`.
 - Les requêtes qui modifient (POST/PATCH/DELETE) doivent porter `Content-Type: application/json`, même sans corps (sinon 415).
 
@@ -135,7 +136,7 @@ Les tests de l'API tournent sur une vraie base et **la vident** : utilise une ba
 ```powershell
 docker compose exec db psql -U flowmon -d flowmon -c "CREATE DATABASE flowmon_test"
 docker compose exec db psql -U flowmon -d flowmon_test -f /docker-entrypoint-initdb.d/10-schema.sql
-$env:TEST_DATABASE_URL = "postgresql://flowmon:flowmon@localhost:5432/flowmon_test"
+$env:TEST_DATABASE_URL = "postgresql://flowmon:flowmon@127.0.0.1:5432/flowmon_test"
 cd backend; pytest
 ```
 
@@ -242,8 +243,9 @@ l'historique reste valorisé au prix de l'époque.
   https://lucide.dev/icons ; ceux déjà utilisables sont listés dans `frontend/src/lib/icons.ts`. Pour en ajouter un :
   l'importer de `lucide-react` et l'ajouter à `ICONS` dans ce fichier. Un nom absent ou inconnu n'est pas une erreur : une
   icône par défaut est choisie d'après la catégorie (ressource) ou le type (entité).
-- **Euros** : `valuation: tariff` sur une ressource (aujourd'hui l'électricité seulement) affiche sa valeur en euros au tarif
-  en vigueur. Sans cette ligne, aucun montant n'est affiché pour la ressource.
+- **Euros** : `valuation: tariff` sur une ressource (électricité et mazout aujourd'hui) affiche sa valeur en euros au tarif
+  en vigueur. Sans cette ligne, aucun montant n'est affiché pour la ressource. Le prix du mazout n'est pas dans le fichier : il est
+  demandé à chaque plein de la citerne (pop-up orange sur la vue Usine, ou liste dans Administration / Coûts), voir `NOTES_F.md`.
 - `flowmon load-config` (et `flowmon serve`) applique tout seul les petites migrations de `db/migrations/` à une base existante :
   inutile de la recréer ni de perdre les mesures.
 

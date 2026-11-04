@@ -71,7 +71,8 @@ export interface TreeNodeDto {
 
 export interface GraphZone { code: string; name: string; names?: NameMap; parent_code: string | null }
 
-export interface StorageLevel { resource: string; level: number | null; capacity: number | null }
+/** `measured` : niveau relevé par un capteur de niveau (citerne) ; faux = niveau calculé (entrées - sorties). */
+export interface StorageLevel { resource: string; level: number | null; capacity: number | null; measured?: boolean }
 
 export interface GraphNode {
   code: string
@@ -257,3 +258,49 @@ export interface CostCompareResponse {
 
 export interface CostEntityRow { entity: string; entity_name: string; entity_names?: NameMap; resource: string; quantity: number | null; cost: number | null }
 export interface CostEntityResponse { meta: { from: string; to: string; scenario: string; currency: string }; rows: CostEntityRow[] }
+
+
+// ----------------------------------------------------------------------------- citerne : pleins à chiffrer, cohérence niveau / débit
+export type RefillStatus = 'pending' | 'priced' | 'dismissed'
+
+/** Un remplissage détecté (le niveau a monté) ; `unit_price` en devise du site par unité de la ressource. */
+export interface Refill {
+  id: number
+  entity: string
+  entity_name: string
+  entity_names?: NameMap
+  resource: string
+  unit: string
+  /** Début de l'heure où le niveau a monté (heure locale de l'usine, ISO). */
+  t: string
+  quantity: number
+  hours: number
+  level_before: number | null
+  level_after: number | null
+  status: RefillStatus
+  unit_price: number | null
+  total_price: number | null
+  priced_at: string | null
+  priced_by: number | null
+  /** Plein produit par le simulateur (prix d'historique fictif compris). */
+  simulated: boolean
+}
+
+export interface RefillsResponse { meta: { currency: string; pending: number }; rows: Refill[] }
+
+export type ConsistencyStatus = 'ok' | 'warning' | 'alert' | 'unknown'
+
+export interface ConsistencyResponse {
+  meta: { from: string; to: string; entity: string; resource?: string; unit?: string }
+  available: boolean
+  hours?: number
+  /** Baisse du niveau relevé et sortie mesurée par le débitmètre, sur les heures sans remplissage. */
+  level_drop?: number
+  flow_out?: number
+  difference?: number
+  difference_pct?: number | null
+  status?: ConsistencyStatus
+  tolerance_pct?: number
+  alert_pct?: number
+  days?: { date: string; level_drop: number; flow_out: number; difference: number }[]
+}

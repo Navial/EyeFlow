@@ -64,11 +64,12 @@ Précisions et extensions (rien ne contredit le contrat ; **à lire par le flux 
 8. `GET /admin/users` : trié du plus ancien au plus récent (file d'attente de validation). Dates en UTC (`+00:00`).
 9. `GET /health` → `{"status":"ok","database":true,"auth":"on"|"off"}` ; 503 `{"status":"error","database":false,"auth":...}` si la base ne répond pas (3 s). L'ancien champ `last_measurement` est supprimé (route ouverte : on n'y expose pas de données).
    `POST /auth/logout` est volontairement ouvert : sans session il répond quand même 204 et efface le cookie.
-10. `FLOWMON_AUTH=off` : plus AUCUNE exigence, **administration des comptes comprise** (choix simple : ce mode est un outil de développement). `/auth/me` répond toujours 401 `not_authenticated`, `/health` dit `"auth":"off"`. Login/register fonctionnent mais ne servent à rien.
+10. `FLOWMON_AUTH=off` : plus AUCUNE exigence sur les données et l'édition de la configuration, mais la **gestion des comptes reste fermée** : `/admin/*` répond 403 `auth_disabled` (il n'y a pas de comptes à gérer ; on les crée en CLI). `/auth/me` répond toujours 401 `not_authenticated`, `/health` dit `"auth":"off"`. Login/register fonctionnent mais ne servent à rien.
 11. CORS : `allow_credentials=True` et méthodes GET/POST/PATCH/DELETE pour les origines listées seulement (inutile avec le proxy Vite, qui rend tout same-origin ; nécessaire si `VITE_API_URL` pointe ailleurs, avec `credentials: 'include'`).
 12. Langue : `language` vaut `null` tant que la personne n'a rien choisi (`PATCH /auth/me {"language":null}` l'efface) ; `register` accepte `language` optionnel. La base prime : c'est à E de la lire dans la réponse de login/`me`.
+13. Inscriptions limitées (ajout) : `POST /auth/register` compte chaque demande par IP (5 par heure, fenêtre glissante, y compris les refus 409/422 : pas de sondage d'e-mails) -> 429 `too_many_registrations` + `Retry-After` ; et au plus 50 comptes `pending` -> 503 `registrations_full`. Réglable via `create_app(registration_limiter=..., max_pending=...)` ; état en mémoire (même limite que le limiteur de connexion).
 
-Permissions : `data.read` (4 rôles) et `users.manage` (admin). Pour un droit futur : l'ajouter à `PERMISSIONS`, l'attribuer dans `ROLE_PERMISSIONS` (`flowmon/auth/permissions.py`), puis
+Permissions : `data.read` (4 rôles), `finance.read` (admin, manager, viewer : euros, tarifs, prix, écran Coûts ; l'ouvrier reçoit 403 sur `/costs/*`, `/tariffs*`, `/prices*` et des réponses SANS champs d'euros ailleurs), `finance.edit` (admin, manager : prix des pleins de citerne, voir NOTES_F.md), `config.edit` (admin, manager ; lecture de `GET /config?full=true`) et `users.manage` (admin). Pour un droit futur : l'ajouter à `PERMISSIONS`, l'attribuer dans `ROLE_PERMISSIONS` (`flowmon/auth/permissions.py`), puis
 `@router.get(..., dependencies=[Depends(require_permission("le.droit"))])` ou `user=Depends(require_permission("le.droit"))` (donne l'utilisateur). Une faute de frappe dans le nom fait échouer le démarrage.
 
 **Nouvelle route de données = l'ajouter à la boucle de `app.py`** (ou lui mettre `require_permission`). Le test `test_every_route_is_closed_without_a_session` parcourt tout l'OpenAPI et échoue si une route (hors `/health`, `register`, `login`, `logout`) répond autre chose que 401 sans cookie.
@@ -122,7 +123,7 @@ Version PowerShell (`Invoke-RestMethod ... -ContentType application/json -Sessio
 - Le limiteur est **en mémoire** (perdu au redémarrage, propre à chaque processus) et se base sur l'IP de la connexion : derrière un proxy inverse, toutes les requêtes ont l'IP du proxy, le blocage joue alors par e-mail seulement (un tiers peut bloquer 60 s la connexion d'un e-mail connu). Pas de lecture de `X-Forwarded-For` (falsifiable).
 - Pas de « mot de passe oublié » en libre-service (décision : seul l'admin réinitialise). Pas de changement d'e-mail, pas de suppression de compte validé (on le désactive), pas de liste des sessions ouvertes.
 - Politique de mot de passe minimale (8 caractères) : pas de liste de mots de passe courants.
-- `GET /config?full=true` renvoie le YAML complet à tout rôle ayant `data.read` (aujourd'hui tous). À restreindre quand les droits fins arriveront (ex. admin/manager).
+- `GET /config?full=true` (YAML complet) est réservé à `config.edit` (admin, manager) : 403 `forbidden` sinon. `GET /config` sans `full` reste ouvert à tous.
 - Avec TimescaleDB (prod) rien de spécifique : les nouvelles tables sont ordinaires, hors hypertable. Non exécuté sur un vrai TimescaleDB (comme avant).
 - Si l'API est servie derrière un proxy/CDN : ne pas mettre `/api` en cache (réponses protégées par cookie) ; activer `FLOWMON_COOKIE_SECURE=1` dès qu'il y a HTTPS.
 - Les autres flux touchent probablement `app.py` (`lifespan`, boucle des routeurs) et `cmd_serve` : conflits à résoudre à la main, mes modifications y sont localisées (paramètre `auth=`, `data_read` dans la boucle, bloc d'avertissement dans `cmd_serve`). Toute nouvelle route POST/PATCH/DELETE ajoutée par un autre flux sous `/api/` exigera `Content-Type: application/json` (garde ASGI).
@@ -161,7 +162,7 @@ L'API exige une session (cookie `flowmon_session`) pour toutes les routes de don
 - **Rôles** : `admin`, `manager`, `ouvrier`, `viewer`. Pour l'instant seul `admin` a un effet (gestion des comptes) ; les autres lisent les données.
 - **Mot de passe temporaire** : un admin (ou `flowmon reset-password --email ...`) en génère un, affiché une seule fois ; la personne doit le changer à sa connexion suivante.
 - **Premier administrateur** : `flowmon create-user --email vous@exemple.be --role admin`. Autres commandes : `flowmon list-users`, `flowmon reset-password --email ...`.
-- **Développement sans connexion** : `flowmon serve --no-auth` (ou `$env:FLOWMON_AUTH = "off"`). Tout est alors ouvert, administration comprise ; un avertissement s'affiche au démarrage. Ne jamais l'utiliser sur un serveur accessible par d'autres.
+- **Développement sans connexion** : `flowmon serve --no-auth` (ou `$env:FLOWMON_AUTH = "off"`). Les données sont alors ouvertes, mais pas la gestion des comptes (403 `auth_disabled`) ; un avertissement s'affiche au démarrage. Ne jamais l'utiliser sur un serveur accessible par d'autres.
 - Réglages : `FLOWMON_AUTH` (on/off), `FLOWMON_SESSION_HOURS` (168), `FLOWMON_COOKIE_SECURE=1` (cookie réservé à HTTPS : à activer dès qu'il y a HTTPS), `FLOWMON_CORS_ORIGINS`.
 - Les requêtes qui modifient (POST/PATCH/DELETE) doivent porter `Content-Type: application/json`, même sans corps (sinon 415). Contrat détaillé : `NOTES_B.md`.
 ```
@@ -184,7 +185,7 @@ Dans « Décisions prises » :
   d'e-mail. Rôles `admin|manager|ouvrier|viewer` ; permissions déclarées dans le CODE (`flowmon/auth/permissions.py` : `PERMISSIONS`, `ROLE_PERMISSIONS`), seules `data.read` (tous) et `users.manage` (admin) existent ;
   pour un droit futur : `Depends(require_permission("..."))`. Session = cookie `flowmon_session` (HttpOnly, SameSite=Lax), seul le SHA-256 du jeton est en base, durée absolue `FLOWMON_SESSION_HOURS` (168). Mots de passe : `hashlib.scrypt`
   (bibliothèque standard, aucune dépendance), 8 caractères minimum. CSRF : `Content-Type: application/json` obligatoire sur POST/PATCH/DELETE (415) + SameSite. Connexions limitées (5 échecs par (IP, e-mail) → 60 s, en mémoire).
-  `FLOWMON_AUTH=off` / `serve --no-auth` : développement seulement, TOUT est ouvert (administration comprise). Une nouvelle route de données se range dans la boucle de `api/app.py` (permission `data.read`) ; un test vérifie qu'aucune route n'est ouverte par oubli.
+  `FLOWMON_AUTH=off` / `serve --no-auth` : développement seulement, les données sont ouvertes mais pas la gestion des comptes (403 `auth_disabled`). Une nouvelle route de données se range dans la boucle de `api/app.py` (permission `data.read`) ; un test vérifie qu'aucune route n'est ouverte par oubli.
   Le garde-fou « il reste toujours un admin actif » (`last_admin`) est sous verrou SQL. `measurement.origin` n'est pas touché.
 ```
 

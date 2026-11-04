@@ -78,3 +78,17 @@ export function fmtUnitPrice(price: number | null | undefined, currency: string,
   }
   return `${f.format(price)}/${prettyUnit(unit)}`
 }
+
+/** Symbole de la devise dans la langue courante (« € »), pour le suffixe d'un champ de prix. */
+export function currencySymbol(currency: string): string {
+  try {
+    return new Intl.NumberFormat(getLocale(), { style: 'currency', currency }).formatToParts(0).find((p) => p.type === 'currency')?.value ?? currency
+  } catch {
+    return currency
+  }
+}
+
+/** Vrai si la langue courante écrit la virgule décimale (« 0,95 ») : sert à pré-remplir un champ de prix comme la personne le tape. */
+export function usesDecimalComma(): boolean {
+  return new Intl.NumberFormat(getLocale()).format(1.5).includes(',')
+}

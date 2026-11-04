@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
+from .auth_deps import error, permission_flag
 from .i18n import Names, get_names
 from .util import HOUR, Period, floor_hour, format_param, get_conn, get_site, local_iso, period_params, table_response
 
@@ -11,7 +12,11 @@ router = APIRouter(tags=["Configuration et données"])
 
 @router.get("/config", summary="Configuration de l'usine chargée (lecture seule)")
 def config(full: bool = Query(False, description="renvoyer aussi le contenu complet du dernier chargement"),
-           conn=Depends(get_conn), site=Depends(get_site), names: Names = Depends(get_names)):
+           conn=Depends(get_conn), site=Depends(get_site), names: Names = Depends(get_names),
+           can_edit: bool = Depends(permission_flag("config.edit"))):
+    if full and not can_edit:
+        # Le contenu complet du fichier d'usine (tarifs, hypothèses, capteurs...) est réservé à ceux qui peuvent modifier la configuration.
+        raise error("forbidden")
     tz = site["tz"]
     row = conn.execute("SELECT id, loaded_at, sha256, content FROM config_load ORDER BY id DESC LIMIT 1").fetchone()
     if row is None:

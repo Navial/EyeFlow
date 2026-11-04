@@ -7,6 +7,7 @@ import { fmtMoney, fmtNumber, fmtPercent, prettyUnit } from '../../lib/format'
 import { HOUR, addDays, daysBetween, localDate } from '../../lib/time'
 import { useTheme } from '../../state/theme'
 import { OTHERS_COLOR } from '../layers/palette'
+import { RefillList } from '../refills/RefillList'
 import { BillChart, CompareChart, MachineChart } from './CostCharts'
 import {
   compareModel, costGranularity, humanizeScenario, machineCosts, stackByResource, totalsByResource, uncostedHours,
@@ -126,7 +127,7 @@ export function CostsView({ site }: { site: SiteInfo }) {
             </div>
           </div>
 
-          {missing > 0 && <p className="warn-note" role="status">{t('costs.uncosted', { n: fmtNumber(missing) })}</p>}
+          {missing > 0 && <p className="warn-note" role="status">{t('costs.uncosted', { n: missing })}</p>}
 
           <section className="chart-card">
             <h2 className="card-title">{t('costs.bill.title')}</h2>
@@ -200,6 +201,8 @@ export function CostsView({ site }: { site: SiteInfo }) {
           )}
         </>
       )}
+      {/* Pleins de citerne : leur prix fait le coût du mazout (les gestionnaires, sans accès à l'Administration, les chiffrent ici) */}
+      <RefillList timezone={tz} titleId="costs-refills-title" />
     </div>
   )
 }

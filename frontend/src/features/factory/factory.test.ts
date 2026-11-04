@@ -3,7 +3,7 @@ import graph from './__fixtures__/graph.json'
 import type { GraphResponse } from '../../api/types'
 import { polylineMid, routeShape } from './geometry'
 import { computeLayout } from './layout'
-import { SCHEMA_H, SCHEMA_W, aggregateEdges, buildStructure, chipsByNode, groupNodeId, nodeIdFor, nodeMoney, widthScale } from './model'
+import { SCHEMA_H, SCHEMA_W, aggregateEdges, buildStructure, chipsByNode, groupNodeId, nodeIdFor, hourBill, nodeMoney, stripPrice, widthScale } from './model'
 
 const g = graph as unknown as GraphResponse
 const structure = buildStructure(g.nodes, g.zones)
@@ -189,5 +189,33 @@ describe('argent gagné (en vert)', () => {
   })
   it('rien à montrer pour une machine', () => {
     expect(nodeMoney(chips.get('e:tableau')!, 'distribution')).toEqual({ gain: null, revenue: null })
+  })
+})
+
+describe('bandeau « argent » : mazout livré de temps en temps', () => {
+  const kinds: Record<string, string> = { reseau: 'source', fournisseur: 'source', citerne: 'storage', chaudiere: 'machine', tableau: 'distribution', solaire: 'source' }
+  const kindOf = (c: string) => kinds[c]
+  const e = (from: string, to: string, resource: string, quantity: number | null, cost: number | null, unit_price: number | null) =>
+    ({ resource, from_entity: from, to_entity: to, quantity, cost, unit_price, price_period: null })
+
+  it('sans livraison cette heure-là : 0 € d\'achat (et non « — »), et le prix est celui du stock', () => {
+    const edges = [e('fournisseur', 'citerne', 'mazout', 0, null, null), e('citerne', 'chaudiere', 'mazout', 30, 27, 0.9)]
+    expect(hourBill(edges, kindOf)).toBe(0)
+    expect(stripPrice(edges, kindOf).price).toBe(0.9)
+  })
+  it('à l\'heure du plein : l\'achat compte, au prix payé', () => {
+    const edges = [e('fournisseur', 'citerne', 'mazout', 4000, 3880, 0.97), e('citerne', 'chaudiere', 'mazout', 30, 28, 0.94)]
+    expect(hourBill(edges, kindOf)).toBe(3880)
+    expect(stripPrice(edges, kindOf).price).toBe(0.97)
+  })
+  it('plein pas encore chiffré : le coût de l\'achat reste inconnu (« — »)', () => {
+    const edges = [e('fournisseur', 'citerne', 'mazout', 4000, null, null), e('citerne', 'chaudiere', 'mazout', 30, 27, 0.9)]
+    expect(hourBill(edges, kindOf)).toBeNull()
+  })
+  it('l\'électricité ne change pas : achat au réseau moins injection solaire (source vers source), prix du plus gros achat', () => {
+    const edges = [e('reseau', 'tableau', 'elec', 50, 14, 0.28), e('solaire', 'reseau', 'elec', 10, -0.6, 0.06)]
+    expect(hourBill(edges, kindOf)).toBeCloseTo(13.4)
+    expect(stripPrice(edges, kindOf).price).toBe(0.28)
+    expect(hourBill([], kindOf)).toBeNull()
   })
 })
