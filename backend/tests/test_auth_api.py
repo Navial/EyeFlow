@@ -772,6 +772,17 @@ def test_cli_create_list_and_reset(capsys, client):
     assert "active*" in out and "doit changer son mot de passe" in out
 
 
+def test_cli_create_user_if_missing_is_rerunnable_and_keeps_the_existing_account(capsys, client):
+    args = ("create-user", "--email", "seb@example.test", "--role", "admin", "--password", "premier-passe-1", "--if-missing")
+    assert run_cli(capsys, *args)[0] == 0
+    before = rows("SELECT id, password_hash FROM app_user")
+    code_, out, _ = run_cli(capsys, "create-user", "--email", "SEB@example.test", "--role", "viewer", "--password", "autre-passe-123", "--if-missing")
+    assert code_ == 0 and "existe déjà" in out
+    assert rows("SELECT id, password_hash FROM app_user") == before and len(before) == 1       # ni doublon, ni mot de passe écrasé
+    assert rows("SELECT role FROM app_user")[0]["role"] == "admin"
+    assert login(client, "seb@example.test", "premier-passe-1").status_code == 200
+
+
 def test_cli_errors_are_clean_messages_with_exit_code_1(capsys):
     assert run_cli(capsys, "create-user", "--email", "a@example.test", "--password", "bon-passe-123")[0] == 0
     code_, _, err = run_cli(capsys, "create-user", "--email", "A@example.test", "--password", "bon-passe-123")

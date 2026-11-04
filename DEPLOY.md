@@ -1,0 +1,66 @@
+# DEPLOY.md : mettre flowmon sur un serveur (Docker Compose + HTTPS)
+
+Trois conteneurs (`docker-compose.prod.yml`) : **db** (PostgreSQL + TimescaleDB, aucun port publié), **api** (`flowmon serve` : API + simulation en continu)
+et **web** (Caddy : sert l'interface, relaie `/api` vers l'API, obtient et renouvelle seul le certificat HTTPS). Seuls les ports 80 et 443 sont ouverts.
+
+## Avant de commencer (une fois)
+
+1. **DNS** : l'enregistrement `A` du domaine (ex. `bepos.be`) doit pointer vers l'IP du serveur. Vérifier : `dig +short bepos.be`.
+2. **Pare-feu** : ports 80 et 443 joignables depuis Internet (80 sert à obtenir le certificat). Sans `sudo`, rien à faire côté serveur si aucun pare-feu n'est actif ;
+   un pare-feu au niveau du fournisseur (OVH) se règle dans son interface.
+3. **Libérer les ports** : `docker rm -f sleepy_moore` (conteneur d'essai sur le port 8080) ; rien d'autre ne doit utiliser 80/443 (`ss -ltn | grep -E ':(80|443)\b'`).
+4. **Code sur le serveur** : `git clone <adresse du dépôt> flowmon && cd flowmon` (dépôt privé : jeton d'accès GitHub ou clé de déploiement).
+
+## Premier démarrage
+
+```bash
+cp env.prod.example .env
+nano .env        # SITE_ADDRESS (domaine), POSTGRES_PASSWORD (openssl rand -hex 24), comptes de test (voir plus bas)
+docker compose -f docker-compose.prod.yml up -d --build
+docker compose -f docker-compose.prod.yml logs -f api      # attendre « rattrapage terminé » (une à deux secondes), Ctrl+C pour quitter
+```
+
+La première construction prend quelques minutes (installation des dépendances, compilation de l'interface). Au démarrage de l'API : chargement du fichier d'usine,
+création des comptes de test (si demandé), puis simulation de 60 jours d'historique (mesures, prix du marché, niveau et pleins de la citerne).
+
+Ouvrir `https://<domaine>`. Un essai en HTTP simple sur l'IP est possible avec `SITE_ADDRESS=:80` et `COOKIE_SECURE=0` (jamais pour autre chose qu'un essai).
+
+## Comptes
+
+- **Essai rapide** : `SEED_TEST_USERS=1`, `TEST_USERS_PASSWORD=...`, `TEST_USERS_ADMINS=seb@example.com vic@example.com` dans `.env` créent ces administrateurs
+  s'ils n'existent pas (relançable sans danger, un compte existant n'est jamais modifié). **Mot de passe connu = n'importe qui connaissant l'adresse du site
+  peut entrer en administrateur** : acceptable pour un essai sur données fictives, jamais pour un vrai usage.
+- **Vrai usage** : `SEED_TEST_USERS=0`, puis créer un administrateur avec un vrai mot de passe :
+  `docker compose -f docker-compose.prod.yml exec api flowmon create-user --email vous@exemple.be --role admin` (le mot de passe est demandé sans écho),
+  et désactiver ou supprimer les comptes de test dans la page Administration. Passer `SEED_TEST_USERS` à 0 ne supprime pas les comptes déjà créés.
+- Les autres personnes s'inscrivent elles-mêmes (compte « en attente ») ; un administrateur les valide dans Administration.
+- Lister : `docker compose -f docker-compose.prod.yml exec api flowmon list-users` ; mot de passe oublié : `... exec api flowmon reset-password --email ...`.
+
+## Mise à jour
+
+```bash
+git pull
+docker compose -f docker-compose.prod.yml up -d --build
+```
+Les données (volume `pgdata`) sont conservées ; les migrations de base s'appliquent toutes seules au démarrage. Le schéma complet (`db/schema.sql`) ne s'exécute qu'à la création
+du volume : ne jamais faire `down -v` sur un serveur qui contient des données à garder.
+
+## Sauvegarde (à programmer dès que les données comptent)
+
+```bash
+docker compose -f docker-compose.prod.yml exec -T db pg_dump -U flowmon flowmon | gzip > flowmon_$(date +%F).sql.gz
+```
+(à lancer chaque nuit avec `crontab -e`, et à copier hors du serveur). Restauration : `gunzip -c fichier.sql.gz | docker compose -f docker-compose.prod.yml exec -T db psql -U flowmon flowmon` sur une base vide.
+
+## Bon à savoir
+
+- **Fichier d'usine modifié depuis l'interface** : l'API écrit dans `config/usine_demo.yaml` à l'intérieur du conteneur. Ces modifications survivent à un simple redémarrage mais sont
+  **perdues à la prochaine reconstruction** (`--build` repart du fichier du dépôt). Pour un vrai client : monter le fichier d'usine depuis un dossier du serveur (volume) ou le versionner.
+- **Adresse IP réelle** : l'API n'est joignable que par Caddy, qui transmet l'IP du visiteur (`FORWARDED_ALLOW_IPS=*` dans le compose). Ne jamais publier le port 8000 de l'API :
+  avec cette valeur, un visiteur qui l'atteindrait directement pourrait falsifier son adresse et contourner les limites de connexion et d'inscription.
+- **Logs** : `docker compose -f docker-compose.prod.yml logs -f api` (ou `web`, `db`). État : `docker compose -f docker-compose.prod.yml ps`.
+- **Arrêt** : `docker compose -f docker-compose.prod.yml down` (données conservées). Reprise : `up -d`.
+- **TimescaleDB** : `db/schema.sql` n'a jamais été exécuté ici sur une vraie TimescaleDB, seulement sur le Docker Desktop de Victor ; à la première mise en ligne, vérifier `docker compose ... logs db`
+  (aucune erreur au premier démarrage) et que l'écran Coûts s'affiche.
+- Les points « Avant le déploiement » de `CLAUDE.md` sont couverts ici : IP réelle (Caddy + `FORWARDED_ALLOW_IPS`), cookie `Secure`, authentification toujours active, mot de passe de base dans `.env`,
+  base non exposée. À faire soi-même : sauvegardes, et CORS inutile (même adresse pour l'interface et l'API).

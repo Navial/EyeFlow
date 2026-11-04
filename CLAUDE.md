@@ -102,7 +102,7 @@ Analyse fonctionnelle (document partagé, à garder à jour) : https://claude.ai
   pondéré du stock) et `achat_<id>` (facture du jour du plein) ; un plein non chiffré n'a pas de tarif. Recoupement niveau / débitmètre sur `GET /storage/{code}/consistency` (heures sans plein, ok <= 3 %, warning <= 8 %).
   Simulation : `flowmon/tank_sim.py` + bloc `tanks:` du YAML de simulation (déterministe ; `flowmon simulate` rejoue niveau, pleins et prix saisis) ; elle disparaît avec le vrai capteur, qui écrira `storage_reading`.
 - Mobile : application web responsive / PWA (pas d'application native).
-- Hébergement : hébergeur externe (à choisir plus tard).
+- Hébergement : serveur OVH du client ; déploiement par Docker Compose (`docker-compose.prod.yml` : db + api + web nginx, derrière le nginx du serveur qui fait le HTTPS), mode d'emploi dans `DEPLOY.md`. Premier essai sur `bepos.be` avec des comptes de test optionnels (`SEED_TEST_USERS`, jamais par défaut).
 
 ## Stack prévue
 
@@ -208,7 +208,7 @@ Prochaines étapes :
 
 ## Avant le déploiement (à ne pas oublier au setup du serveur)
 
-Promis à l'utilisateur : ces points ne gênent pas en local mais comptent dès que l'application est sur un serveur (OVH).
+Promis à l'utilisateur : ces points ne gênent pas en local mais comptent dès que l'application est sur un serveur (OVH). `DEPLOY.md` / `docker-compose.prod.yml` couvrent les points 1 à 4 (sauf les sauvegardes, à programmer).
 1. **Adresse IP réelle derrière un relais** (nginx, Caddy, Traefik) : sans réglage, toutes les demandes semblent venir du relais, donc la limite d'inscriptions (5/h/IP) devient globale et le limiteur de connexion ne joue plus que par e-mail. À faire : lancer uvicorn avec `--proxy-headers --forwarded-allow-ips <adresse du relais>` (ne JAMAIS faire confiance à `X-Forwarded-For` venant de n'importe qui) et vérifier que `client_ip()` (`api/auth_deps.py`) voit l'adresse du visiteur.
 2. **HTTPS et cookie de session** : `FLOWMON_COOKIE_SECURE=1` dès qu'il y a HTTPS (le relais termine TLS) ; `FLOWMON_CORS_ORIGINS` = l'adresse publique du site.
 3. **Jamais `FLOWMON_AUTH=off` / `--no-auth` sur le serveur** (les données et l'édition de la configuration sont ouvertes à tous ; la gestion des comptes est déjà refusée dans ce mode).

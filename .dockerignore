@@ -1,0 +1,15 @@
+.git
+.env
+.env.*
+.venv
+**/__pycache__
+**/*.pyc
+**/node_modules
+**/dist
+**/dist-demo
+**/.pytest_cache
+**/*.egg-info
+docs
+frontend/e2e_tmp.cjs
+frontend/tsconfig.tsbuildinfo
+env.sh

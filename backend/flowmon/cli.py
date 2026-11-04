@@ -298,6 +298,9 @@ def cmd_create_user(args):
         if again != password:
             raise CliError("les deux saisies du mot de passe diffèrent")
     with _connect_accounts(args.database_url) as conn:
+        if args.if_missing and accounts.get_user_by_email(conn, args.email) is not None:
+            print(f"Le compte {args.email.strip().lower()} existe déjà : rien à faire.")    # relance d'un déploiement : ne touche à rien
+            return
         try:
             user = accounts.create_user(conn, email=args.email, password=password, display_name=args.name, role=args.role,
                                         status="active")
@@ -390,6 +393,8 @@ def build_parser():
     p.add_argument("--name", help="nom d'affichage (défaut : la partie de l'e-mail avant @)")
     p.add_argument("--role", choices=ROLES, default=DEFAULT_ROLE, help=f"défaut : {DEFAULT_ROLE}")
     p.add_argument("--password", help="déconseillé (visible dans l'historique du terminal) ; sans cette option il est demandé sans écho")
+    p.add_argument("--if-missing", action="store_true",
+                   help="ne rien faire (succès) si le compte existe déjà : pour les scripts de déploiement, relançables")
     p.set_defaults(func=cmd_create_user)
 
     p = sub.add_parser("reset-password", help="génère un mot de passe temporaire (à changer à la prochaine connexion)")

@@ -249,6 +249,11 @@ l'historique reste valorisé au prix de l'époque.
 - `flowmon load-config` (et `flowmon serve`) applique tout seul les petites migrations de `db/migrations/` à une base existante :
   inutile de la recréer ni de perdre les mesures.
 
+## Déploiement sur un serveur
+
+`docker-compose.prod.yml` lance la base, l'API et l'interface web (derrière le nginx du serveur, qui gère domaine et HTTPS) : `cp env.prod.example .env`, adapter le mot de passe de la base,
+puis `docker compose -f docker-compose.prod.yml up -d --build`. Mode d'emploi complet (DNS, comptes de test, mise à jour, sauvegarde) : `DEPLOY.md`.
+
 ## Regarder dans la base
 
 ```bash

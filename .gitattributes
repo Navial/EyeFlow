@@ -1,0 +1,5 @@
+# Les fichiers lus par Linux (conteneurs) gardent des fins de ligne LF, même s'ils sont modifiés sous Windows.
+*.sh text eol=lf
+Caddyfile text eol=lf
+Dockerfile text eol=lf
+docker-compose*.yml text eol=lf
