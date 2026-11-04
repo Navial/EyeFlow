@@ -19,6 +19,7 @@ import { EditProvider } from './features/edit/EditContext'
 import { usePendingCount } from './features/admin/hooks'
 import { FactoryView } from './features/factory/FactoryView'
 import { LanguageSwitch, RichText, useT } from './i18n'
+import { CostsView } from './features/costs/CostsView'
 import { LayersView } from './features/layers/LayersView'
 import { fmtHourStart } from './lib/time'
 import { useFilters } from './state/filters'
@@ -119,17 +120,19 @@ function Workspace() {
   const last = site?.measurements?.last ? Date.parse(site.measurements.last) : null
 
   const filtered = hiddenEntities.size > 0 || !showLosses || (route.name === 'usine' && hiddenResources.size > 0)
-  const screenTitle = route.name === 'usine' ? t('nav.factory') : route.name === 'couches' ? t('nav.layers') : t('nav.admin')
+  const screenTitle = route.name === 'usine' ? t('nav.factory') : route.name === 'couches' ? t('nav.layers') : route.name === 'couts' ? t('nav.costs') : t('nav.admin')
+  // Les filtres de zones et de ressources ne portent pas sur les écrans Administration et Coûts : pas de barre d'outils.
+  const noToolbar = adminRoute || route.name === 'couts'
   // Fuseau pour les dates de l'administration : celui de l'usine, ou à défaut celui du navigateur.
   const timezone = site?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone
 
   return (
-    <div className={`app${adminRoute ? ' no-toolbar' : ''}`}>
+    <div className={`app${noToolbar ? ' no-toolbar' : ''}`}>
       <div className="mbar">
         <button className="mbar-toggle" onClick={() => setMenuOpen((o) => !o)} aria-expanded={menuOpen} aria-controls="app-chrome"
           aria-label={menuOpen ? t('app.menu.close') : t('app.menu.open')}>
           <Icon icon={menuOpen ? X : Menu} size={20} />
-          {filtered && !menuOpen && !adminRoute && <span className="mbar-dot" role="img" aria-label={t('app.filtersActive')} />}
+          {filtered && !menuOpen && !noToolbar && <span className="mbar-dot" role="img" aria-label={t('app.filtersActive')} />}
         </button>
         <BrandMark size={22} />
         <span className="mbar-title">{screenTitle}</span>
@@ -142,6 +145,7 @@ function Workspace() {
           <nav className="tabs" aria-label={t('nav.screens')}>
             <a href="#/usine" aria-current={route.name === 'usine' ? 'page' : undefined}>{t('nav.factory')}</a>
             <a href="#/couches" aria-current={route.name === 'couches' ? 'page' : undefined}>{t('nav.layers')}</a>
+            <a href="#/couts" aria-current={route.name === 'couts' ? 'page' : undefined}>{t('nav.costs')}</a>
             {canAdmin && (
               <a href="#/admin" aria-current={adminRoute ? 'page' : undefined}>{t('nav.admin')}<PendingBadge n={pending} /></a>
             )}
@@ -152,7 +156,7 @@ function Workspace() {
           </>} />
         </header>
 
-        {!adminRoute && site && tree && (
+        {!noToolbar && site && tree && (
           <div className="toolbar">
             <div className="toolbar-body">
               <div className="toolbar-row">
@@ -181,6 +185,8 @@ function Workspace() {
         ) : site && tree ? (
           route.name === 'usine'
             ? <FactoryView site={site} onOpenLayers={(target) => navigate('couches', target)} />
+            : route.name === 'couts'
+            ? <CostsView site={site} />
             : <LayersView site={site} tree={tree} initialResource={route.params.get('resource') ?? undefined} initialEntity={route.params.get('entity') ?? undefined} />
         ) : null}
         {graphQ.isFetching && route.name === 'usine' && <span className="busy" aria-hidden="true" />}

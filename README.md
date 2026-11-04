@@ -19,7 +19,8 @@ et les coûts (heures pleines/creuses incluses). Une installation = une usine = 
 | Simulation en continu (« En direct » suit l'horloge, lancée par `flowmon serve`) | fait |
 | Comptes et authentification (inscription validée par un admin, rôles, sessions par cookie, CLI) | fait (backend ; écrans : voir plus bas) |
 | Interface en anglais, français et italien (noms de l'usine traduits) | fait |
-| Coûts, comparaison de contrats, qualité des données, PWA installable | à faire (l'API est prête) |
+| Écran Coûts (facture, comparaison de contrats, coût par machine) | fait |
+| Qualité des données, PWA installable | à faire (l'API de qualité est prête) |
 
 ## Prérequis (à installer une fois)
 
@@ -134,7 +135,7 @@ Les tests de l'API tournent sur une vraie base et **la vident** : utilise une ba
 ```powershell
 docker compose exec db psql -U flowmon -d flowmon -c "CREATE DATABASE flowmon_test"
 docker compose exec db psql -U flowmon -d flowmon_test -f /docker-entrypoint-initdb.d/10-schema.sql
-$env:TEST_DATABASE_URL = "postgresql://flowmon:flowmon@127.0.0.1:5432/flowmon_test"
+$env:TEST_DATABASE_URL = "postgresql://flowmon:flowmon@localhost:5432/flowmon_test"
 cd backend; pytest
 ```
 
@@ -145,7 +146,7 @@ par défaut est celle du navigateur (si en/fr/it), sinon l'anglais ; le choix es
 connecté, dans le compte. Les mots « Input » et « Output » sont les mêmes dans toutes les langues. Dans le fichier d'usine, `name` (et la
 `description` d'un flux) peut être un texte ou `{ en: ..., fr: ..., it: ... }` ; l'API renvoie `name` et `names`.
 
-Elle se trouve dans `frontend/` (React + TypeScript + Vite). Deux écrans, un filtre commun :
+Elle se trouve dans `frontend/` (React + TypeScript + Vite). Trois écrans de données (Usine, Couches, Coûts), un filtre commun aux deux premiers :
 
 - **Usine** : le diagramme de toute l'usine (zones imbriquées, une flèche par flux, couleur = ressource, épaisseur = quantité
   de l'heure choisie). Molette ou boutons pour zoomer : de loin, seuls les noms restent ; plus près, les pastilles de
@@ -183,6 +184,12 @@ Elle se trouve dans `frontend/` (React + TypeScript + Vite). Deux écrans, un fi
   des valeurs au tarif du réseau (le solaire entre à 0 €, donc une sortie peut dépasser une entrée) ; seule la bande
   représente de l'argent réellement dépensé. Les autres ressources (mazout, polystyrène...) seront valorisées plus tard à
   partir de **commandes ou de livraisons saisies par commande** (quantité, prix) ; rien n'est stocké pour l'instant.
+
+- **Coûts** (`#/couts`, sans filtre de zones) : période au choix (7, 30, 90 jours, mois en cours, dates). Quatre repères (facture nette, moyenne par jour, plus gros poste,
+  contrat le moins cher), la facture par jour/semaine/mois empilée par ressource (l'injection du surplus solaire est un revenu, sous zéro), le tableau par ressource,
+  la **comparaison de contrats** (la même consommation facturée avec chaque scénario de tarifs du fichier d'usine ; courbe de l'écart cumulé avec le contrat actuel : sous zéro = économie)
+  et le coût de la consommation de chaque machine (vue « consommation » : à ne pas additionner à la facture). Les heures sans tarif sont signalées, jamais comptées pour zéro. Export CSV de chaque bloc.
+  Code : `features/costs/` (`model.ts` pur et testé, `CostCharts.tsx`, `CostsView.tsx`).
 
 À lancer **dans deux terminaux** (l'API d'abord) :
 

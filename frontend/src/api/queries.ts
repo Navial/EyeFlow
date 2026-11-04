@@ -1,7 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useLocalizer } from '../i18n'
 import { getJson, patchJson, postJson } from './client'
-import type { EditableModel, SaveResult } from './types'
+import type { CostBillResponse, CostCompareResponse, CostEntityResponse, EditableModel, SaveResult } from './types'
 import type { BalanceResponse, BillResponse, EntityFlowsResponse, GraphResponse, Resource, SeriesResponse, SiteInfo, TreeNodeDto } from './types'
 import { toApiTime } from '../lib/time'
 
@@ -139,5 +139,40 @@ export function useSaveConfig() {
         ? postJson<SaveResult>(`/${r.kind}`, r.body)
         : patchJson<SaveResult>(`/${r.kind}/${encodeURIComponent(r.code)}`, r.body),
     onSuccess: () => qc.invalidateQueries(),
+  })
+}
+
+/** Facture réelle (scénario `actual`) par ressource et par période de `granularity` ; dates locales, `to` exclu. */
+export function useCostBill(from: string, to: string, granularity: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ['costs', 'bill', from, to, granularity],
+    queryFn: ({ signal }) => getJson<CostBillResponse>('/costs/bill', { from, to, granularity, group_by: 'resource' }, signal),
+    enabled: enabled && from !== '',
+    placeholderData: keepPreviousData,
+    staleTime: 30_000,
+  })
+}
+
+/** La même consommation facturée avec chaque contrat (scénario de tarifs) ; le premier est la référence. */
+export function useCostCompare(from: string, to: string, granularity: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ['costs', 'compare', from, to, granularity],
+    queryFn: ({ signal }) => getJson<CostCompareResponse>('/costs/compare', { from, to, granularity }, signal),
+    enabled: enabled && from !== '',
+    placeholderData: keepPreviousData,
+    staleTime: 30_000,
+  })
+}
+
+/** Coût de ce que consomme chaque machine (vue consommation, ne s'additionne pas à la facture). */
+export function useCostByEntity(from: string, to: string, enabled: boolean) {
+  const localize = useLocalizer()
+  return useQuery({
+    queryKey: ['costs', 'by-entity', from, to],
+    queryFn: ({ signal }) => getJson<CostEntityResponse>('/costs/by-entity', { from, to }, signal),
+    select: localize,
+    enabled: enabled && from !== '',
+    placeholderData: keepPreviousData,
+    staleTime: 30_000,
   })
 }

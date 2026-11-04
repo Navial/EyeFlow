@@ -333,6 +333,24 @@ th { font-size: 12px; font-weight: 500; color: var(--muted); }
 tfoot td { font-weight: 600; border-bottom: 0; }
 .sw { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 8px; vertical-align: -1px; }
 
+/* Écran Coûts */
+.costs .chart { height: 340px; min-height: 0; }
+.costs .machine-costs .chart { height: 100%; }
+.costs .card-title { font: 600 17px var(--font-cond); margin: 0 0 4px; }
+.costs .card-subtitle { font: 600 14px var(--font-cond); margin: 16px 0 4px; color: var(--ink-2); }
+.costs .chart-card > .muted, .costs .chart-card > .verdict { max-width: 90ch; margin: 0 0 10px; }
+.costs .verdict { font-weight: 500; }
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; }
+.kpi { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.kpi-label { font-size: 12px; color: var(--muted); }
+.kpi-value { font: 600 24px var(--font-cond); overflow-wrap: anywhere; }
+.kpi .muted { font-size: 12px; }
+.warn-note { margin: 0; padding: 8px 12px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--line-strong); color: var(--ink-2); }
+.costs .tag { margin-left: 8px; font-size: 11px; padding: 1px 6px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); }
+.costs td.is-good { color: var(--gain); font-weight: 600; }
+.costs .table-card table, .costs .chart-card table { margin-bottom: 4px; }
+@media (max-width: 760px) { .costs .seg { flex-wrap: wrap; } .costs .seg button { white-space: nowrap; } .costs .chart { height: 300px; } .kpi-value { font-size: 20px; } }
+
 /* Info-bulle ECharts */
 .tt { min-width: 220px; padding: 10px 12px; font: 13px/1.4 var(--font); color: var(--ink); }
 .tt-head { font-weight: 600; margin-bottom: 6px; }

@@ -7,6 +7,9 @@ describe('routage par ancre', () => {
     expect(parseRoute('#/couches').name).toBe('couches')
     expect(parseRoute('#/couches?resource=elec').params.get('resource')).toBe('elec')
   })
+  it('#/couts est reconnu', () => {
+    expect(parseRoute('#/couts').name).toBe('couts')
+  })
   it('#/admin est reconnu', () => {
     expect(parseRoute('#/admin').name).toBe('admin')
     expect(parseRoute('#admin').name).toBe('admin')

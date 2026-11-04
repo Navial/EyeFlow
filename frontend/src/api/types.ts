@@ -238,3 +238,22 @@ export interface SaveResult {
   warnings: string[]
   deactivated: { entities: string[]; flows: string[] }
 }
+/* ------------------------------------------------------------------ écran Coûts (GET /costs/bill, /costs/compare, /costs/by-entity) */
+
+export interface CostBillRow { t: string | null; resource: string; quantity: number | null; cost: number | null; uncosted_hours: number }
+export interface CostBillResponse {
+  meta: { from: string; to: string; scenario: string; currency: string; net_total: number }
+  rows: CostBillRow[]
+}
+
+export interface CostCompareRow { t: string | null; scenario: string; resource: string; quantity: number | null; cost: number | null; uncosted_hours: number }
+export interface CostCompareResponse {
+  meta: {
+    from: string; to: string; currency: string; reference: string | null
+    summary: { scenario: string; net_total: number; difference_vs_first: number }[]
+  }
+  rows: CostCompareRow[]
+}
+
+export interface CostEntityRow { entity: string; entity_name: string; entity_names?: NameMap; resource: string; quantity: number | null; cost: number | null }
+export interface CostEntityResponse { meta: { from: string; to: string; scenario: string; currency: string }; rows: CostEntityRow[] }
