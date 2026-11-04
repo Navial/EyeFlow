@@ -1,21 +1,31 @@
-# DEPLOY.md : mettre flowmon sur un serveur (Docker Compose + HTTPS)
+# DEPLOY.md : mettre flowmon sur un serveur (Docker Compose derrière le nginx du serveur)
 
 Trois conteneurs (`docker-compose.prod.yml`) : **db** (PostgreSQL + TimescaleDB, aucun port publié), **api** (`flowmon serve` : API + simulation en continu)
-et **web** (Caddy : sert l'interface, relaie `/api` vers l'API, obtient et renouvelle seul le certificat HTTPS). Seuls les ports 80 et 443 sont ouverts.
+et **web** (nginx : sert l'interface et relaie `/api` vers l'API ; publié seulement en local sur `127.0.0.1:8080`).
+Le domaine et le HTTPS restent gérés par le **nginx du serveur**, qui redirige le domaine vers `127.0.0.1:8080`. Rien n'est changé aux ports 80/443 ni aux autres sites.
 
 ## Avant de commencer (une fois)
 
-1. **DNS** : l'enregistrement `A` du domaine (ex. `bepos.be`) doit pointer vers l'IP du serveur. Vérifier : `dig +short bepos.be`.
-2. **Pare-feu** : ports 80 et 443 joignables depuis Internet (80 sert à obtenir le certificat). Sans `sudo`, rien à faire côté serveur si aucun pare-feu n'est actif ;
-   un pare-feu au niveau du fournisseur (OVH) se règle dans son interface.
-3. **Libérer les ports** : `docker rm -f sleepy_moore` (conteneur d'essai sur le port 8080) ; rien d'autre ne doit utiliser 80/443 (`ss -ltn | grep -E ':(80|443)\b'`).
+1. **Docker Compose** (si `docker compose version` échoue), pour ton utilisateur seulement :
+   `mkdir -p ~/.docker/cli-plugins && curl -SL https://github.com/docker/compose/releases/latest/download/docker-compose-linux-x86_64 -o ~/.docker/cli-plugins/docker-compose && chmod +x ~/.docker/cli-plugins/docker-compose`
+2. **DNS** : l'enregistrement `A` du domaine doit pointer vers l'IP du serveur (`getent hosts bepos.be`). Déjà fait pour `bepos.be`.
+3. **Libérer le port de test** : `docker rm -f sleepy_moore`.
 4. **Code sur le serveur** : `git clone <adresse du dépôt> flowmon && cd flowmon` (dépôt privé : jeton d'accès GitHub ou clé de déploiement).
+
+## Configuration du nginx du serveur
+
+Le site existe déjà (`/etc/nginx/sites-enabled/bepos.be`) : il gère le HTTPS (certbot) et redirige vers `http://127.0.0.1:8080`. **Rien à modifier** : l'application prend ce port
+(`WEB_PORT=8080` dans le `.env`, après `docker rm -f sleepy_moore` qui l'occupait). Condition à garder : ce bloc doit envoyer `proxy_set_header X-Real-IP $remote_addr;`
+(c'est le cas) : c'est la seule source de l'adresse réelle du visiteur pour l'API, car nginx écrase cet en-tête (contrairement à `X-Forwarded-For`, qu'un visiteur peut falsifier).
+
+Pour un autre domaine ou un autre serveur : créer un site nginx dont le `location /` fait `proxy_pass http://127.0.0.1:<WEB_PORT>;` avec `Host`, `X-Real-IP $remote_addr` et
+`X-Forwarded-Proto $scheme`, puis `sudo nginx -t && sudo systemctl reload nginx` et `sudo certbot --nginx -d <domaine>`.
 
 ## Premier démarrage
 
 ```bash
 cp env.prod.example .env
-nano .env        # SITE_ADDRESS (domaine), POSTGRES_PASSWORD (openssl rand -hex 24), comptes de test (voir plus bas)
+nano .env        # POSTGRES_PASSWORD (openssl rand -hex 24), comptes de test (voir plus bas)
 docker compose -f docker-compose.prod.yml up -d --build
 docker compose -f docker-compose.prod.yml logs -f api      # attendre « rattrapage terminé » (une à deux secondes), Ctrl+C pour quitter
 ```
@@ -23,7 +33,7 @@ docker compose -f docker-compose.prod.yml logs -f api      # attendre « rattrap
 La première construction prend quelques minutes (installation des dépendances, compilation de l'interface). Au démarrage de l'API : chargement du fichier d'usine,
 création des comptes de test (si demandé), puis simulation de 60 jours d'historique (mesures, prix du marché, niveau et pleins de la citerne).
 
-Ouvrir `https://<domaine>`. Un essai en HTTP simple sur l'IP est possible avec `SITE_ADDRESS=:80` et `COOKIE_SECURE=0` (jamais pour autre chose qu'un essai).
+Vérifier d'abord en local sur le serveur : `curl -s http://127.0.0.1:8080/api/v1/health` (réponse `"status":"ok"`), puis ouvrir `https://<domaine>`.
 
 ## Comptes
 
@@ -56,11 +66,11 @@ docker compose -f docker-compose.prod.yml exec -T db pg_dump -U flowmon flowmon 
 
 - **Fichier d'usine modifié depuis l'interface** : l'API écrit dans `config/usine_demo.yaml` à l'intérieur du conteneur. Ces modifications survivent à un simple redémarrage mais sont
   **perdues à la prochaine reconstruction** (`--build` repart du fichier du dépôt). Pour un vrai client : monter le fichier d'usine depuis un dossier du serveur (volume) ou le versionner.
-- **Adresse IP réelle** : l'API n'est joignable que par Caddy, qui transmet l'IP du visiteur (`FORWARDED_ALLOW_IPS=*` dans le compose). Ne jamais publier le port 8000 de l'API :
+- **Adresse IP réelle** : le nginx du serveur envoie l'IP du visiteur (`X-Real-IP`), le conteneur web la transmet à l'API, et l'API s'y fie (`FORWARDED_ALLOW_IPS=*` dans le compose). Ne jamais publier le port 8000 de l'API ni ouvrir le port web hors de 127.0.0.1 :
   avec cette valeur, un visiteur qui l'atteindrait directement pourrait falsifier son adresse et contourner les limites de connexion et d'inscription.
 - **Logs** : `docker compose -f docker-compose.prod.yml logs -f api` (ou `web`, `db`). État : `docker compose -f docker-compose.prod.yml ps`.
 - **Arrêt** : `docker compose -f docker-compose.prod.yml down` (données conservées). Reprise : `up -d`.
 - **TimescaleDB** : `db/schema.sql` n'a jamais été exécuté ici sur une vraie TimescaleDB, seulement sur le Docker Desktop de Victor ; à la première mise en ligne, vérifier `docker compose ... logs db`
   (aucune erreur au premier démarrage) et que l'écran Coûts s'affiche.
-- Les points « Avant le déploiement » de `CLAUDE.md` sont couverts ici : IP réelle (Caddy + `FORWARDED_ALLOW_IPS`), cookie `Secure`, authentification toujours active, mot de passe de base dans `.env`,
-  base non exposée. À faire soi-même : sauvegardes, et CORS inutile (même adresse pour l'interface et l'API).
+- Les points « Avant le déploiement » de `CLAUDE.md` sont couverts ici : IP réelle (nginx du serveur + `FORWARDED_ALLOW_IPS`), cookie `Secure`, authentification toujours active, mot de passe de base dans `.env`,
+  base non exposée. À faire soi-même : sauvegardes, et CORS inutile (même adresse pour l'interface et l'API). 

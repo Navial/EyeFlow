@@ -1,4 +1,4 @@
-# Déploiement sur un serveur : base + API + interface web avec HTTPS.
+# Déploiement sur un serveur : base + API + interface web. Le HTTPS et le domaine sont gérés par le nginx du serveur (voir DEPLOY.md).
 #   cp env.prod.example .env     puis éditer .env (domaine, mot de passe de la base)
 #   docker compose -f docker-compose.prod.yml up -d --build
 # Mise à jour : git pull puis la même commande. Logs : docker compose -f docker-compose.prod.yml logs -f api
@@ -35,8 +35,8 @@ services:
     environment:
       DATABASE_URL: postgresql://flowmon:${POSTGRES_PASSWORD}@db:5432/flowmon
       FLOWMON_AUTH: "on"                              # JAMAIS off sur un serveur
-      FLOWMON_COOKIE_SECURE: ${COOKIE_SECURE:-1}      # 1 = cookie réservé au HTTPS
-      FORWARDED_ALLOW_IPS: "*"                        # l'API n'est joignable que par Caddy (aucun port publié) : on lui fait confiance pour l'IP réelle
+      FLOWMON_COOKIE_SECURE: ${COOKIE_SECURE:-1}      # 1 = cookie réservé au HTTPS (le site est servi en HTTPS par le nginx du serveur)
+      FORWARDED_ALLOW_IPS: "*"                        # l'API n'est joignable que par le conteneur web (aucun port publié) : on lui fait confiance pour l'IP réelle
       SEED_TEST_USERS: ${SEED_TEST_USERS:-0}
       TEST_USERS_PASSWORD: ${TEST_USERS_PASSWORD:-}
       TEST_USERS_ADMINS: ${TEST_USERS_ADMINS:-seb@example.com vic@example.com}
@@ -50,17 +50,8 @@ services:
     restart: unless-stopped
     depends_on:
       - api
-    environment:
-      SITE_ADDRESS: ${SITE_ADDRESS:?SITE_ADDRESS manque dans le fichier .env}
     ports:
-      - "80:80"
-      - "443:443"
-      - "443:443/udp"
-    volumes:
-      - caddy_data:/data          # certificats HTTPS : à conserver
-      - caddy_config:/config
+      - "127.0.0.1:${WEB_PORT:-8081}:80"   # uniquement en local : le nginx du serveur y redirige le domaine
 
 volumes:
   pgdata:
-  caddy_data:
-  caddy_config:
