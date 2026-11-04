@@ -2,9 +2,11 @@
 # quand les vrais capteurs sont branchés). Séparé de usine_demo.yaml, qui décrit
 # l'usine et resterait inchangé chez un vrai client.
 #
-# Le modèle est piloté par l'activité des deux machines de production : leurs
-# besoins en vapeur, air, eau et électricité déterminent ceux des utilités
-# (chaudière, compresseur, osmoseur, adoucisseur), donc ce que le réseau fournit.
+# Le modèle est piloté par les formeuses : leur consommation de polystyrène pré-expansé,
+# de vapeur, d'air, d'eau et d'électricité détermine ce que doivent fournir les utilités
+# (chaudière, compresseur, osmoseur, adoucisseur), donc ce que livrent réseau, citerne et
+# eau de ville. Le prémousseur produit chaque jour, via les silos, la quantité que les
+# formeuses consomment ce jour-là : le stock bouge dans la journée sans dériver.
 # Toutes les valeurs sont des ordres de grandeur d'exemple.
 
 seed: 42                       # même graine = mêmes mesures (reproductible)
@@ -15,24 +17,25 @@ closed_dates: [2026-11-11, 2026-12-25, 2027-01-01]
 # Horaires de production (heures locales, [début, fin[)
 schedules:
   formeuse:    { weekdays: [[6, 22]], saturday: [[6, 14]], sunday: [] }
-  premousseur: { weekdays: [[5, 21]], saturday: [[5, 13]], sunday: [] }
+  premousseur: { weekdays: [[4, 16]], saturday: [[4, 10]], sunday: [] }   # produit en avance : les silos se remplissent le matin
 
-# Besoins à pleine charge, par heure
 machines:
   formeuse:
     load_mean: 0.85            # taux de charge moyen pendant les horaires
     load_std: 0.07
+    pse_kg_full: 180.0         # kg/h de polystyrène pré-expansé consommé à pleine charge
+    yield: 0.968               # part transformée en pièces (le nominal du YAML d'usine est 0,97)
     elec_idle: 6.0             # kWh/h à vide
     elec_full: 45.0            # kWh/h à pleine charge
     vapeur_full: 400.0         # kg/h
-    air_full: 230.0            # m3/h (compresseur de 37 kW : ~310 m3/h max à 8,4 m3/kWh)
+    air_full: 170.0            # m3/h
     circuit_full: 3.0          # m3/h d'eau douce échangée avec le radiateur
-  premousseur:
-    load_mean: 0.80
-    load_std: 0.08
-    elec_idle: 1.5
-    elec_full: 12.0
-    vapeur_full: 150.0
+  premousseur:                 # consommations proportionnelles à la production du moment
+    yield: 0.985               # le nominal du YAML d'usine est 0,99
+    vapeur_per_kg: 0.45        # kg de vapeur par kg de billes pré-expansées
+    air_per_kg: 0.30           # m3 d'air par kg
+    elec_idle: 1.5             # kWh/h
+    elec_per_kg: 0.05          # kWh par kg
 
 utilities:
   circuit_loss: 0.03           # part de l'eau du circuit radiateur/formeuse perdue à chaque passage
@@ -60,3 +63,18 @@ solar:
   performance_ratio: 0.82
 
 noise: 0.04                    # bruit de mesure relatif
+
+# Prix horaires du marché, par code de série (voir price_series dans usine_demo.yaml).
+# Une série sans modèle ici n'est pas simulée (elle serait alimentée par un connecteur).
+prices:
+  spot_be:                     # €/kWh
+    level_base: 0.085          # niveau moyen annuel
+    seasonal_amplitude: 0.030  # plus cher en hiver, moins cher en été
+    seasonal_peak_doy: 15      # jour de l'année du pic saisonnier (mi-janvier)
+    day_sigma: 0.25            # variation d'un jour à l'autre (vent, gaz...), en logarithme
+    weekend_factor: 0.85
+    solar_dip_depth: 0.90      # creux de la mi-journée les jours ensoleillés (0 à 1)
+    hour_noise: 0.006          # bruit horaire absolu, €/kWh
+    # forme d'une journée, indexée par heure locale 0..23 (pointes du matin et du soir)
+    shape: [0.82, 0.78, 0.75, 0.74, 0.76, 0.85, 1.05, 1.30, 1.35, 1.15, 1.00, 0.92,
+            0.88, 0.85, 0.88, 0.95, 1.10, 1.40, 1.55, 1.50, 1.30, 1.12, 0.98, 0.88]

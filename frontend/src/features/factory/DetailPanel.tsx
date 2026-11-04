@@ -1,0 +1,322 @@
+import { useMemo, type ReactNode, Fragment } from 'react'
+import { useBalance } from '../../api/queries'
+import type { BalanceLine, GraphResponse, Resource, SiteInfo } from '../../api/types'
+import { Pencil, X } from 'lucide-react'
+import { useAuth } from '../../auth/AuthContext'
+import { canEditConfig } from '../../auth/model'
+import { Icon } from '../../components/Icon'
+import { translateOptional, useT, type TKey } from '../../i18n'
+import { fmtGain, fmtMoney, fmtNumber, fmtQty, fmtUnitPrice, prettyUnit } from '../../lib/format'
+import { resourceIcon } from '../../lib/icons'
+import { useIconColor } from '../../state/theme'
+import { addDays, fmtHourRange, localDate } from '../../lib/time'
+import { useEditor, type EditTarget } from '../edit/EditContext'
+import { MONEY_EPS, type DisplayEdge, type Structure } from './model'
+import { periodLabel } from './CostStrip'
+import { isSelectableKind } from '../layers/buildSankey'
+import { kindLabel, NodeIcon } from './nodes'
+
+/** Mode de mesure d'un flux -> libellé (« estimated » existe dans la configuration ; un mélange de modes = « mixed »). */
+const MODE_KEY: Record<string, TKey> = {
+  measured: 'panel.measure.measured', computed: 'panel.measure.computed', estimated: 'panel.measure.estimated', mixed: 'panel.measure.mixed',
+}
+
+export type Selection = { type: 'node'; id: string } | { type: 'edge'; id: string }
+
+interface Props {
+  site: SiteInfo
+  graph: GraphResponse | null
+  selection: Selection | null
+  structure: Structure | null
+  edges: DisplayEdge[]
+  onClose: () => void
+  onOpenLayers: (target: LayersTarget) => void
+  onToggleGroup: (groupId: string) => void
+}
+
+interface Fmt { resources: ReadonlyMap<string, Resource>; currency: string }
+
+function ResIcon({ resource, color, fmt }: { resource: string; color: string; fmt: Fmt }) {
+  const r = fmt.resources.get(resource)
+  const tint = useIconColor()
+  return <span className="fl-ico" style={{ color: tint(color) }}><Icon icon={resourceIcon(r ?? { category: 'utility' })} size={15} stroke={2.1} /></span>
+}
+
+/** Montant d'un flux : coût, ou argent reçu (coût négatif) écrit « +0,60 € » en vert. */
+function Money({ cost, currency }: { cost: number | null; currency: string }) {
+  const earned = cost !== null && cost < -MONEY_EPS
+  return <em className={`fl-eur${earned ? ' is-gain' : ''}`}>{earned ? fmtGain(cost, currency) : fmtMoney(cost, currency)}</em>
+}
+
+/** Plus-value d'une source (solaire) : achat évité au réseau + revenu de l'injection, détaillés flux par flux. */
+function GainSection({ rows, nameOf, labelOf, fmt }: { rows: DisplayEdge[]; nameOf: (r: string) => string; labelOf: (id: string) => string; fmt: Fmt }) {
+  const t = useT()
+  const lines = rows.filter((r) => r.gain !== null && Math.abs(r.gain) >= MONEY_EPS)
+  const total = lines.reduce((s, r) => s + (r.gain ?? 0), 0)
+  if (total < MONEY_EPS) return null
+  return (
+    <section className="panel-sec gain-sec">
+      <h3>{t('panel.gain.title')}</h3>
+      <div className="big-gain">{fmtGain(total, fmt.currency)}</div>
+      <ul className="flow-list">
+        {lines.map((r) => (
+          <li key={r.id}>
+            <span className="fl-name">
+              {t('panel.gain.to', { resource: nameOf(r.resource), target: labelOf(r.target) })}
+              <em>{r.cost !== null && r.cost < -MONEY_EPS ? t('panel.gain.revenue') : t('panel.gain.avoided')}</em>
+            </span>
+            <span className="fl-val gain">{fmtGain(r.gain, fmt.currency)}</span>
+          </li>
+        ))}
+      </ul>
+      <p className="muted">{t('panel.gain.hint')}</p>
+    </section>
+  )
+}
+
+function FlowList({ title, rows, nameOf, fmt }: { title: string; rows: DisplayEdge[]; nameOf: (r: string) => string; fmt: Fmt }) {
+  const t = useT()
+  if (rows.length === 0) return null
+  return (
+    <section className="panel-sec">
+      <h3>{title}</h3>
+      <ul className="flow-list">
+        {rows.map((r) => (
+          <li key={r.id}>
+            <ResIcon resource={r.resource} color={r.color} fmt={fmt} />
+            <span className="fl-name">{nameOf(r.resource)}{r.isLoss && <em> ({t('edge.loss')})</em>}</span>
+            <span className="fl-val">
+              {fmtQty(r.quantity, r.unit)}
+              {r.valued && <Money cost={r.cost} currency={fmt.currency} />}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
+function Totals({ title, lines, fmt }: { title: string; lines: (BalanceLine & { code: string })[]; fmt: Fmt }) {
+  if (lines.length === 0) return null
+  return (
+    <>
+      <h4>{title}</h4>
+      <ul className="flow-list">
+        {lines.map((l, i) => (
+          <li key={`${l.resource}${i}`}>
+            <ResIcon resource={l.code} color={l.color} fmt={fmt} />
+            <span className="fl-name">{l.resource}</span>
+            <span className="fl-val">{fmtQty(l.total, l.unit)}</span>
+          </li>
+        ))}
+      </ul>
+    </>
+  )
+}
+
+function Balance({ site, entity, graph, nameOf, fmt }: { site: SiteInfo; entity: string; graph: GraphResponse; nameOf: (r: string) => string; fmt: Fmt }) {
+  const t = useT()
+  const ref = Date.parse(graph.at)
+  const day = localDate(ref, site.timezone)
+  const q = useBalance(entity, addDays(day, -6), addDays(day, 1))
+  if (q.isLoading) return <p className="muted">{t('panel.balance.loading')}</p>
+  if (q.isError || !q.data) return null
+  const named = (ls: BalanceLine[]) => ls.map((l) => ({ ...l, code: l.resource, resource: nameOf(l.resource) }))
+  const b = q.data
+  return (
+    <section className="panel-sec">
+      <h3>{t('panel.balance.title')}</h3>
+      <Totals title={t('io.input')} lines={named(b.inputs)} fmt={fmt} />
+      <Totals title={t('io.output')} lines={named(b.outputs)} fmt={fmt} />
+      <Totals title={t('io.losses')} lines={named(b.losses)} fmt={fmt} />
+      {b.inputs.length + b.outputs.length + b.losses.length === 0 && <p className="muted">{t('panel.balance.none')}</p>}
+    </section>
+  )
+}
+
+/** Valeur d'une caractéristique de la configuration : nombre dans la langue courante, code de ressource -> nom traduit. */
+function attrValue(v: string | number, resources: ReadonlyMap<string, Resource>): string {
+  if (typeof v === 'number') return fmtNumber(v)
+  return resources.get(v)?.name ?? v
+}
+
+/** Nom d'une caractéristique (clé de la configuration) : `attr.<clé>` traduit, sinon la clé lisible (« puissance kw »). */
+function attrLabel(key: string): string {
+  const text = translateOptional(`attr.${key}`)
+  if (text) return text
+  const plain = key.replace(/_/g, ' ')
+  return plain.charAt(0).toUpperCase() + plain.slice(1)
+}
+
+/** Où mène « historique en couches » : la vue par machine pour une machine, sinon la vue par ressource. */
+export type LayersTarget = { resource: string } | { entity: string }
+
+export function DetailPanel({ site, graph, selection, structure, edges, onClose, onOpenLayers, onToggleGroup }: Props) {
+  const t = useT()
+  const editor = useEditor()
+  // Crayon : seulement si l'API sait modifier le fichier d'usine et si le compte en a le droit.
+  const canEdit = canEditConfig(useAuth().state) && site.editing?.enabled === true
+  const resources = useMemo(() => new Map((graph?.resources ?? []).map((r) => [r.code, r])), [graph])
+  const nameOf = (code: string) => resources.get(code)?.name ?? code
+  const fmt: Fmt = { resources, currency: graph?.currency ?? site.currency }
+  const labelOfNode = (id: string): string => {
+    if (!structure) return id
+    if (id.startsWith('g:')) return structure.groups.get(id.slice(2))?.label ?? id
+    return structure.nodes.get(id.slice(2))?.name ?? id
+  }
+
+  const content = useMemo(() => {
+    if (!selection || !graph || !structure) return null
+    if (selection.type === 'edge') {
+      const e = edges.find((x) => x.id === selection.id)
+      if (!e) return null
+      return { kind: 'edge' as const, edge: e }
+    }
+    const id = selection.id
+    const related = edges.filter((e) => e.source === id || e.target === id)
+    if (id.startsWith('g:')) return { kind: 'group' as const, id, groupId: id.slice(2), related }
+    const code = id.slice(2)
+    const node = graph.nodes.find((n) => n.code === code)
+    if (!node) return null
+    return { kind: 'entity' as const, id, code, node, related }
+  }, [selection, graph, structure, edges])
+
+  if (!content || !graph) return null
+
+  const biggestResource = (rows: DisplayEdge[]) => [...rows].sort((a, b) => (b.quantity ?? 0) - (a.quantity ?? 0))[0]?.resource
+
+  let title = '', subtitle = '', icon: Parameters<typeof NodeIcon>[0]['kind'] = 'machine'
+  let iconName: string | null | undefined
+  let body: ReactNode = null
+  let openResource: string | undefined
+  let openEntity: string | undefined
+  let edit: EditTarget | null = null
+
+  if (content.kind === 'edge') {
+    const e = content.edge
+    const edgePrice = e.count === 1 ? graph.edges.find((x) => x.code === e.codes[0]) : undefined
+    const edgeInfo = edgePrice
+    const earned = e.cost !== null && e.cost < -MONEY_EPS
+    title = nameOf(e.resource)
+    subtitle = `${labelOfNode(e.source)} → ${labelOfNode(e.target)}`
+    icon = 'distribution'
+    openResource = e.resource
+    edit = { type: 'resource', code: e.resource }
+    body = (
+      <>
+        <section className="panel-sec">
+          <div className="big-number">{fmtQty(e.quantity, e.unit)}</div>
+          {e.valued && (earned
+            ? <div className="big-eur is-gain">{fmtGain(e.cost, fmt.currency)} <small>{t('panel.gain.revenueSuffix')}</small></div>
+            : <div className="big-eur">{fmtMoney(e.cost, fmt.currency)}</div>)}
+          {e.gain !== null && e.gain >= MONEY_EPS && !earned && (
+            <p className="gain">{t('panel.gain.edge', { value: fmtGain(e.gain, fmt.currency) })}</p>
+          )}
+          <p className="muted">{fmtHourRange(Date.parse(graph.at), site.timezone)}</p>
+          <dl className="kv">
+            {edgeInfo?.description && (<><dt>{t('panel.description')}</dt><dd>{edgeInfo.description}</dd></>)}
+            {e.valued && e.count === 1 && edgePrice && (<><dt>{t('panel.price')}</dt><dd>{fmtUnitPrice(edgePrice.unit_price, fmt.currency, e.unit)}{edgePrice.price_period ? `, ${periodLabel(edgePrice.price_period)}` : ''}</dd></>)}
+            <dt>{t('panel.type')}</dt><dd>{e.isLoss ? t('panel.type.loss') : t('panel.type.useful')}</dd>
+            <dt>{t('panel.measure')}</dt><dd>{t(MODE_KEY[e.mode] ?? 'panel.measure.mixed')}</dd>
+            {e.count > 1 && (<><dt>{t('panel.merged')}</dt><dd>{e.count}</dd></>)}
+          </dl>
+        </section>
+        {e.count > 1 && (
+          <section className="panel-sec">
+            <h3>{t('panel.mergedDetail')}</h3>
+            <ul className="flow-list">{e.codes.map((c) => <li key={c}><span className="fl-name code">{c}</span></li>)}</ul>
+          </section>
+        )}
+      </>
+    )
+  } else if (content.kind === 'group') {
+    const g = structure!.groups.get(content.groupId)
+    title = g?.label ?? content.groupId
+    subtitle = t('panel.collapsedZone', { n: g?.all.length ?? 0 })
+    icon = 'group'
+    openResource = biggestResource(content.related)
+    if (g) edit = { type: 'zone', code: g.zone }
+    body = (
+      <>
+        <button className="btn" onClick={() => onToggleGroup(content.groupId)}>{t('panel.expandZone')}</button>
+        <FlowList title={t('io.input')} rows={content.related.filter((e) => e.target === content.id)} nameOf={nameOf} fmt={fmt} />
+        <FlowList title={t('io.output')} rows={content.related.filter((e) => e.source === content.id)} nameOf={nameOf} fmt={fmt} />
+      </>
+    )
+  } else {
+    const n = content.node
+    title = n.name
+    const zone = graph.zones.find((z) => z.code === n.zone)
+    subtitle = zone ? t('panel.inZone', { kind: kindLabel(n.kind), zone: zone.name }) : kindLabel(n.kind)
+    icon = n.kind
+    iconName = n.display?.icon
+    const inflow = content.related.filter((e) => e.target === content.id)
+    const outflow = content.related.filter((e) => e.source === content.id)
+    openResource = biggestResource(inflow.length ? inflow : outflow)
+    // Une machine (ou un stock, un tableau) ouvre la vue « par machine » centrée sur elle ; sources et sorties gardent la vue par ressource.
+    if (isSelectableKind(n.kind)) openEntity = n.code
+    edit = { type: 'entity', code: n.code }
+    const storage = n.storage?.[0]
+    const attrs = Object.entries(n.attributes ?? {}).filter(([, v]) => typeof v === 'string' || typeof v === 'number')
+    // Revenu reçu : entrées au coût négatif (le réseau qui rachète le surplus solaire injecté).
+    const revenue = -inflow.filter((e) => e.valued && e.cost !== null && e.cost < 0).reduce((s, e) => s + (e.cost ?? 0), 0)
+    body = (
+      <>
+        <p className="muted">{fmtHourRange(Date.parse(graph.at), site.timezone)}</p>
+        {n.kind === 'source' && <GainSection rows={outflow} nameOf={nameOf} labelOf={labelOfNode} fmt={fmt} />}
+        {revenue >= MONEY_EPS && (
+          <section className="panel-sec gain-sec">
+            <h3>{t('panel.revenue.title')}</h3>
+            <div className="big-gain">{fmtGain(revenue, fmt.currency)}</div>
+            <p className="muted">{t('panel.revenue.hint')}</p>
+          </section>
+        )}
+        <FlowList title={t('io.input')} rows={inflow} nameOf={nameOf} fmt={fmt} />
+        <FlowList title={t('io.output')} rows={outflow.filter((e) => !e.isLoss)} nameOf={nameOf} fmt={fmt} />
+        <FlowList title={t('io.losses')} rows={outflow.filter((e) => e.isLoss)} nameOf={nameOf} fmt={fmt} />
+        {storage && storage.level !== null && (
+          <section className="panel-sec">
+            <h3>{t('panel.storage.title')}</h3>
+            <div className="big-number">{fmtQty(storage.level, resources.get(storage.resource)?.unit ?? '')}</div>
+            <p className="muted">{t('panel.storage.capacity', { capacity: fmtNumber(storage.capacity ?? 0), unit: prettyUnit(resources.get(storage.resource)?.unit ?? '') })}</p>
+          </section>
+        )}
+        <Balance site={site} entity={content.code} graph={graph} nameOf={nameOf} fmt={fmt} />
+        {attrs.length > 0 && (
+          <section className="panel-sec">
+            <h3>{t('panel.attributes')}</h3>
+            <dl className="kv">{attrs.map(([k, v]) => (<Fragment key={k}><dt>{attrLabel(k)}</dt><dd>{attrValue(v as string | number, resources)}</dd></Fragment>))}</dl>
+          </section>
+        )}
+      </>
+    )
+  }
+
+  return (
+    <aside className="panel" aria-label={t('panel.detailOf', { name: title })}>
+      <header className="panel-head">
+        <span className="panel-ico"><NodeIcon kind={icon} name={iconName} size={20} /></span>
+        <div>
+          <h2>{title}</h2>
+          <p className="muted">{subtitle}</p>
+        </div>
+        {edit && canEdit && (
+          <button className="icon-btn" onClick={() => editor.open(edit!)} aria-label={t('panel.edit', { name: title })} title={t('panel.edit', { name: title })}>
+            <Pencil size={15} strokeWidth={2.2} aria-hidden="true" />
+          </button>
+        )}
+        <button className="icon-btn" onClick={onClose} aria-label={t('panel.close')}>
+          <X size={16} strokeWidth={2.2} aria-hidden="true" />
+        </button>
+      </header>
+      <div className="panel-body">
+        {body}
+        {(openEntity || openResource) && (
+          <button className="btn btn-primary" onClick={() => onOpenLayers(openEntity ? { entity: openEntity } : { resource: openResource! })}>
+            {t('panel.openLayers')}
+          </button>
+        )}
+      </div>
+    </aside>
+  )
+}

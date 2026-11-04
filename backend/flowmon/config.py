@@ -15,13 +15,18 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import yaml
 
 SUPPORTED_VERSION = 1
-ENTITY_KINDS = {"source", "machine", "distribution", "sink"}
+ENTITY_KINDS = {"source", "machine", "distribution", "storage", "sink"}
 RESOURCE_CATEGORIES = {"energy", "water", "utility", "material"}
 FLOW_MODES = {"measured", "estimated", "computed"}
 SENSOR_PROTOCOLS = {"simulated", "manual", "modbus", "mqtt", "mbus", "api", "pulse", "other"}
 SENSOR_STATUSES = {"planned", "installed", "simulated", "faulty", "removed"}
 ALL_DAYS = [1, 2, 3, 4, 5, 6, 7]
 COLOR_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
+ICON_RE = re.compile(r"^[a-z0-9-]+$")
+RESOURCE_VALUATIONS = {"tariff"}
+SCENARIO_RE = re.compile(r"^[a-z0-9_]+$")
+# Langues de l'interface. Un `name` (et la `description` d'un flux) est un texte OU un dictionnaire {en:, fr:, it:}.
+I18N_LANGS = ("en", "fr", "it")
 
 
 class ConfigError(Exception):
@@ -46,6 +51,46 @@ def as_date(value):
     return None
 
 
+def i18n_split(value):
+    """Sépare un champ traduisible (déjà validé) en (texte, traductions).
+
+    Un texte simple vaut pour toutes les langues : (texte, None). Un dictionnaire {en, fr, it} donne
+    (texte anglais s'il est fourni, sinon le premier texte dans l'ordre en > fr > it, traductions fournies).
+    Le texte reste ce que contiennent les colonnes `name` / `description` ; les traductions vont dans `*_i18n`.
+    """
+    if not value:
+        return None, None
+    if isinstance(value, dict):
+        names = {lang: value[lang].strip() for lang in I18N_LANGS if lang in value}
+        return names.get("en") or next(iter(names.values())), names
+    return value, None
+
+
+def _check_i18n(value, where, label, errors, *, required):
+    """Vérifie un champ traduisible : texte non vide, ou dictionnaire de langues connues (au moins une)."""
+    if value is None or value == "" or value == {}:
+        if required:
+            errors.append(f"{where} : `{label}` manquant")
+        return
+    if isinstance(value, str):
+        return
+    if not isinstance(value, dict):
+        errors.append(f"{where} : `{label}` doit être un texte ou un dictionnaire {{en, fr, it}}")
+        return
+    for lang, text in value.items():
+        if lang not in I18N_LANGS:
+            errors.append(f"{where} : `{label}` : langue inconnue '{lang}' (attendu : {', '.join(I18N_LANGS)})")
+        elif not isinstance(text, str) or not text.strip():
+            errors.append(f"{where} : `{label}` : texte vide ou invalide pour la langue '{lang}'")
+
+
+def _check_text(value, where, label, errors):
+    """Champ qui n'est pas traduisible : un texte simple (ou absent)."""
+    if value is not None and not isinstance(value, str):
+        errors.append(f"{where} : `{label}` doit être un texte simple (seuls les noms et la description des flux "
+                      "peuvent être traduits)")
+
+
 def default_flow_code(flow: dict) -> str:
     """Code par défaut d'un flux : <origine>><destination>:<ressource>."""
     return f"{flow['from']}>{flow['to']}:{flow['resource']}"
@@ -57,7 +102,11 @@ def read_config(path) -> dict:
     Le dictionnaire retourné contient en plus `_sha256` (empreinte du fichier)
     et `_warnings` (avertissements non bloquants).
     """
-    raw = Path(path).read_bytes()
+    return parse_config(Path(path).read_bytes())
+
+
+def parse_config(raw: bytes) -> dict:
+    """Comme `read_config`, sur le contenu du fichier (sert à valider une modification faite depuis l'interface avant de l'écrire)."""
     try:
         data = yaml.safe_load(raw)
     except yaml.YAMLError as exc:
@@ -76,7 +125,7 @@ def read_config(path) -> dict:
 def normalize(data: dict) -> dict:
     """Applique les valeurs par défaut (listes vides, code des flux, jours des tarifs...)."""
     cfg = dict(data)
-    for key in ("resources", "zones", "entities", "flows", "conversions", "tariffs"):
+    for key in ("resources", "price_series", "zones", "entities", "flows", "conversions", "tariffs"):
         cfg[key] = list(cfg.get(key) or [])
     site = dict(cfg.get("site") or {})
     site.setdefault("currency", "EUR")
@@ -98,6 +147,9 @@ def normalize(data: dict) -> dict:
     for t in cfg["tariffs"]:
         if isinstance(t, dict):
             t = dict(t)
+            t.setdefault("scenario", "actual")
+            t.setdefault("multiplier", 1)
+            t.setdefault("adder", 0)
             periods = []
             for p in t.get("periods") or []:
                 if isinstance(p, dict):
@@ -144,6 +196,7 @@ def validate(cfg: dict):
     for key in ("code", "name", "timezone"):
         if not site.get(key):
             err(f"site.{key} : valeur manquante")
+    _check_i18n(site.get("name"), "site", "name", errors, required=False)
     if site.get("timezone"):
         try:
             ZoneInfo(site["timezone"])
@@ -156,8 +209,8 @@ def validate(cfg: dict):
     # --- ressources
     resources = _index(cfg["resources"], "resources", errors)
     for code, r in resources.items():
-        if not r.get("name"):
-            err(f"ressource '{code}' : `name` manquant")
+        _check_i18n(r.get("name"), f"ressource '{code}'", "name", errors, required=True)
+        _check_text(r.get("description"), f"ressource '{code}'", "description", errors)
         if not r.get("unit"):
             err(f"ressource '{code}' : `unit` manquante")
         if r.get("category", "utility") not in RESOURCE_CATEGORIES:
@@ -165,12 +218,27 @@ def validate(cfg: dict):
                 f"(attendu : {', '.join(sorted(RESOURCE_CATEGORIES))})")
         if not COLOR_RE.match(str(r.get("color", ""))):
             err(f"ressource '{code}' : couleur invalide '{r.get('color')}' (format #RRGGBB)")
+        if r.get("icon") is not None and not ICON_RE.match(str(r["icon"])):
+            err(f"ressource '{code}' : icon invalide '{r['icon']}' (minuscules, chiffres et tirets, ex. 'zap')")
+        if r.get("valuation") is not None and r["valuation"] not in RESOURCE_VALUATIONS:
+            err(f"ressource '{code}' : valuation '{r['valuation']}' invalide "
+                f"(attendu : {', '.join(sorted(RESOURCE_VALUATIONS))}, ou absent)")
+
+    # --- séries de prix (prix horaires du marché, lus par les tarifs indexés)
+    series = _index(cfg["price_series"], "price_series", errors)
+    for code, s in series.items():
+        if not s.get("name"):
+            err(f"série de prix '{code}' : `name` manquant")
+        _check_text(s.get("name"), f"série de prix '{code}'", "name", errors)
+        _check_text(s.get("description"), f"série de prix '{code}'", "description", errors)
+        if s.get("resource") not in resources:
+            err(f"série de prix '{code}' : ressource inconnue '{s.get('resource')}'")
 
     # --- zones
     zones = _index(cfg["zones"], "zones", errors)
     for code, z in zones.items():
-        if not z.get("name"):
-            err(f"zone '{code}' : `name` manquant")
+        _check_i18n(z.get("name"), f"zone '{code}'", "name", errors, required=True)
+        _check_text(z.get("description"), f"zone '{code}'", "description", errors)
         parent = z.get("parent")
         if parent is not None and parent not in zones:
             err(f"zone '{code}' : parent inconnu '{parent}'")
@@ -186,8 +254,8 @@ def validate(cfg: dict):
     # --- entités
     entities = _index(cfg["entities"], "entities", errors)
     for code, e in entities.items():
-        if not e.get("name"):
-            err(f"entité '{code}' : `name` manquant")
+        _check_i18n(e.get("name"), f"entité '{code}'", "name", errors, required=True)
+        _check_text(e.get("description"), f"entité '{code}'", "description", errors)
         if e.get("kind") not in ENTITY_KINDS:
             err(f"entité '{code}' : kind '{e.get('kind')}' invalide "
                 f"(attendu : {', '.join(sorted(ENTITY_KINDS))})")
@@ -196,6 +264,9 @@ def validate(cfg: dict):
         for key in ("attributes", "display"):
             if key in e and not isinstance(e[key], dict):
                 err(f"entité '{code}' : `{key}` doit être un dictionnaire")
+        icon = (e.get("display") or {}).get("icon") if isinstance(e.get("display"), dict) else None
+        if icon is not None and not ICON_RE.match(str(icon)):
+            err(f"entité '{code}' : display.icon invalide '{icon}' (minuscules, chiffres et tirets, ex. 'boiler')")
 
     # --- flux (et capteurs déclarés dans les flux)
     flows = _index(cfg["flows"], "flows", errors)
@@ -207,6 +278,8 @@ def validate(cfg: dict):
                                     ("ressource", res, resources)):
             if value not in known:
                 err(f"flux '{code}' : {label} inconnue '{value}'")
+        _check_i18n(f.get("name"), f"flux '{code}'", "name", errors, required=False)
+        _check_i18n(f.get("description"), f"flux '{code}'", "description", errors, required=False)
         touched.update(x for x in (src, dst) if x in entities)
         if src is not None and src == dst:
             err(f"flux '{code}' : origine et destination identiques")
@@ -278,6 +351,20 @@ def validate(cfg: dict):
             err(f"{where} : flux inconnu '{t['flow']}'")
         if not isinstance(t.get("is_revenue", False), bool):
             err(f"{where} : `is_revenue` doit valoir true ou false")
+        if not isinstance(t.get("scenario"), str) or not SCENARIO_RE.match(t["scenario"]):
+            err(f"{where} : `scenario` invalide '{t.get('scenario')}' (minuscules, chiffres et _ ; défaut 'actual')")
+        if t.get("series"):
+            if t["series"] not in series:
+                err(f"{where} : série de prix inconnue '{t['series']}'")
+            elif t.get("resource") != series[t["series"]].get("resource"):
+                err(f"{where} : la ressource '{t.get('resource')}' diffère de celle de la série "
+                    f"'{t['series']}' ('{series[t['series']].get('resource')}')")
+            if not _is_number(t.get("multiplier")) or t["multiplier"] < 0:
+                err(f"{where} : `multiplier` doit être un nombre positif ou nul")
+            if not _is_number(t.get("adder")):
+                err(f"{where} : `adder` doit être un nombre")
+        elif "multiplier" in t and t["multiplier"] != 1 or "adder" in t and t["adder"] != 0:
+            err(f"{where} : `multiplier` et `adder` n'ont de sens qu'avec une série de prix (`series`)")
         valid_from = as_date(t.get("valid_from"))
         valid_to = as_date(t.get("valid_to")) if t.get("valid_to") is not None else None
         if valid_from is None:
@@ -287,12 +374,15 @@ def validate(cfg: dict):
         if valid_from and valid_to and valid_to <= valid_from:
             err(f"{where} : `valid_to` doit être postérieure à `valid_from`")
         if valid_from:
-            scope = (t.get("resource"), t.get("entity"), t.get("flow"))
+            scope = (t.get("scenario"), t.get("resource"), t.get("entity"), t.get("flow"))
             scopes.setdefault(scope, []).append((valid_from, valid_to, code))
 
         periods = t.get("periods") or []
-        if not periods:
-            err(f"{where} : aucune plage horaire (`periods`)")
+        if t.get("series"):
+            if periods:
+                err(f"{where} : `series` (tarif indexé) et `periods` (plages fixes) sont exclusifs")
+        elif not periods:
+            err(f"{where} : ni plage horaire (`periods`) ni série de prix (`series`)")
         covered, declared = set(), 0
         for j, p in enumerate(periods):
             pw = f"{where}, plage {j + 1}"
@@ -323,11 +413,17 @@ def validate(cfg: dict):
             elif len(covered) != 168:
                 err(f"{where} : les plages ne couvrent que {len(covered)} des 168 heures de la semaine")
 
-    for (resource, entity, flow), items in scopes.items():
+    priced = {t.get("resource") for t in tariffs.values() if t.get("scenario") == "actual"}
+    for code, r in resources.items():
+        if r.get("valuation") == "tariff" and code not in priced:
+            warnings.append(f"ressource '{code}' : valuation = tariff mais aucun tarif réel (scénario actual) : "
+                            "aucune valeur en euros ne sera affichée")
+
+    for (scenario, resource, entity, flow), items in scopes.items():
         items.sort(key=lambda x: x[0])
         for (f1, t1, c1), (f2, _, c2) in zip(items, items[1:]):
             if t1 is None or f2 < t1:
                 warnings.append(f"tarifs '{c1}' et '{c2}' : périodes de validité qui se chevauchent "
-                                f"(même portée : {resource}/{entity or flow or 'défaut'})")
+                                f"(même portée : {scenario}/{resource}/{entity or flow or 'défaut'})")
 
     return errors, warnings

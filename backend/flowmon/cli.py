@@ -1,20 +1,28 @@
-"""Ligne de commande : flowmon check-config | load-config | simulate | status."""
+"""Ligne de commande : flowmon check-config | load-config | simulate [--live] | status | serve | create-user | reset-password | list-users."""
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import datetime as dt
+import getpass
 import os
 import sys
 from zoneinfo import ZoneInfo
 
 import psycopg
 
+from .auth import store as accounts
+from .auth.passwords import WeakPassword
+from .auth.permissions import DEFAULT_ROLE, ROLES
+from .auth.settings import AuthSettings, SettingsError
 from .config import ConfigError, read_config
-from .loader import LoaderError, apply_config
-from .simulator import (SimulationError, generate, load_sim_config, refresh_daily_aggregate,
-                        write_measurements)
+from .live import (DEFAULT_DAYS, DEFAULT_MARGIN, LiveSimulator, LiveUnavailable, configure_logging, default_config_paths,
+                   live_disabled_by_env, prepare_settings)
+from .loader import LoaderError, apply_config, apply_migrations
+from .simulator import (SimulationError, generate, generate_prices, load_sim_config,
+                        refresh_daily_aggregate, write_measurements, write_prices)
 
-DEFAULT_URL = "postgresql://flowmon:flowmon@localhost:5432/flowmon"
+DEFAULT_URL = "postgresql://flowmon:flowmon@127.0.0.1:5432/flowmon"
 
 
 def _connect(url):
@@ -33,7 +41,8 @@ def cmd_check_config(args):
     cfg = read_config(args.config)
     _print_warnings(cfg["_warnings"])
     print(f"Configuration valide : usine '{cfg['site']['code']}', {len(cfg['resources'])} ressources, "
-          f"{len(cfg['entities'])} entités, {len(cfg['flows'])} flux, {len(cfg['tariffs'])} tarifs.")
+          f"{len(cfg['entities'])} entités, {len(cfg['flows'])} flux, {len(cfg['tariffs'])} tarifs, "
+          f"{len(cfg['price_series'])} série(s) de prix.")
 
 
 # ----------------------------------------------------------------------------- load-config
@@ -42,12 +51,14 @@ def cmd_load_config(args):
     _print_warnings(cfg["_warnings"])
     with _connect(args.database_url) as conn:
         with conn.transaction(force_rollback=args.dry_run):
+            apply_migrations(conn)
             summary = apply_config(conn, cfg, allow_site_change=args.allow_site_change)
 
     print(("[SIMULATION, rien n'est enregistré] " if args.dry_run else "")
           + f"Configuration '{cfg['site']['code']}' chargée.")
     labels = {"resources": "ressources", "zones": "zones", "entities": "entités", "flows": "flux",
-              "sensors": "capteurs", "conversions": "rendements", "tariffs": "tarifs"}
+              "sensors": "capteurs", "conversions": "rendements", "tariffs": "tarifs",
+              "price_series": "séries prix"}
     for key, label in labels.items():
         s = summary[key]
         print(f"  {label:<11} {s['created']} créé(s), {s['existing']} déjà présent(s)")
@@ -70,23 +81,73 @@ def _local_midnight_utc(text, tz):
     return dt.datetime.combine(d, dt.time(0), tzinfo=tz).astimezone(dt.timezone.utc)
 
 
+def _config_paths(args):
+    """(configuration d'usine, paramètres du simulateur) : option, sinon variable d'environnement, sinon fichiers du dépôt."""
+    default_config, default_sim = default_config_paths()
+    return (args.config or os.environ.get("FLOWMON_CONFIG") or default_config,
+            args.sim_config or os.environ.get("FLOWMON_SIM_CONFIG") or default_sim)
+
+
+def _live_settings(args):
+    """Lit les fichiers de la simulation en continu ; LiveUnavailable si impossible."""
+    config, sim_config = _config_paths(args)
+    return prepare_settings(config, sim_config,
+                            days=DEFAULT_DAYS if args.days is None else args.days,
+                            margin=dt.timedelta(seconds=args.margin))
+
+
+def cmd_simulate_live(args):
+    """`flowmon simulate --live` : au premier plan, rattrape le retard puis écrit chaque nouvelle heure terminée (Ctrl+C pour arrêter)."""
+    if args.start or args.end:
+        raise SimulationError("--live ne se combine pas avec --start / --end (la simulation suit l'horloge)")
+    try:
+        settings = _live_settings(args)
+    except LiveUnavailable as exc:
+        raise SimulationError(f"simulation en continu impossible : {exc}") from exc
+    with _connect(args.database_url):       # échoue tout de suite, avec un message clair, si la base est injoignable
+        pass
+    configure_logging()
+    simulator = LiveSimulator(args.database_url, settings)
+    print(f"Simulation en continu de l'usine '{settings.cfg['site']['code']}' (Ctrl+C pour arrêter).")
+    try:
+        simulator.run()
+    except KeyboardInterrupt:
+        simulator.stop()
+        print("\nArrêt demandé : simulation en continu arrêtée.")
+    return 0
+
+
 def cmd_simulate(args):
-    cfg = read_config(args.config)
-    sim = load_sim_config(args.sim_config)
+    if args.live:
+        return cmd_simulate_live(args)
+    config, sim_config = _config_paths(args)
+    cfg = read_config(config)
+    sim = load_sim_config(sim_config)
     tz = ZoneInfo(cfg["site"]["timezone"])
     now = dt.datetime.now(dt.timezone.utc).replace(minute=0, second=0, microsecond=0)
     end = _local_midnight_utc(args.end, tz) if args.end else now
-    start = _local_midnight_utc(args.start, tz) if args.start else end - dt.timedelta(days=args.days)
+    start = _local_midnight_utc(args.start, tz) if args.start else end - dt.timedelta(days=30 if args.days is None else args.days)
     if start >= end:
         raise SimulationError("la période est vide : `start` doit précéder `end`")
 
     timestamps, series = generate(cfg, sim, start, end)
+    _, prices = generate_prices(cfg, sim, start, end)
     with _connect(args.database_url) as conn:
         rows = write_measurements(conn, timestamps, series)
+        price_rows = write_prices(conn, timestamps, prices) if prices else 0
         message = refresh_daily_aggregate(conn)
     local = lambda t: t.astimezone(tz).strftime("%Y-%m-%d %H:%M")
     print(f"{rows} mesures écrites ({len(series)} flux x {len(timestamps)} heures), "
           f"du {local(timestamps[0])} au {local(timestamps[-1])} ({cfg['site']['timezone']}).")
+    if prices:
+        print(f"{price_rows} prix horaires écrits ({', '.join(sorted(prices))}).")
+    unsimulated = [f["code"] for f in cfg["flows"] if f["code"] not in series]
+    if unsimulated:
+        print(f"Flux sans modèle de simulation (pas de mesures fictives) : {', '.join(unsimulated)}")
+    for item in cfg["price_series"]:
+        if item["code"] not in prices:
+            print(f"Série de prix '{item['code']}' non simulée (pas de modèle dans le fichier de "
+                  "simulation) : elle sera alimentée par un connecteur de marché.")
     print(message)
 
 
@@ -113,8 +174,10 @@ def cmd_status(args):
         n_flow, n_flow_off = one("SELECT count(*) FILTER (WHERE active), count(*) FILTER (WHERE NOT active) FROM flow")
         n_tar = one("SELECT count(*) FROM tariff")[0]
         n_sen = one("SELECT count(*) FROM sensor")[0]
+        n_ser = one("SELECT count(*) FROM price_series")[0]
         print(f"Configuration : {n_res} ressources, {n_ent} entités actives ({n_ent_off} désactivées), "
-              f"{n_flow} flux actifs ({n_flow_off} désactivés), {n_tar} tarifs, {n_sen} capteurs")
+              f"{n_flow} flux actifs ({n_flow_off} désactivés), {n_tar} tarifs, {n_ser} série(s) de prix, "
+              f"{n_sen} capteurs")
         last = one("SELECT loaded_at, left(sha256, 10) FROM config_load ORDER BY id DESC LIMIT 1")
         if last:
             print(f"Dernier chargement de configuration : {last[0]:%Y-%m-%d %H:%M} (empreinte {last[1]})")
@@ -129,7 +192,147 @@ def cmd_status(args):
             by_origin = one("SELECT string_agg(origin || ' : ' || n, ', ' ORDER BY origin) "
                             "FROM (SELECT origin, count(*) AS n FROM measurement GROUP BY origin) t")[0]
             print(f"  origine des mesures -> {by_origin}")
+
+        cur.execute("SELECT s.series_code, count(h.ts), min(h.ts), max(h.ts) FROM price_series s "
+                    "LEFT JOIN price_hourly h USING (series_code) GROUP BY s.series_code ORDER BY 1")
+        for code, n, first_p, last_p in cur.fetchall():
+            if n == 0:
+                print(f"Prix '{code}' : aucun")
+            else:
+                tz = ZoneInfo(site[2])
+                fmt = lambda t: t.astimezone(tz).strftime("%Y-%m-%d %H:%M")
+                print(f"Prix '{code}' : {format(n, ',').replace(',', ' ')} heures, du {fmt(first_p)} au {fmt(last_p)}")
     return 0
+
+
+# ----------------------------------------------------------------------------- serve
+def cmd_serve(args):
+    import uvicorn
+
+    from .api.app import AUTH_OFF_WARNING, create_app
+    auth = AuthSettings.from_env()                       # SettingsError si une variable FLOWMON_* est illisible
+    if args.no_auth:
+        auth = dataclasses.replace(auth, enabled=False)
+    try:  # une base créée avant une évolution du schéma reçoit les colonnes manquantes (sans perte de données)
+        with _connect(args.database_url) as conn:
+            apply_migrations(conn)
+    except psycopg.Error as exc:
+        print(f"Avertissement : migrations non appliquées ({str(exc).splitlines()[0]})")
+    if not auth.enabled:
+        bar = "!" * 78
+        print(f"\n{bar}\n!! {AUTH_OFF_WARNING}\n{bar}\n", file=sys.stderr)
+        if args.host not in ("127.0.0.1", "localhost", "::1"):
+            print(f"!! EN PLUS, l'API écoute sur {args.host} : elle est ouverte à tout le réseau, sans mot de passe.\n",
+                  file=sys.stderr)
+    else:
+        print("Authentification activée (créer le premier admin : flowmon create-user --email ... --role admin).")
+
+    # Simulation en continu : active par défaut. Un fichier introuvable ou invalide ne doit jamais empêcher l'API de démarrer.
+    live = None
+    if args.no_live or live_disabled_by_env():
+        print("Simulation en continu désactivée (--no-live ou FLOWMON_LIVE=off) : l'API ne reçoit plus de nouvelles heures.")
+    else:
+        try:
+            live = _live_settings(args)
+            print(f"Simulation en continu activée (usine '{live.cfg['site']['code']}', marge {args.margin:g} s) : "
+                  "rattrapage au démarrage puis une heure de plus à chaque heure pleine. Pour la couper : --no-live ou FLOWMON_LIVE=off.")
+        except LiveUnavailable as exc:
+            print(f"Avertissement : simulation en continu désactivée, l'API démarre sans elle ({exc}). "
+                  "Indique les fichiers avec --config et --sim-config, ou coupe-la avec --no-live.")
+    # Édition depuis l'interface (permission config.edit) : sur le même fichier d'usine que la simulation.
+    # Un fichier invalide n'empêche pas l'API de démarrer : elle reste alors en lecture seule.
+    config_path = _config_paths(args)[0]
+    try:
+        read_config(config_path)
+        print(f"Édition depuis l'interface : activée, fichier {config_path}")
+    except (ConfigError, OSError) as exc:
+        config_path = None
+        print(f"Avertissement : édition depuis l'interface désactivée ({str(exc).splitlines()[0]}).")
+    print(f"API sur http://{args.host}:{args.port}  (documentation interactive : /docs)")
+    uvicorn.run(create_app(args.database_url, live=live, auth=auth, config_path=config_path),
+                host=args.host, port=args.port, log_level="info")
+
+
+# ----------------------------------------------------------------------------- comptes
+class CliError(Exception):
+    """Erreur d'usage affichée telle quelle (« Erreur : ... »), code de sortie 1."""
+
+
+def _account_message(exc: Exception, email: str | None = None) -> str:
+    """Erreurs de comptes (messages anglais pensés pour l'API) -> messages français pour la ligne de commande."""
+    if isinstance(exc, WeakPassword):
+        return "mot de passe refusé : 8 caractères au moins (256 au plus)"
+    return {accounts.InvalidEmail: f"adresse e-mail invalide : {email!r}",
+            accounts.InvalidName: "nom d'affichage invalide (1 à 100 caractères)",
+            accounts.InvalidRole: f"rôle inconnu (choisir parmi : {', '.join(ROLES)})",
+            accounts.EmailTaken: f"un compte existe déjà pour {email}",
+            accounts.UserNotFound: f"aucun compte pour {email}"}.get(type(exc), str(exc))
+
+
+def _connect_accounts(url):
+    """Connexion pour les commandes de comptes : applique d'abord les migrations (idempotentes), donc 002_auth sur une vieille base."""
+    conn = _connect(url)
+    try:
+        apply_migrations(conn)
+    except psycopg.errors.UndefinedTable:
+        conn.close()
+        raise CliError("la base n'est pas initialisée (db/schema.sql, puis flowmon load-config)") from None
+    return conn
+
+
+def cmd_create_user(args):
+    password = args.password
+    if password is None:                                     # demandé sans écho, avec confirmation
+        try:
+            password = getpass.getpass("Mot de passe : ")
+            again = getpass.getpass("Confirmer le mot de passe : ")
+        except (EOFError, KeyboardInterrupt):
+            raise CliError("saisie du mot de passe interrompue (terminal non interactif ? utiliser --password)") from None
+        if again != password:
+            raise CliError("les deux saisies du mot de passe diffèrent")
+    with _connect_accounts(args.database_url) as conn:
+        try:
+            user = accounts.create_user(conn, email=args.email, password=password, display_name=args.name, role=args.role,
+                                        status="active")
+        except (accounts.AccountError, WeakPassword) as exc:
+            raise CliError(_account_message(exc, args.email)) from None
+    print(f"Compte créé et actif : {user['email']} ({user['display_name']}), rôle {user['role']}.")
+    if args.password is not None:
+        print("Astuce : un mot de passe passé en argument reste visible dans l'historique du terminal ; "
+              "sans --password il est demandé sans écho.")
+
+
+def cmd_reset_password(args):
+    with _connect_accounts(args.database_url) as conn:
+        user = accounts.get_user_by_email(conn, args.email)
+        if user is None:
+            raise CliError(_account_message(accounts.UserNotFound(), args.email))
+        temporary = accounts.reset_password(conn, user["id"])
+    print(f"Mot de passe temporaire de {user['email']} (à communiquer, affiché une seule fois) :\n\n    {temporary}\n")
+    print("L'utilisateur devra le changer à sa prochaine connexion ; ses sessions en cours sont fermées.")
+    if user["status"] != "active":
+        print(f"Attention : le compte est '{user['status']}' ({'en attente de validation' if user['status'] == 'pending' else 'désactivé'}), "
+              "il ne pourra pas se connecter tant qu'un admin ne l'aura pas activé.")
+
+
+def cmd_list_users(args):
+    with _connect_accounts(args.database_url) as conn:
+        users = accounts.list_users(conn)
+    if not users:
+        print("Aucun compte. Créer le premier admin : flowmon create-user --email ... --role admin")
+        return
+    local = lambda t: "jamais" if t is None else t.astimezone().strftime("%Y-%m-%d %H:%M")
+    rows = [("ID", "E-MAIL", "NOM", "RÔLE", "STATUT", "LANGUE", "DERNIÈRE CONNEXION (heure locale)")]
+    rows += [(str(u["id"]), u["email"], u["display_name"], u["role"], u["status"] + ("*" if u["must_change_password"] else ""),
+              u["language"] or "-", local(u["last_login_at"])) for u in users]
+    widths = [max(len(r[i]) for r in rows) for i in range(len(rows[0]))]
+    for i, r in enumerate(rows):
+        print("  ".join(c.ljust(w) for c, w in zip(r, widths)).rstrip())
+        if i == 0:
+            print("  ".join("-" * w for w in widths))
+    counts = {s: sum(1 for u in users if u["status"] == s) for s in accounts.USER_STATUSES}
+    print(f"\n{len(users)} compte(s) : {counts['active']} actif(s), {counts['pending']} en attente, {counts['disabled']} désactivé(s)."
+          + ("  (* = doit changer son mot de passe)" if any(u["must_change_password"] for u in users) else ""))
 
 
 # ----------------------------------------------------------------------------- main
@@ -151,23 +354,69 @@ def build_parser():
     p.set_defaults(func=cmd_load_config)
 
     p = sub.add_parser("simulate", help="génère des mesures horaires fictives et les écrit en base")
-    p.add_argument("--config", required=True, help="configuration d'usine (YAML)")
-    p.add_argument("--sim-config", required=True, help="paramètres du simulateur (YAML)")
-    p.add_argument("--days", type=int, default=30, help="nombre de jours avant la fin (défaut : 30)")
+    _add_live_options(p)
+    p.add_argument("--live", action="store_true",
+                   help="reste au premier plan : rattrape le retard puis écrit chaque nouvelle heure terminée (Ctrl+C pour arrêter)")
+    p.add_argument("--days", type=int, default=None,
+                   help="nombre de jours avant la fin (défaut : 30) ; avec --live : historique créé si la base n'a aucune mesure (défaut : 60)")
     p.add_argument("--start", help="premier jour local AAAA-MM-JJ (remplace --days)")
     p.add_argument("--end", help="jour local AAAA-MM-JJ exclu (défaut : maintenant)")
     p.set_defaults(func=cmd_simulate)
 
     p = sub.add_parser("status", help="résume le contenu de la base")
     p.set_defaults(func=cmd_status)
+
+    p = sub.add_parser("serve", help="démarre l'API ; documentation sur /docs ; lance aussi la simulation en continu (sauf --no-live)")
+    p.add_argument("--host", default="127.0.0.1")
+    p.add_argument("--port", type=int, default=8000)
+    _add_live_options(p)
+    p.add_argument("--no-live", action="store_true",
+                   help="ne lance pas la simulation en continu (équivalent : variable FLOWMON_LIVE=off)")
+    p.add_argument("--days", type=int, default=None,
+                   help="historique créé par la simulation si la base n'a aucune mesure (défaut : 60)")
+    p.add_argument("--no-auth", action="store_true",
+                   help="DÉVELOPPEMENT SEULEMENT : désactive l'authentification (équivaut à FLOWMON_AUTH=off)")
+    p.set_defaults(func=cmd_serve)
+
+    p = sub.add_parser("create-user", help="crée un compte ACTIF (c'est ainsi qu'on crée le premier admin)")
+    p.add_argument("--email", required=True)
+    p.add_argument("--name", help="nom d'affichage (défaut : la partie de l'e-mail avant @)")
+    p.add_argument("--role", choices=ROLES, default=DEFAULT_ROLE, help=f"défaut : {DEFAULT_ROLE}")
+    p.add_argument("--password", help="déconseillé (visible dans l'historique du terminal) ; sans cette option il est demandé sans écho")
+    p.set_defaults(func=cmd_create_user)
+
+    p = sub.add_parser("reset-password", help="génère un mot de passe temporaire (à changer à la prochaine connexion)")
+    p.add_argument("--email", required=True)
+    p.set_defaults(func=cmd_reset_password)
+
+    p = sub.add_parser("list-users", help="liste les comptes (rôle, statut, dernière connexion)")
+    p.set_defaults(func=cmd_list_users)
     return parser
+
+
+def _margin_default():
+    try:
+        return float(os.environ.get("FLOWMON_LIVE_MARGIN") or DEFAULT_MARGIN.total_seconds())
+    except ValueError:
+        return DEFAULT_MARGIN.total_seconds()
+
+
+def _add_live_options(p):
+    """Options communes à `simulate` et `serve` pour les fichiers de configuration et la marge."""
+    config, sim = default_config_paths()
+    p.add_argument("--config", default=None,
+                   help=f"configuration d'usine (YAML) ; défaut : variable FLOWMON_CONFIG, sinon {config}".replace("%", "%%"))
+    p.add_argument("--sim-config", default=None,
+                   help=f"paramètres du simulateur (YAML) ; défaut : variable FLOWMON_SIM_CONFIG, sinon {sim}".replace("%", "%%"))
+    p.add_argument("--margin", type=float, default=_margin_default(),
+                   help="secondes d'attente après la fin d'une heure avant de l'écrire (défaut : 5 ; variable FLOWMON_LIVE_MARGIN)")
 
 
 def main(argv=None):
     args = build_parser().parse_args(argv)
     try:
         return args.func(args) or 0
-    except (ConfigError, LoaderError, SimulationError) as exc:
+    except (ConfigError, LoaderError, SimulationError, CliError, SettingsError) as exc:
         print(f"Erreur : {exc}", file=sys.stderr)
         return 1
     except psycopg.OperationalError as exc:

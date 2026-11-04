@@ -7,6 +7,7 @@
 --   Section 2  Mesures       (simulateur d'abord, capteurs ensuite)
 --   Section 3  TimescaleDB   (hypertable, compression, agrégat journalier)
 --   Section 4  Vues          (diagramme, coûts, moyennes, rendements)
+--   Section 5  Comptes       (rôles, utilisateurs, sessions : authentification)
 --
 -- Installation : psql -d <base> -f schema.sql
 --   (sans --single-transaction : les agrégats continus ne s'y exécutent pas)
@@ -36,6 +37,10 @@ CREATE TABLE site (
     id                        BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (id),
     code                      TEXT    NOT NULL UNIQUE,
     name                      TEXT    NOT NULL,
+    -- Noms traduits {"en": ..., "fr": ..., "it": ...} (NULL = texte unique pour toutes les langues). `name` garde l'anglais
+    -- s'il est fourni, sinon le texte donné. Idem pour resource, zone, entity et flow (+ description_i18n).
+    -- Doit rester identique à db/migrations/003_i18n_names.sql (base déjà créée).
+    name_i18n                 JSONB   CHECK (name_i18n IS NULL OR jsonb_typeof(name_i18n) = 'object'),
     timezone                  TEXT    NOT NULL DEFAULT 'Europe/Brussels',
     currency                  CHAR(3) NOT NULL DEFAULT 'EUR',
     sampling_interval_minutes INTEGER NOT NULL DEFAULT 60 CHECK (sampling_interval_minutes > 0)
@@ -46,17 +51,48 @@ CREATE TABLE site (
 CREATE TABLE resource (
     code        TEXT PRIMARY KEY,
     name        TEXT NOT NULL,
+    name_i18n   JSONB CHECK (name_i18n IS NULL OR jsonb_typeof(name_i18n) = 'object'),   -- voir site.name_i18n
     unit        TEXT NOT NULL,
     category    TEXT NOT NULL DEFAULT 'utility'
                 CHECK (category IN ('energy', 'water', 'utility', 'material')),
     color       TEXT NOT NULL CHECK (color ~ '^#[0-9A-Fa-f]{6}$'),  -- couleur des flèches
-    description TEXT
+    description TEXT,
+    -- Pictogramme affiché dans l'application (nom du catalogue de l'interface : 'zap', 'droplet'...).
+    -- Optionnel : sans lui, l'interface en choisit un d'après la catégorie.
+    icon        TEXT CHECK (icon ~ '^[a-z0-9-]+$'),
+    -- Comment la ressource est valorisée en euros en temps réel dans le diagramme :
+    --   'tariff' : au tarif en vigueur (grille HP/HC ou prix du marché, voir v_flow_cost) ;
+    --   NULL     : pas de valeur en euros affichée. (Plus tard : 'orders' = prix saisis par commande / livraison.)
+    -- Doit rester identique à db/migrations/001_resource_icon_valuation.sql (base déjà créée).
+    valuation   TEXT CHECK (valuation IN ('tariff'))
+);
+
+-- Séries de prix horaires (prix du marché). Le prix est exprimé dans la devise du site PAR UNITÉ
+-- de la ressource (ex. €/kWh : un prix de marché en €/MWh est divisé par 1000 à l'import, et les
+-- 4 quarts d'heure du marché day-ahead sont moyennés en un prix horaire). Un tarif « indexé »
+-- (tariff.series_code) lit cette série.
+CREATE TABLE price_series (
+    series_code   TEXT PRIMARY KEY,
+    name          TEXT NOT NULL,
+    resource_code TEXT NOT NULL REFERENCES resource(code),
+    description   TEXT
+);
+
+-- Un prix par heure (début d'intervalle, comme les mesures). Un prix peut être négatif (surplus
+-- de solaire sur le marché). Une heure sans prix donne un coût NULL : le trou reste visible.
+CREATE TABLE price_hourly (
+    series_code TEXT NOT NULL REFERENCES price_series(series_code),
+    ts          TIMESTAMPTZ NOT NULL,
+    price       NUMERIC(14, 6) NOT NULL,
+    origin      TEXT NOT NULL DEFAULT 'api' CHECK (origin IN ('api', 'simulated', 'manual')),
+    PRIMARY KEY (series_code, ts)
 );
 
 -- Hiérarchie de l'usine (usine > atelier > ...) : sert aux niveaux de zoom.
 CREATE TABLE zone (
     code        TEXT PRIMARY KEY,
     name        TEXT NOT NULL,
+    name_i18n   JSONB CHECK (name_i18n IS NULL OR jsonb_typeof(name_i18n) = 'object'),   -- voir site.name_i18n
     parent_code TEXT REFERENCES zone(code),
     description TEXT
 );
@@ -65,11 +101,14 @@ CREATE TABLE zone (
 --   source        : produit ou fournit (panneau solaire, réseau, eau de ville, pluie...)
 --   machine       : consomme et/ou produit (chaudière, compresseur, formeuse...)
 --   distribution  : simple répartiteur sans transformation (tableau électrique)
---   sink          : sortie du système (pertes, égout...)
+--   storage       : stock tampon (silo, cuve) : son niveau = entrées - sorties (voir v_storage_level) ;
+--                   attributes.capacity et attributes.initial_level (dans l'unité de la ressource)
+--   sink          : sortie du système (pertes, égout) ou livraison (expédition)
 CREATE TABLE entity (
     code        TEXT PRIMARY KEY,
     name        TEXT NOT NULL,
-    kind        TEXT NOT NULL CHECK (kind IN ('source', 'machine', 'distribution', 'sink')),
+    name_i18n   JSONB CHECK (name_i18n IS NULL OR jsonb_typeof(name_i18n) = 'object'),   -- voir site.name_i18n
+    kind        TEXT NOT NULL CHECK (kind IN ('source', 'machine', 'distribution', 'storage', 'sink')),
     type        TEXT,                                   -- libellé libre : compresseur, chaudière...
     zone_code   TEXT REFERENCES zone(code),
     description TEXT,
@@ -88,10 +127,12 @@ CREATE TABLE flow (
     to_entity        TEXT NOT NULL REFERENCES entity(code),
     resource_code    TEXT NOT NULL REFERENCES resource(code),
     name             TEXT,
+    name_i18n        JSONB CHECK (name_i18n IS NULL OR jsonb_typeof(name_i18n) = 'object'),   -- voir site.name_i18n
     is_loss          BOOLEAN NOT NULL DEFAULT FALSE,
     measurement_mode TEXT NOT NULL DEFAULT 'measured'
                      CHECK (measurement_mode IN ('measured', 'estimated', 'computed')),
     description      TEXT,
+    description_i18n JSONB CHECK (description_i18n IS NULL OR jsonb_typeof(description_i18n) = 'object'),
     active           BOOLEAN NOT NULL DEFAULT TRUE,
     retired_at       TIMESTAMPTZ,
     CHECK (from_entity <> to_entity)
@@ -128,7 +169,16 @@ CREATE TABLE conversion (
 --   flow_id renseigné   -> ce flux uniquement (ex. injection du solaire, revenu)
 --   entity_code renseigné -> tous les flux SORTANT de cette entité source (ex. eau de ville)
 --   ni l'un ni l'autre  -> prix par défaut de la ressource
--- Le plus précis gagne ; à portée égale, le plus récent (valid_from).
+-- Le plus précis gagne ; à portée égale, le tarif du scénario demandé, puis le plus récent (valid_from).
+--
+-- Deux façons de fixer le prix :
+--   * plages horaires fixes : lignes de tariff_period (heures pleines / creuses, week-end...)
+--   * tarif INDEXÉ : series_code renseigné ; prix = prix de la série x series_multiplier + series_adder
+--     (l'ajout couvre marge du fournisseur, réseau et taxes) ; pas de ligne tariff_period.
+--
+-- Scénarios : 'actual' donne la facture réelle. Tout autre scénario est un jeu de tarifs
+-- alternatif (ex. contrat dynamique) : à portée égale il remplace les tarifs 'actual', et ce
+-- qu'il ne redéfinit pas reste celui de 'actual' (voir v_flow_cost_by_scenario).
 CREATE TABLE tariff (
     tariff_id     INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     code          TEXT NOT NULL UNIQUE,
@@ -136,6 +186,10 @@ CREATE TABLE tariff (
     entity_code   TEXT REFERENCES entity(code),
     flow_id       INTEGER REFERENCES flow(flow_id),
     is_revenue    BOOLEAN NOT NULL DEFAULT FALSE,       -- TRUE : le montant est un revenu (coût négatif)
+    scenario      TEXT NOT NULL DEFAULT 'actual',
+    series_code   TEXT REFERENCES price_series(series_code),
+    series_multiplier NUMERIC(14, 6) NOT NULL DEFAULT 1,
+    series_adder      NUMERIC(14, 6) NOT NULL DEFAULT 0,
     valid_from    TIMESTAMPTZ NOT NULL,
     valid_to      TIMESTAMPTZ,                          -- NULL = en vigueur
     description   TEXT,
@@ -143,7 +197,7 @@ CREATE TABLE tariff (
     CHECK (valid_to IS NULL OR valid_to > valid_from)
 );
 
--- Prix par plage horaire (heures pleines / creuses, week-end...).
+-- Prix par plage horaire (heures pleines / creuses, week-end...). Absent pour un tarif indexé.
 -- Heures LOCALES du site ; end_hour est exclusive (22 -> 24 = de 22:00 à minuit).
 -- Une plage qui passe minuit s'écrit en deux lignes (22-24 puis 0-7).
 -- Le loader doit vérifier que les plages couvrent les 24 h des 7 jours.
@@ -171,6 +225,7 @@ CREATE INDEX ON flow (from_entity);
 CREATE INDEX ON flow (to_entity);
 CREATE INDEX ON flow (resource_code);
 CREATE INDEX ON tariff (resource_code, valid_from);
+CREATE INDEX ON tariff (scenario);
 CREATE INDEX ON sensor (flow_id);
 
 
@@ -266,38 +321,59 @@ CROSS JOIN LATERAL (
     LIMIT 1
 ) m;
 
--- Coût (ou revenu, en négatif) de chaque mesure, au tarif en vigueur à l'heure
--- locale. cost = NULL quand aucun tarif ne s'applique (ressources internes :
--- air, vapeur... tant qu'on ne propage pas les coûts le long de la chaîne).
--- Filtrer par ts avant d'agréger : la vue calcule à la demande.
-CREATE VIEW v_flow_cost AS
-SELECT m.ts, m.flow_id, f.code AS flow_code,
+-- Coût (ou revenu, en négatif) de chaque mesure, pour chaque SCÉNARIO de tarifs, au prix en
+-- vigueur à l'heure locale. cost = NULL quand aucun tarif ne s'applique (ressources internes :
+-- air, vapeur... tant qu'on ne propage pas les coûts) ou quand le prix horaire d'un tarif
+-- indexé manque. Filtrer par ts avant d'agréger : la vue calcule à la demande.
+-- Choix du tarif, par ordre de priorité : portée la plus précise (flux > entité source >
+-- ressource), puis tarif du scénario demandé avant celui de 'actual', puis le plus récent.
+CREATE VIEW v_flow_cost_by_scenario AS
+SELECT sc.scenario, m.ts, m.flow_id, f.code AS flow_code,
        f.from_entity, f.to_entity, f.resource_code, f.is_loss,
        m.quantity, p.unit_price, p.period_name, p.tariff_code,
        m.quantity * p.unit_price * CASE WHEN p.is_revenue THEN -1 ELSE 1 END AS cost
 FROM measurement m
 JOIN flow f ON f.flow_id = m.flow_id
 CROSS JOIN site s
+CROSS JOIN (SELECT 'actual'::text AS scenario UNION SELECT scenario FROM tariff) sc
 CROSS JOIN LATERAL (SELECT m.ts AT TIME ZONE s.timezone AS local_ts) lt
 LEFT JOIN LATERAL (
-    SELECT t.code AS tariff_code, t.is_revenue, tp.period_name, tp.unit_price
+    SELECT t.code AS tariff_code, t.is_revenue,
+           COALESCE(tp.period_name, 'spot') AS period_name,
+           CASE WHEN t.series_code IS NOT NULL
+                THEN ph.price * t.series_multiplier + t.series_adder
+                ELSE tp.unit_price END AS unit_price
     FROM tariff t
-    JOIN tariff_period tp ON tp.tariff_id = t.tariff_id
+    LEFT JOIN tariff_period tp
+           ON tp.tariff_id = t.tariff_id
+          AND EXTRACT(ISODOW FROM lt.local_ts)::smallint = ANY (tp.days_of_week)
+          AND EXTRACT(HOUR   FROM lt.local_ts) >= tp.start_hour
+          AND EXTRACT(HOUR   FROM lt.local_ts) <  tp.end_hour
+    LEFT JOIN price_hourly ph
+           ON ph.series_code = t.series_code
+          AND ph.ts = date_trunc('hour', m.ts AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'
     WHERE t.resource_code = f.resource_code
+      AND t.scenario IN ('actual', sc.scenario)
       AND (   t.flow_id = f.flow_id
            OR (t.flow_id IS NULL AND t.entity_code = f.from_entity)
            OR (t.flow_id IS NULL AND t.entity_code IS NULL))
       AND m.ts >= t.valid_from
       AND (t.valid_to IS NULL OR m.ts < t.valid_to)
-      AND EXTRACT(ISODOW FROM lt.local_ts)::smallint = ANY (tp.days_of_week)
-      AND EXTRACT(HOUR   FROM lt.local_ts) >= tp.start_hour
-      AND EXTRACT(HOUR   FROM lt.local_ts) <  tp.end_hour
+      AND (t.series_code IS NOT NULL OR tp.period_id IS NOT NULL)
     ORDER BY CASE WHEN t.flow_id     IS NOT NULL THEN 3
                   WHEN t.entity_code IS NOT NULL THEN 2
                   ELSE 1 END DESC,
+             (t.scenario = sc.scenario) DESC,
              t.valid_from DESC
     LIMIT 1
 ) p ON TRUE;
+
+-- Coût réel : le scénario 'actual'.
+CREATE VIEW v_flow_cost AS
+SELECT ts, flow_id, flow_code, from_entity, to_entity, resource_code, is_loss,
+       quantity, unit_price, period_name, tariff_code, cost
+FROM v_flow_cost_by_scenario
+WHERE scenario = 'actual';
 
 -- Coût de ce que consomme chaque machine, par heure et par ressource.
 -- Attention : valorise la consommation (vue « machine »). Ne pas l'additionner
@@ -314,6 +390,13 @@ GROUP BY c.ts, c.to_entity, c.resource_code;
 CREATE VIEW v_site_bill AS
 SELECT c.ts, c.flow_code, c.from_entity, c.resource_code, c.quantity, c.unit_price, c.cost
 FROM v_flow_cost c
+JOIN entity e ON e.code = c.from_entity AND e.kind = 'source';
+
+-- Même facture pour chaque scénario : comparer deux contrats sur la même consommation.
+--   SELECT scenario, round(sum(cost)) FROM v_site_bill_by_scenario WHERE ts >= ... GROUP BY 1;
+CREATE VIEW v_site_bill_by_scenario AS
+SELECT c.scenario, c.ts, c.flow_code, c.from_entity, c.resource_code, c.quantity, c.unit_price, c.cost
+FROM v_flow_cost_by_scenario c
 JOIN entity e ON e.code = c.from_entity AND e.kind = 'source';
 
 -- Totaux et moyennes par flux, par semaine / mois / année (calendrier local).
@@ -358,3 +441,70 @@ JOIN (SELECT day_start, from_entity AS entity_code, resource_code, SUM(total_qua
       FROM flow_day WHERE NOT is_loss GROUP BY 1, 2, 3) o
   ON o.entity_code = c.entity_code AND o.resource_code = c.output_resource
  AND o.day_start = i.day_start;
+
+-- Niveau de chaque stock (silo, cuve) : niveau initial + cumul des (entrées - sorties).
+-- Le niveau initial est attributes.initial_level (0 par défaut), compté à la première mesure en
+-- base. Sans capteur de niveau, ce cumul peut dériver avec le temps : recaler au besoin.
+CREATE VIEW v_storage_level AS
+WITH net AS (
+    SELECT m.ts, e.code AS entity_code, f.resource_code,
+           SUM(CASE WHEN f.to_entity = e.code THEN m.quantity ELSE -m.quantity END) AS net_change
+    FROM entity e
+    JOIN flow f ON f.to_entity = e.code OR f.from_entity = e.code
+    JOIN measurement m ON m.flow_id = f.flow_id
+    WHERE e.kind = 'storage'
+    GROUP BY m.ts, e.code, f.resource_code
+)
+SELECT n.ts, n.entity_code, n.resource_code, n.net_change,
+       COALESCE((e.attributes->>'initial_level')::double precision, 0)
+         + SUM(n.net_change) OVER (PARTITION BY n.entity_code, n.resource_code ORDER BY n.ts) AS level,
+       (e.attributes->>'capacity')::double precision AS capacity
+FROM net n
+JOIN entity e ON e.code = n.entity_code;
+
+-- =====================================================================
+-- SECTION 5 — COMPTES ET AUTHENTIFICATION (identique à db/migrations/002_auth.sql)
+-- =====================================================================
+-- Hors TimescaleDB : tables ordinaires. Les permissions de chaque rôle sont déclarées dans le code
+-- (flowmon/auth/permissions.py), pas en base.
+
+-- Rôles : le code est référencé par app_user.role ; le libellé est en anglais (traduit côté interface).
+CREATE TABLE IF NOT EXISTS role (
+    code  TEXT PRIMARY KEY CHECK (code ~ '^[a-z]+$'),
+    label TEXT NOT NULL
+);
+INSERT INTO role (code, label) VALUES
+    ('admin',   'Administrator'),
+    ('manager', 'Manager'),
+    ('ouvrier', 'Worker'),
+    ('viewer',  'Viewer')
+ON CONFLICT (code) DO NOTHING;
+
+-- Utilisateurs. `pending` = inscrit mais pas encore validé par un admin ; `disabled` = accès coupé.
+-- L'e-mail est stocké en minuscules (contrainte, pas seulement convention). password_hash : voir flowmon/auth/passwords.py
+-- (format `scrypt$n$r$p$sel$hash`). must_change_password : mot de passe temporaire à changer à la prochaine connexion.
+CREATE TABLE IF NOT EXISTS app_user (
+    id                   INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    email                TEXT        NOT NULL UNIQUE CHECK (email = lower(email)),
+    display_name         TEXT        NOT NULL,
+    password_hash        TEXT        NOT NULL,
+    role                 TEXT        NOT NULL DEFAULT 'viewer' REFERENCES role(code),
+    status               TEXT        NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'active', 'disabled')),
+    language             TEXT        CHECK (language IN ('en', 'fr', 'it')),     -- NULL = pas de préférence enregistrée
+    must_change_password BOOLEAN     NOT NULL DEFAULT FALSE,
+    created_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
+    approved_at          TIMESTAMPTZ,
+    approved_by          INTEGER     REFERENCES app_user(id) ON DELETE SET NULL,
+    last_login_at        TIMESTAMPTZ
+);
+
+-- Sessions : seul le hachage SHA-256 (hexadécimal) du jeton du cookie est stocké, jamais le jeton lui-même.
+CREATE TABLE IF NOT EXISTS app_session (
+    token_hash   TEXT        PRIMARY KEY,
+    user_id      INTEGER     NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    expires_at   TIMESTAMPTZ NOT NULL,
+    last_seen_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS app_session_user_idx    ON app_session (user_id);
+CREATE INDEX IF NOT EXISTS app_session_expires_idx ON app_session (expires_at);

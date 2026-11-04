@@ -1,0 +1,148 @@
+"""Édition de la configuration par l'API, sur une VRAIE base de test (voir test_api.py : TEST_DATABASE_URL, base VIDÉE).
+
+Travaille sur une copie du fichier d'usine : le vrai fichier n'est jamais modifié. Authentification active : un admin
+(permission config.edit) écrit, un viewer est refusé.
+"""
+import os
+import shutil
+from pathlib import Path
+
+import psycopg
+import psycopg.conninfo
+import pytest
+import yaml
+
+pytest.importorskip("fastapi")
+from fastapi.testclient import TestClient  # noqa: E402
+
+from flowmon.api.app import create_app  # noqa: E402
+from flowmon.auth.settings import AuthSettings  # noqa: E402
+from flowmon.auth.store import create_user  # noqa: E402
+from flowmon.config import read_config  # noqa: E402
+from flowmon.loader import apply_config, apply_migrations  # noqa: E402
+
+URL = os.environ.get("TEST_DATABASE_URL")
+pytestmark = pytest.mark.skipif(not URL, reason="TEST_DATABASE_URL non défini (base de test PostgreSQL requise)")
+
+ROOT = Path(__file__).resolve().parents[2]
+TABLES = ("measurement price_hourly sensor conversion tariff_period tariff flow entity zone price_series resource site "
+          "config_load app_session app_user")
+ADMIN = ("edit-admin@example.test", "edit-admin-password")
+VIEWER = ("edit-viewer@example.test", "edit-viewer-password")
+
+
+def login(client, who):
+    r = client.post("/api/v1/auth/login", json={"email": who[0], "password": who[1]})
+    assert r.status_code == 200, r.text
+
+
+@pytest.fixture(scope="module")
+def setup(tmp_path_factory):
+    name = psycopg.conninfo.conninfo_to_dict(URL).get("dbname") or ""
+    assert name.endswith("_test"), f"refus de vider la base '{name}' : le nom doit finir par _test"
+    path = tmp_path_factory.mktemp("cfg") / "usine.yaml"
+    shutil.copy(ROOT / "config" / "usine_demo.yaml", path)
+    with psycopg.connect(URL, autocommit=True) as conn:
+        apply_migrations(conn)
+        conn.execute(f"TRUNCATE {TABLES.replace(' ', ', ')} RESTART IDENTITY CASCADE")
+        create_user(conn, email=ADMIN[0], password=ADMIN[1], display_name="Admin", role="admin", status="active")
+        create_user(conn, email=VIEWER[0], password=VIEWER[1], display_name="Viewer", role="viewer", status="active")
+        with conn.transaction():
+            apply_config(conn, read_config(path))
+    app = create_app(URL, auth=AuthSettings(enabled=True), config_path=str(path))
+    with TestClient(app) as c:
+        login(c, ADMIN)
+        yield c, path
+
+
+def call(client, method, url, body=None, status=200):
+    r = client.request(method, "/api/v1" + url, json=body)
+    assert r.status_code == status, f"{method} {url} -> {r.status_code} {r.text[:400]}"
+    return r.json()
+
+
+def test_editing_is_announced(setup):
+    client, _ = setup
+    assert call(client, "GET", "/site")["editing"] == {"enabled": True}
+    model = call(client, "GET", "/config/editable")
+    assert model["enabled"] and model["file"] == "usine.yaml" and len(model["entities"]) == 20 and len(model["flows"]) == 33
+    assert any(f["code"] == "injection_pv" for f in model["flows"])
+
+
+def test_create_resource_zone_and_machine_go_straight_to_the_database(setup):
+    client, path = setup
+    call(client, "POST", "/resources", {"code": "gaz", "name": {"en": "Natural gas", "fr": "Gaz naturel"}, "unit": "kWh",
+                                        "category": "energy", "color": "#FF7043", "icon": "flame"}, 201)
+    call(client, "POST", "/zones", {"code": "recyclage", "name": "Recyclage", "parent": "usine"}, 201)
+    out = call(client, "POST", "/entities", {
+        "code": "broyeur", "name": {"en": "Shredder", "fr": "Broyeur", "it": "Trituratore"}, "kind": "machine",
+        "zone": "recyclage", "icon": "recycle", "attributes": {"puissance_kw": 15},
+        "flows": [{"direction": "in", "resource": "elec", "other": "tableau_elec"},
+                  {"direction": "in", "resource": "polystyrene_preexpanse", "other": "silo_pse"},
+                  {"direction": "out", "resource": "chaleur", "other": "pertes_chaleur", "loss": True}]}, 201)
+    assert out["code"] == "broyeur" and out["file"] == "usine.yaml"
+    assert any(r["code"] == "gaz" for r in call(client, "GET", "/resources"))
+    g = call(client, "GET", "/graph")
+    node = next(n for n in g["nodes"] if n["code"] == "broyeur")
+    assert node["zone"] == "recyclage" and node["display"] == {"icon": "recycle"} and node["attributes"] == {"puissance_kw": 15}
+    assert node["names"]["it"] == "Trituratore"
+    new = [e for e in g["edges"] if "broyeur" in (e["from_entity"], e["to_entity"])]
+    assert len(new) == 3 and all(e["quantity"] is None for e in new)                     # pas encore de mesure
+    text = path.read_text(encoding="utf-8")
+    assert 'name: { en: "Shredder", fr: "Broyeur", it: "Trituratore" }' in text and "HYPOTHÈSE" in text
+    assert read_config(path)["_sha256"] == call(client, "GET", "/config")["sha256"]      # fichier = dernier chargement
+
+
+def test_update_entity_and_remove_a_flow(setup):
+    client, path = setup
+    model = call(client, "GET", "/config/editable")
+    flows = [{"code": f["code"]} for f in model["flows"] if "broyeur" in (f["from"], f["to"]) and f["resource"] != "chaleur"]
+    call(client, "PATCH", "/entities/broyeur", {"name": {"en": "Scrap shredder", "fr": "Broyeur de rebuts"}, "kind": "machine",
+                                                "zone": "recyclage", "icon": "recycle", "attributes": {}, "flows": flows})
+    e = call(client, "GET", "/entities/broyeur")
+    assert e["attributes"] == {} and len(e["inputs"]) == 2 and not e["outputs"]
+    item = next(x for x in yaml.safe_load(path.read_text(encoding="utf-8"))["entities"] if x["code"] == "broyeur")
+    assert "attributes" not in item and item["name"] == {"en": "Scrap shredder", "fr": "Broyeur de rebuts"}
+
+
+def test_update_resource_and_zone(setup):
+    client, _ = setup
+    call(client, "PATCH", "/resources/gaz", {"name": "Gas", "unit": "kWh", "category": "energy", "color": "#FF0000"})
+    assert next(r for r in call(client, "GET", "/resources") if r["code"] == "gaz")["icon"] is None
+    call(client, "PATCH", "/zones/recyclage", {"name": "Recyclage interne", "parent": "production"})
+    z = next(z for z in call(client, "GET", "/zones") if z["code"] == "recyclage")
+    assert z["parent_code"] == "production"
+
+
+def test_invalid_change_leaves_file_and_database_untouched(setup):
+    client, path = setup
+    before = path.read_bytes()
+    model = call(client, "GET", "/config/editable")
+    keep = [{"code": f["code"]} for f in model["flows"] if "panneau_solaire" in (f["from"], f["to"]) and f["code"] != "injection_pv"]
+    err = call(client, "PATCH", "/entities/panneau_solaire", {"name": "PV", "kind": "source", "zone": "energie", "flows": keep}, 422)
+    assert err["code"] == "config_invalid" and any("injection_pv" in e for e in err["errors"])
+    assert path.read_bytes() == before
+    assert call(client, "GET", "/entities/panneau_solaire")["name"] != "PV"
+    assert call(client, "POST", "/zones", {"code": "energie", "name": "Doublon"}, 409)["code"] == "edit_conflict"
+    call(client, "POST", "/zones", {"code": "Zone B", "name": "Mauvais code"}, 422)
+    assert call(client, "PATCH", "/entities/fantome", {"name": "?", "kind": "machine"}, 404)["code"] == "not_found"
+    call(client, "POST", "/resources", {"code": "x", "name": "X", "unit": "kg", "category": "autre", "color": "#000000"}, 422)
+    call(client, "POST", "/zones", {"code": "z", "name": {"de": "Zone"}}, 422)                  # langue inconnue
+    assert path.read_bytes() == before
+
+
+def test_viewer_cannot_edit(setup):
+    client, path = setup
+    before = path.read_bytes()
+    with TestClient(client.app) as other:
+        login(other, VIEWER)
+        assert other.get("/api/v1/config/editable").status_code == 403
+        assert other.post("/api/v1/zones", json={"code": "z", "name": "Z"}).status_code == 403
+    assert path.read_bytes() == before
+
+
+def test_without_config_file_the_api_stays_read_only():
+    with TestClient(create_app(URL, auth=AuthSettings(enabled=False))) as c:
+        assert c.get("/api/v1/config/editable").json()["enabled"] is False
+        r = c.post("/api/v1/zones", json={"code": "z", "name": "Z"})
+        assert r.status_code == 409 and r.json()["code"] == "edit_disabled"

@@ -1,0 +1,141 @@
+import { BarChart, LineChart } from 'echarts/charts'
+import { DataZoomComponent, GridComponent, LegendComponent, TooltipComponent } from 'echarts/components'
+import * as echarts from 'echarts/core'
+import { CanvasRenderer } from 'echarts/renderers'
+import { useEffect, useMemo, useRef } from 'react'
+import { useT } from '../../i18n'
+import { fmtNumber, prettyUnit } from '../../lib/format'
+import { fmtBucket } from '../../lib/time'
+import type { ResolvedTheme } from '../../state/theme'
+import type { LayerModel, Mode } from './buildLayers'
+import { CHART_INK } from './palette'
+
+echarts.use([BarChart, LineChart, GridComponent, TooltipComponent, LegendComponent, DataZoomComponent, CanvasRenderer])
+
+export type ChartStyle = 'area' | 'bar'
+
+interface Props {
+  model: LayerModel
+  granularity: string
+  timezone: string
+  style: ChartStyle
+  mode: Mode
+  theme: ResolvedTheme
+}
+
+interface TipParam { seriesName: string; value: number; color: string }
+
+const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
+
+export function LayersChart({ model, granularity, timezone, style, mode, theme }: Props) {
+  const t = useT()
+  const host = useRef<HTMLDivElement>(null)
+  const chart = useRef<echarts.ECharts | null>(null)
+
+  useEffect(() => {
+    if (!host.current) return
+    const c = echarts.init(host.current, undefined, { renderer: 'canvas' })
+    chart.current = c
+    const ro = new ResizeObserver(() => c.resize())
+    ro.observe(host.current)
+    return () => { ro.disconnect(); c.dispose(); chart.current = null }
+  }, [])
+
+  const option = useMemo(() => {
+    const k = CHART_INK[theme]
+    const unit = prettyUnit(model.unit)
+    const raw = model.times.map((t) => fmtBucket(t, granularity, timezone))
+    // Le dimanche du passage à l'heure d'hiver, 02 h existe deux fois : on distingue les deux.
+    const labels = raw.map((l, i) => (raw.indexOf(l) !== i || raw.lastIndexOf(l) !== i ? `${l} (${t(raw.indexOf(l) === i ? 'time.summer' : 'time.winter')})` : l))
+    const zoom = model.times.length > 36
+    const fmtTip = (raw: unknown): string => {
+      const params = raw as (TipParam & { dataIndex: number })[]
+      if (!params.length) return ''
+      const rows = params.filter((p) => p.value !== 0).sort((a, b) => Math.abs(b.value) - Math.abs(a.value))
+      const line = (p: TipParam) =>
+        `<div class="tt-row"><span class="tt-sw" style="background:${p.color}"></span><span class="tt-name">${esc(p.seriesName)}</span><b>${fmtNumber(Math.abs(p.value))} ${unit}</b></div>`
+      const group = (title: string, items: TipParam[]) => {
+        if (items.length === 0) return ''
+        const total = items.reduce((a, p) => a + Math.abs(p.value), 0)
+        return `<div class="tt-group"><span>${title}</span><b>${fmtNumber(total)} ${unit}</b></div>${items.map(line).join('')}`
+      }
+      let html = `<div class="tt"><div class="tt-head">${esc(labels[params[0].dataIndex] ?? '')}</div>`
+      if (mode === 'balance') {
+        html += group(t('io.output'), rows.filter((p) => p.value > 0)) + group(t('io.input'), rows.filter((p) => p.value < 0))
+      } else {
+        html += rows.map(line).join('')
+        html += `<div class="tt-group"><span>${esc(t('chart.total'))}</span><b>${fmtNumber(rows.reduce((a, p) => a + Math.abs(p.value), 0))} ${unit}</b></div>`
+      }
+      return `${html}</div>`
+    }
+    return {
+      animation: model.times.length * model.layers.length < 4000,
+      animationDuration: 300,
+      backgroundColor: 'transparent',
+      textStyle: { fontFamily: "'IBM Plex Sans', system-ui, sans-serif", color: k.ink2 },
+      // Le graphique est un canvas : sa description accessible est l'aria-label traduit du conteneur (l'aria d'ECharts parle anglais).
+      aria: { enabled: false },
+      grid: { left: 4, right: 18, top: 44, bottom: zoom ? 62 : 14, containLabel: true },
+      legend: {
+        type: 'scroll', top: 0, left: 0, right: 0, itemWidth: 12, itemHeight: 12, itemGap: 16, icon: 'roundRect',
+        textStyle: { color: k.ink, fontSize: 13 }, pageIconColor: k.ink2, pageIconInactiveColor: k.muted, pageTextStyle: { color: k.ink2 },
+      },
+      tooltip: {
+        trigger: 'axis', confine: true, backgroundColor: k.surface, borderColor: k.line, borderWidth: 1, padding: 0,
+        extraCssText: 'box-shadow:0 6px 24px rgba(0,0,0,.18);border-radius:8px;', textStyle: { color: k.ink },
+        axisPointer: { type: style === 'bar' ? 'shadow' : 'line', lineStyle: { color: k.muted, width: 1 }, shadowStyle: { color: 'rgba(120,130,140,.12)' } },
+        formatter: fmtTip,
+      },
+      xAxis: {
+        type: 'category', data: labels, boundaryGap: style === 'bar',
+        axisLine: { lineStyle: { color: mode === 'balance' ? k.muted : k.line } }, axisTick: { show: false },
+        axisLabel: { color: k.ink2, hideOverlap: true, margin: 10 },
+        position: mode === 'balance' ? 'bottom' : 'bottom',
+      },
+      yAxis: {
+        type: 'value',
+        name: unit, nameTextStyle: { color: k.ink2, align: 'left', padding: [0, 0, 0, -4] },
+        axisLabel: { color: k.ink2, formatter: (v: number) => fmtNumber(Math.abs(v)) },
+        splitLine: { lineStyle: { color: k.line } },
+      },
+      dataZoom: zoom
+        ? [
+            { type: 'inside', zoomOnMouseWheel: 'ctrl', moveOnMouseMove: true },
+            { type: 'slider', height: 22, bottom: 8, borderColor: k.line, backgroundColor: 'transparent', fillerColor: 'rgba(29,78,137,.14)',
+              dataBackground: { lineStyle: { color: k.line }, areaStyle: { color: k.line } }, handleStyle: { color: k.accent, borderColor: k.accent },
+              textStyle: { color: k.ink2 }, brushSelect: false },
+          ]
+        : [],
+      series: model.layers.map((l) => ({
+        name: l.name,
+        type: style === 'bar' ? 'bar' : 'line',
+        stack: 'layers',
+        data: l.values,
+        symbol: 'none',
+        smooth: false,
+        color: l.color,
+        itemStyle: { color: l.color, borderColor: k.surface, borderWidth: style === 'bar' ? 1.5 : 0 },
+        lineStyle: { width: 1.5, color: l.color },
+        areaStyle: style === 'area' ? { color: l.color, opacity: 0.86 } : undefined,
+        barCategoryGap: '18%',
+        emphasis: { focus: 'series', lineStyle: { width: 2 } },
+      })),
+    }
+  }, [model, granularity, timezone, style, mode, theme, t])
+
+  useEffect(() => {
+    chart.current?.setOption(option, { notMerge: true })
+  }, [option])
+
+  return (
+    <div className={`chart-wrap${model.times.length > 36 ? ' has-zoom' : ''}`}>
+      <div ref={host} className="chart" role="img" aria-label={t('chart.aria')} />
+      {mode === 'balance' && model.layers.length > 0 && (
+        <>
+          <span className="axis-tag tag-top">▲ {t('io.output')}</span>
+          <span className="axis-tag tag-bottom">▼ {t('io.input')}</span>
+        </>
+      )}
+    </div>
+  )
+}

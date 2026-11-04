@@ -1,0 +1,201 @@
+import { Menu, X } from 'lucide-react'
+import { useEffect, useState, type ReactNode } from 'react'
+import { useGraph, useResources, useSite, useTree } from './api/queries'
+import { AuthGate } from './auth/AuthGate'
+import { useAuth, useCan } from './auth/AuthContext'
+import { canEditConfig } from './auth/model'
+import { UserMenu } from './auth/UserMenu'
+import { Brand, BrandMark } from './components/Brand'
+import { Icon } from './components/Icon'
+import { ResourceChips } from './components/ResourceChips'
+import { ResourceTreeSelect } from './components/ResourceTreeSelect'
+import { ThemeButton } from './components/ThemeButton'
+import { TimeBar } from './components/TimeBar'
+import { ZoneTreeSelect } from './components/ZoneTreeSelect'
+import { ErrorText } from './components/ErrorText'
+import { AdminView } from './features/admin/AdminView'
+import { AddMenu } from './features/edit/AddMenu'
+import { EditProvider } from './features/edit/EditContext'
+import { usePendingCount } from './features/admin/hooks'
+import { FactoryView } from './features/factory/FactoryView'
+import { LanguageSwitch, RichText, useT } from './i18n'
+import { LayersView } from './features/layers/LayersView'
+import { fmtHourStart } from './lib/time'
+import { useFilters } from './state/filters'
+import { useRoute } from './state/route'
+
+function Message({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <div className="fullmsg">
+      <h2>{title}</h2>
+      <p>{children}</p>
+    </div>
+  )
+}
+
+/**
+ * Fin de l'en-tête. Connecté : thème, puis menu utilisateur (qui contient le sélecteur de langue). Sans compte (serveur sans
+ * authentification) : sélecteur de langue et thème, comme avant l'arrivée des comptes. `lead` : élément placé avant (état des données).
+ */
+function AccountTools({ lead }: { lead?: ReactNode }) {
+  const { user } = useAuth()
+  if (!user) return <div className="top-right">{lead}<LanguageSwitch /><ThemeButton /></div>
+  return (
+    <>
+      <div className="top-right">{lead}<ThemeButton /></div>
+      <UserMenu />
+    </>
+  )
+}
+
+/** Pastille du nombre de demandes d'inscription en attente. */
+function PendingBadge({ n }: { n: number | undefined }) {
+  const t = useT()
+  if (!n) return null
+  return <span className="count-badge" aria-label={t('admin.pending.count', { n })}>{n}</span>
+}
+
+function Workspace() {
+  const t = useT()
+  const [route, navigate] = useRoute()
+  const siteQ = useSite()
+  const treeQ = useTree()
+  const resQ = useResources()
+  const graphQ = useGraph(useFilters().at)
+  const { showLosses, setShowLosses, animate, setAnimate, hiddenEntities, hiddenResources } = useFilters()
+  // Administration des comptes : onglet visible seulement avec la permission `users.manage`, pastille = demandes en attente.
+  const canAdmin = useCan('users.manage')
+  const pending = usePendingCount(canAdmin)
+  // Ajout / modification de zones, ressources et machines : permission `config.edit` et API qui connaît le fichier d'usine.
+  const canEdit = canEditConfig(useAuth().state) && siteQ.data?.editing?.enabled === true
+  // Téléphone : le menu (écrans, filtres, heure) est rangé par défaut derrière une barre très fine. Sur grand écran il reste affiché.
+  const [menuOpen, setMenuOpen] = useState(false)
+  useEffect(() => setMenuOpen(false), [route.name])
+  useEffect(() => {
+    if (!menuOpen) return
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setMenuOpen(false) }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [menuOpen])
+
+  const site = siteQ.data
+  const tree = treeQ.data
+  // L'administration des comptes ne dépend pas des données de l'usine : elle reste accessible même si l'API de données est en panne ou vide.
+  const adminRoute = route.name === 'admin'
+
+  if (!adminRoute && (siteQ.isError || treeQ.isError)) {
+    const err = (siteQ.error ?? treeQ.error) as Error
+    return (
+      <div className="app">
+        <header className="topbar"><Brand name={t('app.title')} /><AccountTools /></header>
+        <Message title={t('app.error.title')}>
+          <ErrorText error={err} /> <br />
+          <RichText k="app.error.hint" values={{ command: <code>flowmon serve</code> }} />
+        </Message>
+      </div>
+    )
+  }
+  if (!adminRoute && (!site || !tree)) {
+    return (
+      <div className="app">
+        <header className="topbar"><Brand name={t('app.title')} /><AccountTools /></header>
+        <Message title={t('app.loading.title')}>{t('app.loading.text')}</Message>
+      </div>
+    )
+  }
+  if (!adminRoute && site && (!site.measurements || site.measurements.rows === 0)) {
+    return (
+      <div className="app">
+        <header className="topbar"><Brand name={site.name} /><AccountTools /></header>
+        <Message title={t('app.empty.title')}>
+          <RichText k="app.empty.hint" values={{
+            command: <code>flowmon simulate --config config\usine_demo.yaml --sim-config config\usine_demo.simulation.yaml --days 60</code>,
+          }} />
+        </Message>
+      </div>
+    )
+  }
+
+  const last = site?.measurements?.last ? Date.parse(site.measurements.last) : null
+
+  const filtered = hiddenEntities.size > 0 || !showLosses || (route.name === 'usine' && hiddenResources.size > 0)
+  const screenTitle = route.name === 'usine' ? t('nav.factory') : route.name === 'couches' ? t('nav.layers') : t('nav.admin')
+  // Fuseau pour les dates de l'administration : celui de l'usine, ou à défaut celui du navigateur.
+  const timezone = site?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone
+
+  return (
+    <div className={`app${adminRoute ? ' no-toolbar' : ''}`}>
+      <div className="mbar">
+        <button className="mbar-toggle" onClick={() => setMenuOpen((o) => !o)} aria-expanded={menuOpen} aria-controls="app-chrome"
+          aria-label={menuOpen ? t('app.menu.close') : t('app.menu.open')}>
+          <Icon icon={menuOpen ? X : Menu} size={20} />
+          {filtered && !menuOpen && !adminRoute && <span className="mbar-dot" role="img" aria-label={t('app.filtersActive')} />}
+        </button>
+        <BrandMark size={22} />
+        <span className="mbar-title">{screenTitle}</span>
+        {adminRoute && <PendingBadge n={pending} />}
+      </div>
+
+      <div id="app-chrome" className={`chrome${menuOpen ? ' is-open' : ''}`}>
+        <header className="topbar">
+          <Brand name={site?.name ?? t('app.title')} />
+          <nav className="tabs" aria-label={t('nav.screens')}>
+            <a href="#/usine" aria-current={route.name === 'usine' ? 'page' : undefined}>{t('nav.factory')}</a>
+            <a href="#/couches" aria-current={route.name === 'couches' ? 'page' : undefined}>{t('nav.layers')}</a>
+            {canAdmin && (
+              <a href="#/admin" aria-current={adminRoute ? 'page' : undefined}>{t('nav.admin')}<PendingBadge n={pending} /></a>
+            )}
+          </nav>
+          <AccountTools lead={<>
+            {last !== null && site ? <span className="data-status" title={t('app.dataUntilHint')}>{t('app.dataUntil', { when: fmtHourStart(last, site.timezone) })}</span> : null}
+            {canEdit && !adminRoute && <AddMenu />}
+          </>} />
+        </header>
+
+        {!adminRoute && site && tree && (
+          <div className="toolbar">
+            <div className="toolbar-body">
+              <div className="toolbar-row">
+                <ZoneTreeSelect tree={tree} />
+                {route.name === 'usine' && resQ.data && <ResourceTreeSelect resources={resQ.data} />}
+                <label className="check"><input type="checkbox" checked={showLosses} onChange={(e) => setShowLosses(e.target.checked)} />{t('filter.losses')}</label>
+                {route.name === 'usine' && (
+                  <>
+                    <label className="check"><input type="checkbox" checked={animate} onChange={(e) => setAnimate(e.target.checked)} />{t('filter.animation')}</label>
+                    <TimeBar site={site} />
+                  </>
+                )}
+              </div>
+              {route.name === 'usine' && resQ.data && (
+                <div className="toolbar-row"><ResourceChips resources={resQ.data} /></div>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+      {menuOpen && <div className="chrome-backdrop" onClick={() => setMenuOpen(false)} aria-hidden="true" />}
+
+      <main className="main">
+        {adminRoute ? (
+          <AdminView timezone={timezone} />
+        ) : site && tree ? (
+          route.name === 'usine'
+            ? <FactoryView site={site} onOpenLayers={(target) => navigate('couches', target)} />
+            : <LayersView site={site} tree={tree} initialResource={route.params.get('resource') ?? undefined} initialEntity={route.params.get('entity') ?? undefined} />
+        ) : null}
+        {graphQ.isFetching && route.name === 'usine' && <span className="busy" aria-hidden="true" />}
+      </main>
+    </div>
+  )
+}
+
+/** L'application n'est montée (et ne lance ses requêtes) qu'une fois l'accès autorisé : session valide, ou serveur sans authentification. */
+export default function App() {
+  return (
+    <AuthGate>
+      <EditProvider>
+        <Workspace />
+      </EditProvider>
+    </AuthGate>
+  )
+}

@@ -15,17 +15,34 @@ from __future__ import annotations
 import datetime as dt
 import json
 from decimal import Decimal
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from psycopg.types.json import Jsonb
 
-from .config import ALL_DAYS, as_date
+from .config import ALL_DAYS, as_date, i18n_split
 
 PRICE_QUANTUM = Decimal("0.000001")
 
 
 class LoaderError(Exception):
     """Chargement impossible (conflit avec le contenu de la base)."""
+
+
+def apply_migrations(conn) -> list[str]:
+    """Applique les scripts de db/migrations/*.sql (idempotents, ordre alphabétique) ; retourne leurs noms.
+
+    Une base neuve les a déjà (db/schema.sql) ; une base créée avant une évolution du schéma les reçoit ici,
+    sans perdre ses données. Dossier absent (paquet installé hors dépôt) : rien à faire.
+    """
+    folder = Path(__file__).resolve().parents[2] / "db" / "migrations"
+    if not folder.is_dir():
+        return []
+    applied = []
+    for path in sorted(folder.glob("*.sql")):
+        conn.execute(path.read_text(encoding="utf-8"))
+        applied.append(path.name)
+    return applied
 
 
 def _midnight(value, tz):
@@ -37,6 +54,11 @@ def _upsert(cur, sql, params):
     cur.execute(sql, params)
     row = cur.fetchone()
     return row
+
+
+def _jsonb(value):
+    """Traductions d'un nom : dictionnaire -> JSONB ; None -> NULL SQL (et non le JSON `null`)."""
+    return None if value is None else Jsonb(value)
 
 
 def _stats():
@@ -61,24 +83,29 @@ def apply_config(conn, cfg: dict, *, allow_site_change: bool = False) -> dict:
             raise LoaderError(
                 f"cette base contient déjà l'usine '{row[0]}' ; la configuration est celle de "
                 f"'{site['code']}'. Une base = une usine (utilise --allow-site-change pour forcer).")
+        site_name, site_names = i18n_split(site["name"])
         cur.execute(
-            """INSERT INTO site (id, code, name, timezone, currency, sampling_interval_minutes)
-               VALUES (TRUE, %s, %s, %s, %s, %s)
-               ON CONFLICT (id) DO UPDATE SET code = EXCLUDED.code, name = EXCLUDED.name,
+            """INSERT INTO site (id, code, name, name_i18n, timezone, currency, sampling_interval_minutes)
+               VALUES (TRUE, %s, %s, %s, %s, %s, %s)
+               ON CONFLICT (id) DO UPDATE SET code = EXCLUDED.code, name = EXCLUDED.name, name_i18n = EXCLUDED.name_i18n,
                    timezone = EXCLUDED.timezone, currency = EXCLUDED.currency,
                    sampling_interval_minutes = EXCLUDED.sampling_interval_minutes""",
-            (site["code"], site["name"], site["timezone"], site["currency"], site["sampling_interval_minutes"]))
+            (site["code"], site_name, _jsonb(site_names), site["timezone"], site["currency"],
+             site["sampling_interval_minutes"]))
 
         # ---------------------------------------------------------------- ressources
         stats = summary["resources"] = _stats()
         for r in cfg["resources"]:
+            name, names = i18n_split(r["name"])
             (inserted,) = _upsert(cur, """
-                INSERT INTO resource (code, name, unit, category, color, description)
-                VALUES (%s, %s, %s, %s, %s, %s)
-                ON CONFLICT (code) DO UPDATE SET name = EXCLUDED.name, unit = EXCLUDED.unit,
-                    category = EXCLUDED.category, color = EXCLUDED.color, description = EXCLUDED.description
+                INSERT INTO resource (code, name, name_i18n, unit, category, color, description, icon, valuation)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT (code) DO UPDATE SET name = EXCLUDED.name, name_i18n = EXCLUDED.name_i18n,
+                    unit = EXCLUDED.unit, category = EXCLUDED.category, color = EXCLUDED.color,
+                    description = EXCLUDED.description, icon = EXCLUDED.icon, valuation = EXCLUDED.valuation
                 RETURNING (xmax = 0)""",
-                (r["code"], r["name"], r["unit"], r.get("category", "utility"), r["color"], r.get("description")))
+                (r["code"], name, _jsonb(names), r["unit"], r.get("category", "utility"), r["color"],
+                 r.get("description"), r.get("icon"), r.get("valuation")))
             _count(stats, inserted)
         cur.execute("SELECT code FROM resource WHERE code <> ALL(%s::text[])",
                     ([r["code"] for r in cfg["resources"]],))
@@ -98,12 +125,13 @@ def apply_config(conn, cfg: dict, *, allow_site_change: bool = False) -> dict:
 
         stats = summary["zones"] = _stats()
         for z in sorted(cfg["zones"], key=lambda z: depth(z["code"])):
+            name, names = i18n_split(z["name"])
             (inserted,) = _upsert(cur, """
-                INSERT INTO zone (code, name, parent_code, description) VALUES (%s, %s, %s, %s)
-                ON CONFLICT (code) DO UPDATE SET name = EXCLUDED.name, parent_code = EXCLUDED.parent_code,
-                    description = EXCLUDED.description
+                INSERT INTO zone (code, name, name_i18n, parent_code, description) VALUES (%s, %s, %s, %s, %s)
+                ON CONFLICT (code) DO UPDATE SET name = EXCLUDED.name, name_i18n = EXCLUDED.name_i18n,
+                    parent_code = EXCLUDED.parent_code, description = EXCLUDED.description
                 RETURNING (xmax = 0)""",
-                (z["code"], z["name"], z.get("parent"), z.get("description")))
+                (z["code"], name, _jsonb(names), z.get("parent"), z.get("description")))
             _count(stats, inserted)
 
         # ---------------------------------------------------------------- entités
@@ -111,14 +139,17 @@ def apply_config(conn, cfg: dict, *, allow_site_change: bool = False) -> dict:
         was_inactive = {c for (c,) in cur.fetchall()}
         stats = summary["entities"] = _stats()
         for e in cfg["entities"]:
+            name, names = i18n_split(e["name"])
             (inserted,) = _upsert(cur, """
-                INSERT INTO entity (code, name, kind, type, zone_code, description, attributes, display, active, retired_at)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, TRUE, NULL)
-                ON CONFLICT (code) DO UPDATE SET name = EXCLUDED.name, kind = EXCLUDED.kind, type = EXCLUDED.type,
+                INSERT INTO entity (code, name, name_i18n, kind, type, zone_code, description, attributes, display,
+                                    active, retired_at)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, TRUE, NULL)
+                ON CONFLICT (code) DO UPDATE SET name = EXCLUDED.name, name_i18n = EXCLUDED.name_i18n,
+                    kind = EXCLUDED.kind, type = EXCLUDED.type,
                     zone_code = EXCLUDED.zone_code, description = EXCLUDED.description,
                     attributes = EXCLUDED.attributes, display = EXCLUDED.display, active = TRUE, retired_at = NULL
                 RETURNING (xmax = 0)""",
-                (e["code"], e["name"], e["kind"], e.get("type"), e.get("zone"), e.get("description"),
+                (e["code"], name, _jsonb(names), e["kind"], e.get("type"), e.get("zone"), e.get("description"),
                  Jsonb(e.get("attributes", {})), Jsonb(e.get("display", {}))))
             _count(stats, inserted)
         stats["reactivated"] = sorted(was_inactive & {e["code"] for e in cfg["entities"]})
@@ -133,17 +164,20 @@ def apply_config(conn, cfg: dict, *, allow_site_change: bool = False) -> dict:
         stats = summary["flows"] = _stats()
         flow_ids = {}
         for f in cfg["flows"]:
+            name, names = i18n_split(f.get("name"))
+            description, descriptions = i18n_split(f.get("description"))
             flow_id, inserted = _upsert(cur, """
-                INSERT INTO flow (code, from_entity, to_entity, resource_code, name, is_loss,
-                                  measurement_mode, description, active, retired_at)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, TRUE, NULL)
+                INSERT INTO flow (code, from_entity, to_entity, resource_code, name, name_i18n, is_loss,
+                                  measurement_mode, description, description_i18n, active, retired_at)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, TRUE, NULL)
                 ON CONFLICT (code) DO UPDATE SET from_entity = EXCLUDED.from_entity, to_entity = EXCLUDED.to_entity,
-                    resource_code = EXCLUDED.resource_code, name = EXCLUDED.name, is_loss = EXCLUDED.is_loss,
-                    measurement_mode = EXCLUDED.measurement_mode, description = EXCLUDED.description,
+                    resource_code = EXCLUDED.resource_code, name = EXCLUDED.name, name_i18n = EXCLUDED.name_i18n,
+                    is_loss = EXCLUDED.is_loss, measurement_mode = EXCLUDED.measurement_mode,
+                    description = EXCLUDED.description, description_i18n = EXCLUDED.description_i18n,
                     active = TRUE, retired_at = NULL
                 RETURNING flow_id, (xmax = 0)""",
-                (f["code"], f["from"], f["to"], f["resource"], f.get("name"), f["loss"], f["mode"],
-                 f.get("description")))
+                (f["code"], f["from"], f["to"], f["resource"], name, _jsonb(names), f["loss"], f["mode"],
+                 description, _jsonb(descriptions)))
             flow_ids[f["code"]] = flow_id
             _count(stats, inserted)
         stats["reactivated"] = sorted(was_inactive & set(flow_ids))
@@ -186,31 +220,54 @@ def apply_config(conn, cfg: dict, *, allow_site_change: bool = False) -> dict:
                            WHERE entity_code = %s AND input_resource = %s AND output_resource = %s""", k)
         stats["removed"] = len(removed)
 
+        # ---------------------------------------------------------------- séries de prix (jamais supprimées)
+        stats = summary["price_series"] = _stats()
+        for ps in cfg["price_series"]:
+            (inserted,) = _upsert(cur, """
+                INSERT INTO price_series (series_code, name, resource_code, description) VALUES (%s, %s, %s, %s)
+                ON CONFLICT (series_code) DO UPDATE SET name = EXCLUDED.name,
+                    resource_code = EXCLUDED.resource_code, description = EXCLUDED.description
+                RETURNING (xmax = 0)""",
+                (ps["code"], ps["name"], ps["resource"], ps.get("description")))
+            _count(stats, inserted)
+
         # ---------------------------------------------------------------- tarifs (jamais supprimés)
         stats = summary["tariffs"] = _stats()
         stats["modified_periods"] = []
         for t in cfg["tariffs"]:
             flow_id = flow_ids[t["flow"]] if t.get("flow") else None
+            multiplier = Decimal(str(t["multiplier"])).quantize(PRICE_QUANTUM)
+            adder = Decimal(str(t["adder"])).quantize(PRICE_QUANTUM)
+            cur.execute("SELECT series_code, series_multiplier, series_adder FROM tariff WHERE code = %s",
+                        (t["code"],))
+            before = cur.fetchone()
             tariff_id, inserted = _upsert(cur, """
-                INSERT INTO tariff (code, resource_code, entity_code, flow_id, is_revenue, valid_from, valid_to, description)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                INSERT INTO tariff (code, resource_code, entity_code, flow_id, is_revenue, scenario, series_code,
+                                    series_multiplier, series_adder, valid_from, valid_to, description)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 ON CONFLICT (code) DO UPDATE SET resource_code = EXCLUDED.resource_code,
                     entity_code = EXCLUDED.entity_code, flow_id = EXCLUDED.flow_id,
-                    is_revenue = EXCLUDED.is_revenue, valid_from = EXCLUDED.valid_from,
+                    is_revenue = EXCLUDED.is_revenue, scenario = EXCLUDED.scenario,
+                    series_code = EXCLUDED.series_code, series_multiplier = EXCLUDED.series_multiplier,
+                    series_adder = EXCLUDED.series_adder, valid_from = EXCLUDED.valid_from,
                     valid_to = EXCLUDED.valid_to, description = EXCLUDED.description
                 RETURNING tariff_id, (xmax = 0)""",
-                (t["code"], t["resource"], t.get("entity"), flow_id, t.get("is_revenue", False),
+                (t["code"], t["resource"], t.get("entity"), flow_id, t.get("is_revenue", False), t["scenario"],
+                 t.get("series"), multiplier, adder,
                  _midnight(t["valid_from"], tz), _midnight(t["valid_to"], tz) if t.get("valid_to") else None,
                  t.get("description")))
             _count(stats, inserted)
+            if before is not None and (before[0], before[1].quantize(PRICE_QUANTUM),
+                                       before[2].quantize(PRICE_QUANTUM)) != (t.get("series"), multiplier, adder):
+                stats["modified_periods"].append(t["code"])
 
             new = sorted((p["name"], tuple(sorted(p.get("days", ALL_DAYS))), p["hours"][0], p["hours"][1],
-                         Decimal(str(p["unit_price"])).quantize(PRICE_QUANTUM)) for p in t["periods"])
+                         Decimal(str(p["unit_price"])).quantize(PRICE_QUANTUM)) for p in t.get("periods") or [])
             cur.execute("""SELECT period_name, days_of_week, start_hour, end_hour, unit_price
                            FROM tariff_period WHERE tariff_id = %s""", (tariff_id,))
             old = sorted((n, tuple(sorted(d)), a, b, p.quantize(PRICE_QUANTUM)) for n, d, a, b, p in cur.fetchall())
             if new != old:
-                if old:
+                if old and t["code"] not in stats["modified_periods"]:
                     stats["modified_periods"].append(t["code"])
                 cur.execute("DELETE FROM tariff_period WHERE tariff_id = %s", (tariff_id,))
                 for name, days, start, end, price in new:

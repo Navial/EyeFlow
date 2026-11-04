@@ -10,14 +10,22 @@ et les coûts (heures pleines/creuses incluses). Une installation = une usine = 
 |---|---|
 | Base PostgreSQL + TimescaleDB (`db/schema.sql`) | fait |
 | Configuration d'usine (`config/usine_demo.yaml`) + validation + chargement en base | fait |
-| Simulateur de mesures horaires cohérentes | fait |
-| API (FastAPI) | à faire |
-| Application web / mobile (diagramme de flux, graphiques) | à faire |
+| Simulateur de mesures horaires cohérentes (33 flux) + prix horaires du marché | fait |
+| Chaîne polystyrène (prémousseur, silo de stockage, formeuses) | fait |
+| Tarifs indexés sur le marché + comparaison de contrats (scénarios) | fait |
+| API (FastAPI, lecture seule) : 30 routes, documentation interactive sur `/docs` | fait |
+| Application web (`frontend/`) : diagramme de l'usine, filtres en arborescence, graphe en couches | fait (version 1) |
+| Groupes de ressources, vue schématique, icônes, valeur en euros de l'électricité | fait (version 1.1) |
+| Simulation en continu (« En direct » suit l'horloge, lancée par `flowmon serve`) | fait |
+| Comptes et authentification (inscription validée par un admin, rôles, sessions par cookie, CLI) | fait (backend ; écrans : voir plus bas) |
+| Interface en anglais, français et italien (noms de l'usine traduits) | fait |
+| Coûts, comparaison de contrats, qualité des données, PWA installable | à faire (l'API est prête) |
 
 ## Prérequis (à installer une fois)
 
 - **Docker Desktop** (fait tourner la base de données)
-- **Python 3.11 ou plus récent**
+- **Python 3.11 à 3.14** (3.13 recommandé ; pas encore 3.15)
+- **Node.js** (version LTS, 20.19 ou plus ; vérifier avec `node --version`) pour l'application web
 - **Git**
 - Un éditeur (VS Code) et, pour regarder dans la base, **DBeaver** (ou tout client PostgreSQL) — optionnel
 
@@ -26,20 +34,173 @@ et les coûts (heures pleines/creuses incluses). Une installation = une usine = 
 À la racine du projet :
 
 ```bash
-docker compose up -d                       # démarre la base (schéma appliqué au 1er démarrage)
+docker compose up -d                       # démarre la base (schéma appliqué au 1er démarrage seulement)
 
-python -m venv .venv
-source .venv/bin/activate                  # Windows : .venv\Scripts\activate
-pip install -e "backend[dev]"
+# Environnement Python : voir ci-dessous (la commande dépend de ton système)
 
 flowmon load-config config/usine_demo.yaml
-flowmon simulate --config config/usine_demo.yaml --sim-config config/usine_demo.simulation.yaml --days 90
+flowmon create-user --email vous@exemple.be --role admin   # premier administrateur (mot de passe demandé sans écho)
+flowmon simulate --days 90                 # historique de départ (facultatif : `flowmon serve` en crée 60 jours tout seul)
 flowmon status
 
-cd backend && pytest                       # 31 tests, sans base de données
+cd backend && pytest                       # 152 tests sans base ; 252 avec la base de test (voir « Tests de l'API »)
+flowmon serve                              # API + simulation en continu sur http://127.0.0.1:8000 (documentation : /docs)
+flowmon serve --no-auth                    # développement : sans connexion (tout est ouvert)
 ```
 
+**Le schéma a changé depuis la première version** (silo, prix du marché, scénarios) : si ta base existait déjà,
+repars de zéro (les données simulées se régénèrent, rien de précieux n'est perdu) :
+
+```bash
+docker compose down -v                     # supprime la base ET son volume
+docker compose up -d
+```
+
+### Environnement Python (à faire avant les commandes `flowmon`)
+
+Utilise **Python 3.11 à 3.14**. Python 3.15 est trop récent : certaines dépendances n'y ont pas encore de
+version précompilée sous Windows (l'installation réclame alors les outils de compilation Visual C++).
+
+Windows (PowerShell) :
+
+```powershell
+winget install Python.Python.3.13          # une seule fois, puis rouvrir PowerShell
+py -3.13 -m venv .venv
+.venv\Scripts\Activate.ps1                 # si bloqué : Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+pip install -e "backend[dev]"
+```
+
+macOS / Linux :
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -e "backend[dev]"
+```
+
+`source` n'existe pas sous PowerShell, et `Activate.ps1` n'existe pas sous bash : ne mélange pas les deux.
+Le terminal doit afficher `(.venv)` devant l'invite une fois l'environnement activé.
+
 Si tu changes le mot de passe dans `.env` (voir `.env.example`), exporte aussi `DATABASE_URL` dans ton terminal.
+
+## L'API
+
+`flowmon serve` démarre l'API (lecture seule) sur http://127.0.0.1:8000 ; **http://127.0.0.1:8000/docs** liste toutes les routes
+et permet de les essayer dans le navigateur. Après une mise à jour du dépôt, réinstalle les dépendances (FastAPI a été ajouté) :
+`pip install -e "backend[dev]"`.
+
+Conventions : préfixe `/api/v1` ; périodes en dates **locales** de l'usine, `from` inclus et `to` exclu (défaut : les 7 derniers jours de
+données) ; `granularity` = hour, day, week, month ou year ; `scenario` = jeu de tarifs (défaut `actual`) ; `format=csv` (séparateur `;`,
+s'ouvre dans Excel) sur les routes de données.
+
+| Écran | Routes |
+|---|---|
+| Socle | `/health`, `/site`, `/resources`, `/zones`, `/tree` (usine > zone > machine), `/entities`, `/entities/{code}` |
+| 1. Vue d'usine | `/graph` (graphe + valeurs d'une heure ; `level=zones` pour les flux entre zones), `/graph/hours` |
+| 2. Machine | `/entities/{code}/flows` (Input/Output d'une machine sur une période, `format=csv`), `/entities/{code}/balance`, `/entities/{code}/series`, `/storage/{code}/level` |
+| 3. Analyses | `/series`, `/totals`, `/stats/periods`, `/compare`, `/sankey`, `/losses`, `/efficiency` |
+| 4. Coûts | `/costs/bill`, `/costs/by-entity`, `/costs/compare`, `/costs/scenarios`, `/tariffs`, `/tariffs/effective`, `/prices` |
+| 5. Données | `/config`, `/config/loads`, `/sensors`, `/data-quality` |
+
+Les filtres du diagramme (ressources, zones, machines, pertes) se font dans le navigateur : `/graph` renvoie tout le graphe.
+
+### Simulation en continu (« En direct »)
+
+`flowmon serve` lance aussi, en arrière-plan, le simulateur : au démarrage il **rattrape** toutes les heures manquantes depuis la dernière mesure (même après des semaines d'arrêt), puis il écrit
+**une heure de plus à chaque heure pleine** (l'heure 14 h est écrite à 15 h 00 min 05 s). « En direct » affiche donc toujours la dernière heure terminée. L'usine démo est fermée la nuit et le dimanche :
+des flux quasi nuls à ces heures-là sont normaux (fuites d'air et veille de la chaudière continuent).
+
+- Couper : `flowmon serve --no-live` ou `$env:FLOWMON_LIVE = "off"`. Simulation seule : `flowmon simulate --live`.
+- Fichiers : `--config` / `--sim-config` (ou `FLOWMON_CONFIG` / `FLOWMON_SIM_CONFIG`) ; par défaut `config/usine_demo.yaml` et `config/usine_demo.simulation.yaml`. Introuvables : l'API démarre sans simulation (avertissement).
+- Base sans mesure : la simulation repart de 60 jours en arrière (`--days`). Plusieurs processus : un verrou PostgreSQL désigne un seul écrivain. État : bloc `live` de `GET /api/v1/site`.
+- Les valeurs sont les mêmes que si on avait lancé `flowmon simulate` sur la même période (déterministe).
+
+## Comptes et authentification
+
+L'API exige une session (cookie `flowmon_session`) pour toutes les routes de données. Restent ouvertes : `GET /api/v1/health`, `POST /api/v1/auth/register`, `POST /api/v1/auth/login` (+ `logout`), `/docs`, `/openapi.json`.
+
+- **Inscription libre, compte « en attente »** : un administrateur le valide (ou le refuse) dans l'administration ; pas de vérification d'e-mail.
+- **Rôles** : `admin`, `manager`, `ouvrier`, `viewer`. Pour l'instant seul `admin` a un effet (gestion des comptes) ; les autres lisent les données.
+- **Mot de passe temporaire** : un admin (ou `flowmon reset-password --email ...`) en génère un, affiché une seule fois ; la personne doit le changer à sa connexion suivante.
+- **Premier administrateur** : `flowmon create-user --email vous@exemple.be --role admin`. Autres commandes : `flowmon list-users`, `flowmon reset-password --email ...`.
+- **Développement sans connexion** : `flowmon serve --no-auth` (ou `$env:FLOWMON_AUTH = "off"`). Tout est alors ouvert, administration comprise ; un avertissement s'affiche au démarrage. Ne jamais l'utiliser sur un serveur accessible par d'autres.
+- Réglages : `FLOWMON_AUTH` (on/off), `FLOWMON_SESSION_HOURS` (168), `FLOWMON_COOKIE_SECURE=1` (cookie réservé à HTTPS : à activer dès qu'il y a HTTPS), `FLOWMON_CORS_ORIGINS`.
+- Les requêtes qui modifient (POST/PATCH/DELETE) doivent porter `Content-Type: application/json`, même sans corps (sinon 415).
+
+### Tests de l'API (base de test)
+
+Les tests de l'API tournent sur une vraie base et **la vident** : utilise une base dédiée dont le nom finit par `_test`.
+
+```powershell
+docker compose exec db psql -U flowmon -d flowmon -c "CREATE DATABASE flowmon_test"
+docker compose exec db psql -U flowmon -d flowmon_test -f /docker-entrypoint-initdb.d/10-schema.sql
+$env:TEST_DATABASE_URL = "postgresql://flowmon:flowmon@127.0.0.1:5432/flowmon_test"
+cd backend; pytest
+```
+
+## L'application web
+
+Langues : l'interface existe en anglais, français et italien (sélecteur EN / FR / IT dans l'en-tête et dans le menu mobile). La langue
+par défaut est celle du navigateur (si en/fr/it), sinon l'anglais ; le choix est mémorisé dans le navigateur (`flowmon.lang`) et, une fois
+connecté, dans le compte. Les mots « Input » et « Output » sont les mêmes dans toutes les langues. Dans le fichier d'usine, `name` (et la
+`description` d'un flux) peut être un texte ou `{ en: ..., fr: ..., it: ... }` ; l'API renvoie `name` et `names`.
+
+Elle se trouve dans `frontend/` (React + TypeScript + Vite). Deux écrans, un filtre commun :
+
+- **Usine** : le diagramme de toute l'usine (zones imbriquées, une flèche par flux, couleur = ressource, épaisseur = quantité
+  de l'heure choisie). Molette ou boutons pour zoomer : de loin, seuls les noms restent ; plus près, les pastilles de
+  valeurs ; tout près, les valeurs et unités sur chaque flèche. Clic sur le titre d'une zone : zoom sur la zone ; bouton
+  « – » de la zone : la replier en un seul nœud (les flux sont alors additionnés) ; clic sur une machine ou une flèche :
+  panneau de détail (flux de l'heure, bilan des 7 jours, niveau du silo). Barre d'heure : jour, heure, pas à pas,
+  lecture automatique, « En direct » (rafraîchi chaque minute).
+- **Couches** : deux modes. **Par machine** (Sankey) : Input à gauche, la machine au centre, Output à droite, pertes hachurées ; l'épaisseur est normalisée par ressource (non comparable entre ressources) ; survol = quantité, part, euros ; clic sur un voisin = recentrage ; tableau et CSV équivalents ; lien direct `#/couches?entity=chaudiere`. **Par ressource** : graphe empilé d'une ressource sur une période (24 h à 90 jours ou dates libres, pas heure/jour/semaine/mois).
+  « Bilan » : ce qui est fourni au-dessus de zéro, ce qui est reçu en dessous ; « Consommation » ou « Production » seules.
+  Tableau des totaux et export CSV.
+- **Compte** : l'application demande de se connecter (sauf `flowmon serve --no-auth`). « Créer un compte » envoie une demande : le compte reste « en attente » tant
+  qu'un administrateur ne l'a pas validé (pas de vérification d'e-mail). Une personne dont un administrateur a défini un mot de passe temporaire doit en choisir un nouveau
+  avant d'accéder aux données. Le menu en haut à droite (sur téléphone : dans le menu ☰) montre le nom et le rôle, donne le choix de la langue (mémorisé sur le compte et
+  prioritaire à la connexion), le changement de mot de passe et la déconnexion.
+- **Administration** (`#/admin`, réservée au rôle administrateur) : demandes en attente (Approuver / Refuser), tous les utilisateurs (rôle, activer/désactiver,
+  mot de passe temporaire affiché UNE seule fois, avec bouton Copier), description des rôles.
+- **Filtres** (communs aux deux écrans) : « Zones et machines » (menu à cases en arborescence usine > zone > machine) ;
+  « Ressources » (même principe, **groupé par famille** : Énergie, Fluides industriels, Eau, Matières : cocher ou décocher une
+  famille en un clic) ; pertes ; thème clair/sombre/automatique. Les choix sont mémorisés dans le navigateur.
+- **Vue schématique** (bouton « Schéma » de l'écran Usine) : le même diagramme, simplifié. Chaque machine devient une grande
+  vignette (grande icône, nom, petites icônes des ressources qui la traversent), seuls les flux actifs sont tracés, avec des
+  flèches plus fines et sans valeurs sur les flèches. Les filtres, l'heure et le panneau de détail fonctionnent comme dans la
+  vue détaillée.
+- **Sur téléphone** (écran étroit, ou téléphone tenu en travers) : le menu est **rangé par défaut** derrière une barre très fine
+  (bouton ☰, logo, nom de l'écran ; un point signale qu'un filtre est actif). Le bouton ouvre le menu en grand par-dessus le
+  diagramme (écrans, filtres, heure, légende) ; il se referme avec la croix, en touchant le diagramme, avec Échap ou en
+  changeant d'écran. Le diagramme s'ouvre en **vue schématique et verticale** (de haut en bas) ; les boutons d'affichage
+  (sens, détail, euros) ont leur propre rangée sous la bande des euros. Un choix explicite (« Détaillé », « Horizontal »...)
+  est mémorisé et remplace ce défaut ; sur ordinateur le défaut reste détaillé et horizontal.
+- **Icônes** : chaque ressource et chaque machine a une petite icône SVG (bibliothèque Lucide, installée avec `npm install`).
+  Elles se règlent dans le fichier d'usine (voir « Ajouter ou retirer une machine »).
+- **Valeur en euros** (bouton « € » de l'écran Usine) : pour l'**électricité uniquement** pour l'instant. Les flèches et le
+  panneau de détail montrent le montant de chaque flux au tarif du réseau de l'heure choisie ; la bande en haut du diagramme
+  donne la **facture réelle** : achats au réseau moins injection, pour l'heure et pour la journée. Les montants par flux sont
+  des valeurs au tarif du réseau (le solaire entre à 0 €, donc une sortie peut dépasser une entrée) ; seule la bande
+  représente de l'argent réellement dépensé. Les autres ressources (mazout, polystyrène...) seront valorisées plus tard à
+  partir de **commandes ou de livraisons saisies par commande** (quantité, prix) ; rien n'est stocké pour l'instant.
+
+À lancer **dans deux terminaux** (l'API d'abord) :
+
+```powershell
+# terminal 1, à la racine, environnement Python activé
+flowmon serve
+
+# terminal 2
+cd frontend
+npm install          # une seule fois (et après chaque mise à jour du dépôt)
+npm run dev          # http://localhost:5173
+```
+
+`npm run dev` relaie `/api` vers `http://127.0.0.1:8000` : pas de réglage CORS. Autre adresse d'API :
+`$env:FLOWMON_API = "http://hote:8000"; npm run dev`. Autres commandes : `npm test` (164 tests, sans API ni navigateur),
+`npm run build` (vérifie les types puis produit `frontend/dist`, à servir derrière le même nom de domaine que l'API).
+
+La simulation est en continu : « En direct » suit l'heure réelle. L'usine démo est fermée la nuit et le dimanche : peu de flux à ces heures-là, c'est normal.
 
 ## Commandes
 
@@ -47,8 +208,14 @@ Si tu changes le mot de passe dans `.env` (voir `.env.example`), exporte aussi `
 |---|---|
 | `flowmon check-config <fichier>` | valide un fichier d'usine (liste toutes les erreurs), sans toucher à la base |
 | `flowmon load-config <fichier> [--dry-run]` | charge l'usine en base ; rechargeable à volonté ; `--dry-run` montre sans enregistrer |
-| `flowmon simulate --config ... --sim-config ... [--days N] [--start AAAA-MM-JJ] [--end AAAA-MM-JJ]` | écrit des mesures fictives (rejouable, mêmes valeurs pour la même heure) |
-| `flowmon status` | résume le contenu de la base |
+| `flowmon simulate [--config ...] [--sim-config ...] [--days N] [--start AAAA-MM-JJ] [--end AAAA-MM-JJ]` | écrit des mesures fictives et les prix horaires du marché (rejouable, mêmes valeurs pour la même heure) ; les deux fichiers sont facultatifs (défaut : ceux du dépôt) |
+| `flowmon simulate --live [--days N] [--margin S]` | simulation EN CONTINU au premier plan : rattrape le retard, puis écrit chaque nouvelle heure dès qu'elle est terminée ; Ctrl+C pour arrêter |
+| `flowmon status` | résume le contenu de la base (configuration, mesures, prix du marché) |
+| `flowmon serve [--port N] [--no-live] [--no-auth]` | démarre l'API (authentification active par défaut) ; lance aussi la simulation en continu (coupée par `--no-live` ou `FLOWMON_LIVE=off`) |
+| `flowmon create-user --email E [--name N] [--role R] [--password P]` | crée un compte actif (premier admin) ; mot de passe demandé sans écho si omis |
+| `flowmon reset-password --email E` | mot de passe temporaire (à changer à la prochaine connexion) |
+| `flowmon list-users` | liste les comptes |
+| `cd frontend; npm run dev` | démarre l'application web sur http://localhost:5173 (l'API doit tourner) |
 
 ## Ajouter ou retirer une machine
 
@@ -59,6 +226,19 @@ Si tu changes le mot de passe dans `.env` (voir `.env.example`), exporte aussi `
 Retirer une machine du fichier la **désactive** (elle disparaît du diagramme) mais ses mesures restent en base.
 Pour changer un prix, **ajoute un nouveau tarif** avec une nouvelle `valid_from` au lieu de modifier l'ancien :
 l'historique reste valorisé au prix de l'époque.
+
+### Groupes, icônes et euros (champs optionnels du fichier d'usine)
+
+- **Groupe d'une ressource** = sa `category` (`energy`, `utility`, `water`, `material`). Une nouvelle catégorie crée
+  automatiquement un nouveau groupe dans les menus (libellés dans les dictionnaires `frontend/src/i18n/*.ts`, clés `group.*`).
+- **Icône** : `icon: zap` sur une ressource, `display: { icon: flame }` sur une entité. Les noms sont ceux de
+  https://lucide.dev/icons ; ceux déjà utilisables sont listés dans `frontend/src/lib/icons.ts`. Pour en ajouter un :
+  l'importer de `lucide-react` et l'ajouter à `ICONS` dans ce fichier. Un nom absent ou inconnu n'est pas une erreur : une
+  icône par défaut est choisie d'après la catégorie (ressource) ou le type (entité).
+- **Euros** : `valuation: tariff` sur une ressource (aujourd'hui l'électricité seulement) affiche sa valeur en euros au tarif
+  en vigueur. Sans cette ligne, aucun montant n'est affiché pour la ressource.
+- `flowmon load-config` (et `flowmon serve`) applique tout seul les petites migrations de `db/migrations/` à une base existante :
+  inutile de la recréer ni de perdre les mesures.
 
 ## Regarder dans la base
 
@@ -74,20 +254,39 @@ SELECT resource_code, round(sum(cost)::numeric, 2)         -- facture du site su
   FROM v_site_bill WHERE ts >= '2026-10-12' AND ts < '2026-10-19' GROUP BY 1;
 SELECT * FROM v_flow_period_stats WHERE period = 'week';   -- moyennes par semaine / mois / année
 SELECT * FROM v_conversion_efficiency_daily;               -- rendement réel vs nominal, par jour
+SELECT ts, level, capacity FROM v_storage_level            -- niveau calculé du silo de polystyrène
+  WHERE entity_code = 'silo_pse' ORDER BY ts DESC LIMIT 24;
+SELECT scenario, round(sum(cost)::numeric) AS euros        -- même semaine, deux contrats comparés
+  FROM v_site_bill_by_scenario
+  WHERE ts >= '2026-10-12' AND ts < '2026-10-19' GROUP BY 1;
 ```
+
+## Prix de l'électricité et comparaison de contrats
+
+- Le contrat actuel est décrit par des plages fixes (heures pleines/creuses), voir `tariffs` dans le YAML.
+- Un contrat **indexé** (dynamique) se décrit avec `series:` : prix payé = prix horaire du marché x `multiplier` + `adder`
+  (l'ajout couvre marge du fournisseur, réseau et taxes). Les prix horaires sont dans la table `price_hourly`.
+- `scenario:` range un tarif dans un jeu alternatif (ex. `contrat_dynamique`) : les vues `v_flow_cost_by_scenario`
+  et `v_site_bill_by_scenario` recalculent le coût de **la même consommation** avec ce contrat.
+- En POC, les prix du marché sont **simulés** (`prices:` dans `usine_demo.simulation.yaml`). Plus tard, un connecteur
+  les lira auprès de l'API ENTSO-E (clé d'accès à demander) en ramenant les quarts d'heure à l'heure.
+- `backend/scripts/verify_costs.py` contrôle ces calculs sur une base de test (voir son en-tête).
 
 ## Organisation du dépôt
 
 ```
 config/    usine_demo.yaml (l'usine), usine_demo.simulation.yaml (paramètres du simulateur)
-db/        schema.sql (tables, hypertable, agrégat journalier, vues)
-backend/   package Python `flowmon` (config, loader, simulateur, CLI) + tests
+db/        schema.sql (tables, hypertable, agrégat journalier, vues) ; migrations/ (scripts appliqués automatiquement aux bases existantes)
+backend/   package Python `flowmon` (config, loader, simulateur, API, CLI) + tests + scripts/verify_costs.py
+frontend/  application web React + TypeScript (Vite) : src/i18n (dictionnaires en/fr/it), src/features/factory (diagramme, vue schématique, bande des euros), src/features/layers (couches), src/lib/icons.ts (icônes et groupes)
 ```
 
 ## Choix de conception à connaître
 
 - Les coûts ne sont jamais stockés : calculés à la lecture avec le tarif de l'heure locale (`v_flow_cost`).
 - Un échange dans les deux sens = deux flux. Une perte = un flux vers une entité `sink`.
+- Un stock (silo, cuve) est une entité `storage` : son niveau n'est pas mesuré, il est **calculé** (`v_storage_level`)
+  à partir des entrées et sorties ; sans capteur de niveau il peut dériver, d'où `attributes.initial_level`.
 - Le simulateur est propre à l'usine démo ; il disparaît quand les vrais capteurs arrivent.
 - Le fuseau `Europe/Brussels` est écrit dans l'agrégat journalier de `schema.sql` : à adapter pour un site ailleurs.
 
