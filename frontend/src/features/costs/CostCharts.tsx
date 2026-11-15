@@ -7,15 +7,15 @@ import { useT } from '../../i18n'
 import { fmtMoney } from '../../lib/format'
 import { fmtBucket } from '../../lib/time'
 import type { ResolvedTheme } from '../../state/theme'
-import { CATEGORICAL, CHART_INK } from '../layers/palette'
-import type { CompareModel, MachineCost, StackModel } from './model'
+import { CHART_INK } from '../layers/palette'
+import type { MachineCost, StackModel } from './model'
 
 echarts.use([BarChart, LineChart, GridComponent, TooltipComponent, LegendComponent, CanvasRenderer])
 
-const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
+export const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
 
 /** Un graphique ECharts qui se redimensionne avec son conteneur et se redessine quand `option` change. */
-function useEchart(option: echarts.EChartsCoreOption, label: string) {
+export function useEchart(option: echarts.EChartsCoreOption, label: string) {
   const host = useRef<HTMLDivElement>(null)
   const chart = useRef<echarts.ECharts | null>(null)
   useEffect(() => {
@@ -30,7 +30,7 @@ function useEchart(option: echarts.EChartsCoreOption, label: string) {
   return <div ref={host} className="chart" role="img" aria-label={label} />
 }
 
-const baseOption = (theme: ResolvedTheme) => {
+export const baseOption = (theme: ResolvedTheme) => {
   const k = CHART_INK[theme]
   return {
     k,
@@ -46,7 +46,7 @@ const baseOption = (theme: ResolvedTheme) => {
 }
 
 interface TipParam { seriesName: string; value: number; color: string; dataIndex: number }
-const row = (color: string, name: string, value: string) =>
+export const row = (color: string, name: string, value: string) =>
   `<div class="tt-row"><span class="tt-sw" style="background:${color}"></span><span class="tt-name">${esc(name)}</span><b>${value}</b></div>`
 
 /** Facture par période, empilée par ressource ; l'injection (revenu) descend sous zéro. */
@@ -82,41 +82,6 @@ export function BillChart({ model, granularity, timezone, currency, theme }: {
   return useEchart(option, t('costs.chart.bill.aria'))
 }
 
-/** Écart cumulé de chaque contrat avec la référence : sous zéro = économie accumulée depuis le début de la période. */
-export function CompareChart({ model, labelOf, granularity, timezone, currency, theme }: {
-  model: CompareModel; labelOf: (scenario: string) => string; granularity: string; timezone: string; currency: string; theme: ResolvedTheme
-}) {
-  const t = useT()
-  const option = useMemo(() => {
-    const { k, ...base } = baseOption(theme)
-    const labels = model.times.map((x) => fmtBucket(x, granularity, timezone))
-    const colors = CATEGORICAL[theme]
-    const signed = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${fmtMoney(Math.abs(v), currency)}`
-    return {
-      ...base,
-      grid: { left: 4, right: 18, top: 44, bottom: 14, containLabel: true },
-      legend: { top: 0, left: 0, itemWidth: 14, itemHeight: 3, itemGap: 18, textStyle: { color: k.ink, fontSize: 13 } },
-      tooltip: {
-        ...base.tooltip, trigger: 'axis', axisPointer: { type: 'line', lineStyle: { color: k.muted, width: 1 } },
-        formatter: (raw: unknown) => {
-          const ps = (raw as TipParam[]).slice().sort((a, b) => a.value - b.value)
-          if (!ps.length) return ''
-          return `<div class="tt"><div class="tt-head">${esc(labels[ps[0].dataIndex] ?? '')}</div>${ps.map((p) => row(p.color, p.seriesName, signed(p.value))).join('')}</div>`
-        },
-      },
-      xAxis: { type: 'category', data: labels, boundaryGap: false, axisLine: { show: false }, axisTick: { show: false }, axisLabel: { color: k.ink2, hideOverlap: true, margin: 10 } },
-      yAxis: { type: 'value', axisLabel: { color: k.ink2, formatter: (v: number) => signed(v) }, splitLine: { lineStyle: { color: k.line } } },
-      series: model.gap.map((c, i) => ({
-        name: labelOf(c.scenario), type: 'line', data: c.values, symbol: 'none', color: colors[(i + 1) % colors.length],
-        lineStyle: { width: 2.5, color: colors[(i + 1) % colors.length] }, emphasis: { focus: 'series' },
-        // La référence est la ligne zéro : au-dessus, le contrat coûte plus cher ; en dessous, il fait économiser.
-        markLine: i === 0 ? { silent: true, symbol: 'none', label: { show: false }, lineStyle: { color: k.muted, width: 1.5, type: 'solid' }, data: [{ yAxis: 0 }] } : undefined,
-      })),
-    }
-  }, [model, labelOf, granularity, timezone, currency, theme, t])
-  return useEchart(option, t('costs.chart.compare.aria'))
-}
-
 /** Coût de la consommation de chaque machine, en barres horizontales ; la couleur de chaque segment est celle de sa ressource. */
 export function MachineChart({ machines, looks, currency, theme }: {
   machines: MachineCost[]; looks: Map<string, { name: string; color: string }>; currency: string; theme: ResolvedTheme
@@ -148,5 +113,5 @@ export function MachineChart({ machines, looks, currency, theme }: {
       })),
     }
   }, [machines, looks, currency, theme, t])
-  return useEchart(option, t('costs.chart.machines.aria'))
+  return useEchart(option, t('costs.chart.equipment.aria'))
 }

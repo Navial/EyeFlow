@@ -7,6 +7,11 @@ FACTORY="${FLOWMON_CONFIG:-config/usine_demo.yaml}"
 echo ">> Chargement du fichier d'usine ($FACTORY) et des migrations"
 flowmon load-config "$FACTORY"
 
+# Pages de documentation livrées avec l'application (idempotent ; ne remplace jamais un texte modifié dans l'application).
+# Un échec ici ne doit pas empêcher l'API de démarrer.
+echo ">> Chargement de la documentation livrée"
+flowmon load-docs || echo ">> Avertissement : la documentation livrée n'a pas pu être chargée (l'application démarre quand même)"
+
 # Comptes de TEST (essai rapide, données fictives) : seulement si SEED_TEST_USERS=1 dans le .env du serveur.
 # Jamais par défaut : un vrai déploiement ne doit pas avoir d'administrateurs au mot de passe connu.
 if [ "${SEED_TEST_USERS:-0}" = "1" ]; then

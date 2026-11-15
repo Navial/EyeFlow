@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 
-/** Routage minimal par ancre : #/usine, #/couches?resource=elec, #/couts, #/admin. Pas de bibliothèque pour quatre écrans. */
-export type RouteName = 'usine' | 'couches' | 'couts' | 'admin'
+/** Routage minimal par ancre : #/usine, #/couches?resource=elec, #/couts, #/prix?resource=elec, #/docs?page=3&lang=fr, #/admin. Pas de bibliothèque pour six écrans. */
+export type RouteName = 'usine' | 'couches' | 'couts' | 'prix' | 'docs' | 'admin'
 
 export interface Route {
   name: RouteName
@@ -12,7 +12,7 @@ export interface Route {
 export function parseRoute(hash: string): Route {
   const raw = hash.replace(/^#\/?/, '')
   const [path, query = ''] = raw.split('?')
-  const name: RouteName = path === 'couches' ? 'couches' : path === 'couts' ? 'couts' : path === 'admin' ? 'admin' : 'usine'
+  const name: RouteName = path === 'couches' ? 'couches' : path === 'couts' ? 'couts' : path === 'prix' ? 'prix' : path === 'docs' ? 'docs' : path === 'admin' ? 'admin' : 'usine'
   return { name, params: new URLSearchParams(query) }
 }
 

@@ -7,7 +7,7 @@ from .auth_deps import COST_KEYS, costs_visible, hide_costs
 from .i18n import Names, get_names
 from .queries import SERIES_COLUMNS, compute_series, series_rows
 from .util import (Period, floor_hour, format_param, get_conn, get_site, granularity_param, local_iso, parse_time,
-                   period_params, scenario_param, select_flows, table_response)
+                   period_params, select_flows, table_response)
 
 router = APIRouter(tags=["Analyses"])
 
@@ -122,15 +122,15 @@ def sankey(resource: str = Query(..., description="une ressource (les unités ne
             FROM flow f JOIN measurement m ON m.flow_id = f.flow_id AND m.ts >= %s AND m.ts < %s
             WHERE f.active AND f.resource_code = %s {'' if include_losses else 'AND NOT f.is_loss'}
             GROUP BY 1, 2, 3, 4 HAVING sum(m.quantity) > 0 ORDER BY 1""", (period.start, period.end, resource)).fetchall()
-    names = {r["code"]: r for r in conn.execute("SELECT code, name, kind, zone_code FROM entity").fetchall()}
+    names = {r["code"]: r for r in conn.execute("SELECT code, name, zone_code FROM entity").fetchall()}
     used = sorted({l["source"] for l in links} | {l["target"] for l in links})
     return {"meta": {**period.meta(), "resource": {**res, "names": names_.of("resource", res["code"])}},
-            "nodes": [{"code": c, "name": names[c]["name"], "names": names_.of("entity", c), "kind": names[c]["kind"], "zone": names[c]["zone_code"]} for c in used],
+            "nodes": [{"code": c, "name": names[c]["name"], "names": names_.of("entity", c), "zone": names[c]["zone_code"]} for c in used],
             "links": links}
 
 
-@router.get("/losses", summary="Pertes sur la période, par flux, avec leur part des entrées de la machine")
-def losses(scenario: str = Depends(scenario_param), period: Period = Depends(period_params), fmt: str = Depends(format_param), conn=Depends(get_conn),
+@router.get("/losses", summary="Pertes sur la période, par flux, avec leur part des entrées de l'équipement")
+def losses(period: Period = Depends(period_params), fmt: str = Depends(format_param), conn=Depends(get_conn),
            names: Names = Depends(get_names), show_costs: bool = Depends(costs_visible)):
     rows = conn.execute(
         """SELECT f.code AS flow_code, f.from_entity, fe.name AS from_name, f.to_entity, f.resource_code AS resource, r.unit,
@@ -143,8 +143,8 @@ def losses(scenario: str = Depends(scenario_param), period: Period = Depends(per
            JOIN measurement m ON m.flow_id = f.flow_id AND m.ts >= %s AND m.ts < %s WHERE f.active GROUP BY 1, 2""",
         (period.start, period.end)).fetchall()}
     costs = {r["flow_code"]: r["cost"] for r in conn.execute(
-        """SELECT flow_code, sum(cost) AS cost FROM v_flow_cost_by_scenario WHERE scenario = %s AND is_loss AND ts >= %s AND ts < %s GROUP BY 1""",
-        (scenario, period.start, period.end)).fetchall()}
+        """SELECT flow_code, sum(cost) AS cost FROM v_flow_cost WHERE is_loss AND ts >= %s AND ts < %s GROUP BY 1""",
+        (period.start, period.end)).fetchall()}
     for r in rows:
         i = inputs.get((r["from_entity"], r["resource"]))
         r["share_of_entity_input"] = r["total"] / i if i else None
@@ -154,8 +154,8 @@ def losses(scenario: str = Depends(scenario_param), period: Period = Depends(per
     if not show_costs:
         cols = [c for c in cols if c not in COST_KEYS]
         rows = hide_costs(False, rows)
-    return table_response(rows, cols, fmt, {**period.meta(), "scenario": scenario,
-                                            "note": "share_of_entity_input vide quand la machine ne reçoit pas cette ressource ; cost vide sans tarif"}, "pertes")
+    return table_response(rows, cols, fmt, {**period.meta(),
+                                            "note": "share_of_entity_input vide quand l'équipement ne reçoit pas cette ressource ; cost vide sans tarif"}, "pertes")
 
 
 @router.get("/efficiency", summary="Rendement réel contre nominal, par jour (dérive, fuites, encrassement)")

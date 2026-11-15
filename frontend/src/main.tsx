@@ -6,15 +6,16 @@ import '@fontsource/ibm-plex-sans-condensed/600.css'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { ApiError } from './api/client'
+import { ApiError, getCurrentProject } from './api/client'
 import App from './App'
 import { AuthProvider } from './auth/AuthContext'
 import { I18nProvider } from './i18n'
-import { FiltersProvider } from './state/filters'
 import { ThemeProvider } from './state/theme'
 import './styles.css'
 import './auth.css'
 import './features/refills/refills.css'
+import './features/prices/prices.css'
+import './features/docs/docs.css'
 
 // Une erreur 4xx (401 session perdue, 403 refus, 404...) ne change pas en réessayant : on ne la répète pas. Réseau et 5xx : un essai de plus.
 const client = new QueryClient({
@@ -22,6 +23,9 @@ const client = new QueryClient({
     queries: {
       retry: (failures, error) => failures < 1 && !(error instanceof ApiError && error.status >= 400 && error.status < 500),
       refetchOnWindowFocus: false,
+      // Une usine (projet) a ses propres données : la clé de cache en tient compte sans que chaque requête ait à le dire.
+      // Seules la liste des projets et l'administration des comptes sont communes à tous les projets.
+      queryKeyHashFn: (key) => JSON.stringify(key[0] === 'projects' || key[0] === 'admin' ? key : [getCurrentProject(), key]),
     },
   },
 })
@@ -32,9 +36,7 @@ createRoot(document.getElementById('root')!).render(
       <QueryClientProvider client={client}>
         <ThemeProvider>
           <AuthProvider>
-            <FiltersProvider>
-              <App />
-            </FiltersProvider>
+            <App />
           </AuthProvider>
         </ThemeProvider>
       </QueryClientProvider>

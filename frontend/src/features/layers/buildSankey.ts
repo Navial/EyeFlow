@@ -10,15 +10,11 @@
  *
  * Pur (pas de React, pas d'ECharts) : étendre à plusieurs niveaux plus tard = construire d'autres colonnes à partir des mêmes lignes.
  */
-import type { EntityFlowRow, EntityKind } from '../../api/types'
+import type { EntityFlowRow } from '../../api/types'
 import { GROUP_ORDER } from '../../lib/icons'
 import type { EntityInfo } from './buildLayers'
 
 export type { EntityInfo }
-
-/** Entités qu'on peut choisir comme centre : les sources et les sorties pures ne sont que des voisins. */
-export const SELECTABLE_KINDS: ReadonlySet<EntityKind> = new Set<EntityKind>(['machine', 'storage', 'distribution'])
-export const isSelectableKind = (kind: EntityKind | null | undefined): boolean => !!kind && SELECTABLE_KINDS.has(kind)
 
 /** Valeur d'un lien à pleine échelle (la ressource n'a que ce lien, ou tous ses liens d'un côté totalisent l'échelle). */
 export const FULL_SCALE = 100
@@ -59,7 +55,6 @@ export interface SankeyRow {
   /** Le voisin : l'origine d'un Input, la destination d'un Output. */
   entity: string
   entityName: string
-  entityKind: EntityKind | null
   selectable: boolean
   fromName: string
   toName: string
@@ -85,7 +80,6 @@ export interface SankeyNode {
   entity: string
   name: string
   side: Side | 'center'
-  kind: EntityKind | null
   selectable: boolean
   /** Nœud de droite qui ne reçoit que des pertes. */
   lossOnly: boolean
@@ -94,7 +88,7 @@ export interface SankeyNode {
 export interface SankeyGroup { resource: SankeyResource; rows: SankeyRow[] }
 
 export interface SankeyModel {
-  center: { entity: string; name: string; kind: EntityKind | null }
+  center: { entity: string; name: string }
   nodes: SankeyNode[]
   /** Les liens DESSINÉS (total > 0, filtres appliqués). */
   links: SankeyLink[]
@@ -110,10 +104,10 @@ export interface SankeyModel {
 
 export interface BuildSankeyOptions {
   rows: EntityFlowRow[]
-  center: { entity: string; name: string; kind?: EntityKind | null }
+  center: { entity: string; name: string }
   hiddenEntities: ReadonlySet<string>
   showLosses: boolean
-  /** Nom et type de chaque entité (arbre de l'usine) : sert à savoir si un voisin est sélectionnable. */
+  /** Nom de chaque entité (arbre de l'usine) : sert à savoir si un voisin est sélectionnable. */
   info: ReadonlyMap<string, EntityInfo>
   resources: ReadonlyMap<string, ResourceInfo>
 }
@@ -132,7 +126,7 @@ function resourceInfo(code: string, unit: string, known: ReadonlyMap<string, Res
 export const nodeId = (side: Side, entity: string): string => `${side}:${entity}`
 
 export function buildSankey(o: BuildSankeyOptions): SankeyModel {
-  const center = { entity: o.center.entity, name: o.center.name, kind: o.center.kind ?? o.info.get(o.center.entity)?.kind ?? null }
+  const center = { entity: o.center.entity, name: o.center.name }
 
   // Totaux et échelle de chaque ressource : sur tous les flux, avant filtres.
   const totals = new Map<string, { in: number; out: number; unit: string }>()
@@ -158,7 +152,7 @@ export function buildSankey(o: BuildSankeyOptions): SankeyModel {
     visible.push({
       id: r.flow_code, direction: r.direction, resource: r.resource, isLoss: r.is_loss, entity,
       entityName: (r.direction === 'in' ? r.from_name : r.to_name) || known?.name || entity,
-      entityKind: known?.kind ?? null, selectable: isSelectableKind(known?.kind) && entity !== center.entity,
+      selectable: known !== undefined && entity !== center.entity,
       fromName: r.from_name, toName: r.to_name, unit: r.unit, total: r.total, hours: r.hours,
       share: side > 0 ? r.total / side : null,
       cost: r.cost ?? null, unitPriceAvg: r.unit_price_avg ?? null, uncostedHours: r.uncosted_hours ?? 0,
@@ -211,7 +205,7 @@ function buildNodes(center: SankeyModel['center'], links: SankeyLink[], rank: (r
     for (const l of links) if (l.direction === side) byEntity.set(l.entity, [...(byEntity.get(l.entity) ?? []), l])
     const list = [...byEntity.entries()].map(([entity, ls]) => ({
       node: {
-        id: nodeId(side, entity), entity, name: ls[0].entityName, side, kind: ls[0].entityKind, selectable: ls[0].selectable,
+        id: nodeId(side, entity), entity, name: ls[0].entityName, side, selectable: ls[0].selectable,
         lossOnly: side === 'out' && ls.every((l) => l.isLoss),
       } as SankeyNode,
       rank: Math.min(...ls.map((l) => rank(l.resource))),
@@ -222,7 +216,7 @@ function buildNodes(center: SankeyModel['center'], links: SankeyLink[], rank: (r
   }
   return [
     ...make('in'),
-    { id: CENTER_ID, entity: center.entity, name: center.name, side: 'center', kind: center.kind, selectable: false, lossOnly: false },
+    { id: CENTER_ID, entity: center.entity, name: center.name, side: 'center', selectable: false, lossOnly: false },
     ...make('out'),
   ]
 }

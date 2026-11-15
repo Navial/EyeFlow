@@ -41,8 +41,10 @@ export async function computeLayout(
   schematic = false,
 ): Promise<LayoutResult> {
   const nodeW = schematic ? SCHEMA_W : NODE_W
-  const sizeOf = (id: string, gauge: boolean, label: string) =>
-    schematic ? { width: SCHEMA_W, height: SCHEMA_H + (gauge ? 12 : 0) } : { width: NODE_W, height: nodeHeight(chips.get(id)?.length ?? 0, gauge, label) }
+  const roomy = collapsed.size > 0 ? 24 : 0
+  // Une zone repliée a un bouton « + » dans son en-tête : son titre passe à la ligne plus tôt (limite de 12 caractères au lieu de 19).
+  const sizeOf = (id: string, gauge: boolean, label: string, nameLimit = 19) =>
+    schematic ? { width: SCHEMA_W, height: SCHEMA_H + (gauge ? 12 : 0) } : { width: NODE_W, height: nodeHeight(chips.get(id)?.length ?? 0, gauge, label, nameLimit) }
 
   const entityLeaf = (code: string): ElkNode => {
     const id = entityNodeId(code)
@@ -50,7 +52,7 @@ export async function computeLayout(
   }
   const buildGroup = (gid: string): ElkNode => {
     const g = s.groups.get(gid)!
-    if (collapsed.has(gid)) return { id: groupNodeId(gid), ...sizeOf(groupNodeId(gid), false, g.label) }
+    if (collapsed.has(gid)) return { id: groupNodeId(gid), ...sizeOf(groupNodeId(gid), false, g.label, 12) }
     return {
       id: groupNodeId(gid),
       layoutOptions: {
@@ -76,13 +78,14 @@ export async function computeLayout(
       'elk.json.edgeCoords': 'ROOT',
       'elk.edgeRouting': 'ORTHOGONAL',
       'elk.padding': '[top=10,left=10,bottom=10,right=10]',
-      'elk.spacing.nodeNode': '26',
+      // Des zones repliées sont de petites boîtes serrées : on les écarte davantage (le détail dépliera l'espace de lui-même).
+      'elk.spacing.nodeNode': String(26 + roomy),
       'elk.spacing.edgeEdge': '15',
-      'elk.spacing.edgeNode': '22',
-      'elk.layered.spacing.nodeNodeBetweenLayers': '58',
-      'elk.layered.spacing.edgeNodeBetweenLayers': '26',
+      'elk.spacing.edgeNode': String(22 + roomy / 2),
+      'elk.layered.spacing.nodeNodeBetweenLayers': String(58 + roomy * 5),
+      'elk.layered.spacing.edgeNodeBetweenLayers': String(26 + roomy / 2),
       'elk.layered.spacing.edgeEdgeBetweenLayers': '15',
-      'elk.spacing.componentComponent': '40',
+      'elk.spacing.componentComponent': String(40 + roomy),
       'elk.layered.crossingMinimization.strategy': 'LAYER_SWEEP',
       'elk.layered.nodePlacement.strategy': 'NETWORK_SIMPLEX',
       'elk.layered.considerModelOrder.strategy': 'NODES_AND_EDGES',

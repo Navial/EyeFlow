@@ -1,4 +1,4 @@
-import type { CostBillRow, CostCompareResponse, CostEntityRow } from '../../api/types'
+import type { CostBillRow, CostEntityRow } from '../../api/types'
 
 /** Une ressource telle que l'écran Coûts en a besoin (nom et couleur viennent de GET /resources). */
 export interface ResourceLook { name: string; color: string }
@@ -52,43 +52,6 @@ export function totalsByResource(rows: CostBillRow[]): ResourceCost[] {
     .sort((a, b) => (b.cost ?? -Infinity) - (a.cost ?? -Infinity))
 }
 
-export interface ContractLine { scenario: string; net: number; diff: number; diffRatio: number | null; isReference: boolean }
-export interface CompareModel {
-  contracts: ContractLine[]
-  times: string[]
-  /** Facture cumulée au fil des périodes, par contrat : l'écart entre deux courbes est l'économie (ou le surcoût) accumulé. */
-  cumulative: { scenario: string; values: number[] }[]
-  /** Écart cumulé de chaque autre contrat avec la référence (négatif = économie) : c'est lui qu'on trace, car les factures cumulées se superposent presque. */
-  gap: { scenario: string; values: number[] }[]
-  /** Meilleur contrat par rapport à la référence ; null s'il n'y en a pas de moins cher ou un seul contrat. */
-  best: ContractLine | null
-}
-
-export function compareModel(resp: CostCompareResponse | undefined): CompareModel {
-  const empty: CompareModel = { contracts: [], times: [], cumulative: [], gap: [], best: null }
-  if (!resp) return empty
-  const reference = resp.meta.reference
-  const contracts: ContractLine[] = resp.meta.summary.map((s) => {
-    const base = s.net_total - s.difference_vs_first
-    return {
-      scenario: s.scenario, net: s.net_total, diff: s.difference_vs_first,
-      diffRatio: Math.abs(base) > 0.005 ? s.difference_vs_first / base : null, isReference: s.scenario === reference,
-    }
-  })
-  const times = [...new Set(resp.rows.map((r) => r.t ?? ''))].sort()
-  const index = new Map(times.map((t, i) => [t, i]))
-  const cumulative = contracts.map((c) => {
-    const per = times.map(() => 0)
-    for (const r of resp.rows) if (r.scenario === c.scenario && r.cost !== null) per[index.get(r.t ?? '')!] += r.cost
-    let run = 0
-    return { scenario: c.scenario, values: per.map((v) => (run += v)) }
-  })
-  const ref = cumulative.find((c) => c.scenario === reference) ?? cumulative[0]
-  const gap = ref ? cumulative.filter((c) => c !== ref).map((c) => ({ scenario: c.scenario, values: c.values.map((v, i) => v - ref.values[i]) })) : []
-  const cheaper = contracts.filter((c) => !c.isReference && c.diff < -0.005).sort((a, b) => a.diff - b.diff)
-  return { contracts, times, cumulative, gap, best: cheaper[0] ?? null }
-}
-
 export interface MachineCost { entity: string; name: string; total: number; byResource: { resource: string; cost: number }[] }
 
 /** Coût de la consommation de chaque machine (ressources valorisées seulement), de la plus chère à la moins chère. */
@@ -104,12 +67,6 @@ export function machineCosts(rows: CostEntityRow[]): MachineCost[] {
   const out = [...by.values()].filter((m) => m.total > 0.005)
   for (const m of out) m.byResource.sort((a, b) => b.cost - a.cost)
   return out.sort((a, b) => b.total - a.total)
-}
-
-/** « contrat_dynamique » -> « Contrat dynamique » : le code d'un scénario, lisible quand le fichier d'usine ne le traduit pas. */
-export function humanizeScenario(code: string): string {
-  const text = code.replace(/[_-]+/g, ' ').trim()
-  return text ? text.charAt(0).toUpperCase() + text.slice(1) : code
 }
 
 /** Nombre d'heures sans tarif sur la période (coût inconnu) : à signaler plutôt que de les compter pour zéro. */

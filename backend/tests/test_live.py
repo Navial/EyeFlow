@@ -275,8 +275,8 @@ def silo_codes(cfg):
 
 
 def test_silo_level_is_identical_hour_by_hour_and_returns_to_its_start_every_local_day(cfg, sim):
-    silo = next(e for e in cfg["entities"] if e["code"] == "silo_pse")
-    initial, capacity = silo["attributes"]["initial_level"], silo["attributes"]["capacity"]
+    capacity = next(f["max"] for f in cfg["flows"] if f["to"] == "silo_pse" and f["usage"] == "storage")
+    initial = capacity / 2
     into, out = silo_codes(cfg)
     start, end = local(2026, 10, 22).astimezone(UTC), local(2026, 10, 28).astimezone(UTC)
     ts, batch = generate(cfg, sim, start, end)

@@ -1,18 +1,22 @@
 import { Handle, Position, type Node, type NodeProps } from '@xyflow/react'
 import { Minus, Plus } from 'lucide-react'
 import { useContext } from 'react'
-import type { EntityKind, StorageLevel } from '../../api/types'
+import type { StorageLevel } from '../../api/types'
 import { Icon } from '../../components/Icon'
-import { translate, useT, type TKey } from '../../i18n'
+import { translate, useT } from '../../i18n'
 import { fmtGain, fmtMoney, fmtNumber, fmtQty, prettyUnit } from '../../lib/format'
-import { entityIcon, resourceIcon } from '../../lib/icons'
+import { entityIcon, resourceIcon, type NodeKind } from '../../lib/icons'
 import { useIconColor } from '../../state/theme'
 import { FactoryContext, type FactoryCtx } from './context'
 import { MONEY_EPS, type Chip } from './model'
 
 export type EntityNodeData = {
-  kind: EntityKind | 'group'
+  kind: NodeKind
   label: string
+  /** L'entité est dans une zone frontière (extérieur de l'usine) : dessinée en pointillés. */
+  external?: boolean
+  /** Origine (zone « in » ou rien en entrée) : ses pastilles d'argent sont celles de ce qu'elle fournit. */
+  origin?: boolean
   /** Pictogramme demandé par la configuration (sinon choisi d'après le type de nœud). */
   iconName?: string | null
   chips: Chip[]
@@ -34,14 +38,8 @@ export type EntityNodeType = Node<EntityNodeData, 'entity'>
 export type ZoneNodeData = { label: string; groupId: string; depth: number; count: number; dimmed: boolean }
 export type ZoneNodeType = Node<ZoneNodeData, 'zone'>
 
-export const KIND_KEY: Record<EntityKind | 'group', TKey> = {
-  source: 'kind.source', machine: 'kind.machine', distribution: 'kind.distribution', storage: 'kind.storage', sink: 'kind.sink', group: 'kind.group',
-}
-/** Libellé du type de nœud dans la langue courante. */
-export const kindLabel = (kind: EntityKind | 'group'): string => translate(KIND_KEY[kind])
-
-/** Pictogramme d'un nœud (machine, source, stock, sortie, zone repliée). */
-export function NodeIcon({ kind, name, size = 16, stroke }: { kind: EntityKind | 'group'; name?: string | null; size?: number; stroke?: number }) {
+/** Pictogramme d'un nœud (entité ou zone repliée). */
+export function NodeIcon({ kind, name, size = 16, stroke }: { kind: NodeKind; name?: string | null; size?: number; stroke?: number }) {
   return <Icon icon={entityIcon(kind, name)} size={size} stroke={stroke} className="kind-icon" />
 }
 
@@ -96,12 +94,12 @@ function SchemaTile({ d }: { d: EntityNodeData }) {
   const shown = list.slice(0, 5)
   const isGroup = d.kind === 'group'
   // Euros (option « Euros ») : ce que le nœud reçoit, ou fournit pour une source, au tarif de l'heure.
-  const side = d.kind === 'source' ? 'out' : 'in'
+  const side = d.origin ? 'out' : 'in'
   const priced = ctx.euro ? d.chips.filter((c) => c.valued && c.dir === side && !c.isLoss) : []
   // Une source qui rapporte (solaire) montre sa plus-value en vert à la place.
   const euroSum = priced.length && !d.gain ? priced.reduce((sum, c) => sum + (c.cost ?? 0), 0) : null
   return (
-    <div className={`ent ent-schema ent-${d.kind}${d.active ? ' is-active' : ' is-idle'}${d.dimmed ? ' is-dim' : ''}${d.selected ? ' is-selected' : ''}`}
+    <div className={`ent ent-schema ent-${d.kind}${d.external ? ' ent-external' : ''}${d.active ? ' is-active' : ' is-idle'}${d.dimmed ? ' is-dim' : ''}${d.selected ? ' is-selected' : ''}`}
       title={`${d.label}${d.active ? '' : ` ${t('node.idle')}`}`}>
       <Handle type="target" position={Position.Left} isConnectable={false} className="ghost-handle" />
       <Handle type="source" position={Position.Right} isConnectable={false} className="ghost-handle" />
@@ -152,7 +150,7 @@ export function EntityNode({ data }: NodeProps<EntityNodeType>) {
   if (schematic) return <SchemaTile d={d} />
   const isGroup = d.kind === 'group'
   return (
-    <div className={`ent ent-${d.kind} lod-${lod}${d.dimmed ? ' is-dim' : ''}${d.selected ? ' is-selected' : ''}`}>
+    <div className={`ent ent-${d.kind}${d.external ? ' ent-external' : ''} lod-${lod}${d.dimmed ? ' is-dim' : ''}${d.selected ? ' is-selected' : ''}`}>
       <Handle type="target" position={Position.Left} isConnectable={false} className="ghost-handle" />
       <Handle type="source" position={Position.Right} isConnectable={false} className="ghost-handle" />
       <div className="ent-head">
@@ -161,7 +159,7 @@ export function EntityNode({ data }: NodeProps<EntityNodeType>) {
         {isGroup && <ExpandButton d={d} onToggleGroup={onToggleGroup} />}
       </div>
       <div className="ent-sub">
-        {isGroup ? t('node.members', { n: d.memberCount ?? 0 }) : t(KIND_KEY[d.kind])}
+        {isGroup ? t('node.members', { n: d.memberCount ?? 0 }) : null}
         {d.gain ? <span className="gain" title={t('node.gainTitle', { value: fmtGain(d.gain, ctx.currency) })}>{' · '}{t('node.gain', { value: fmtGain(d.gain, ctx.currency) })}</span> : null}
       </div>
       {d.chips.length > 0 && (

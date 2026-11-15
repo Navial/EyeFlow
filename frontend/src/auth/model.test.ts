@@ -201,9 +201,9 @@ describe('libellés des rôles et des permissions', () => {
     expect(roleLabel(t, 'stagiaire', 'Intern')).toBe('Intern')
     expect(roleLabel(t, 'stagiaire')).toBe('stagiaire')
   })
-  it('permissions du registre du serveur (data.read, finance.read, finance.edit, users.manage, config.edit) traduites ; une inconnue reste son code', () => {
+  it('permissions du registre du serveur (data.read, finance.read, finance.edit, users.manage, config.edit, wiki.edit) traduites ; une inconnue reste son code', () => {
     const t = (k: Parameters<typeof translate>[0]) => translate(k)
-    expect(Object.keys(PERMISSION_KEYS).sort()).toEqual(['config.edit', 'data.read', 'finance.edit', 'finance.read', 'users.manage'])
+    expect(Object.keys(PERMISSION_KEYS).sort()).toEqual(['config.edit', 'data.read', 'finance.edit', 'finance.read', 'users.manage', 'wiki.edit'])
     expect(permissionLabel(t, 'users.manage')).toBe('Manage user accounts and roles')
     expect(permissionLabel(t, 'reports.export')).toBe('reports.export')
   })

@@ -1,1 +1,315 @@
-{"type":"site","code":"usine_demo","name":"Usine démo (fictive)","children":[{"type":"zone","code":"exterieur","name":"Extérieur (fournisseurs, environnement)","children":[{"type":"entity","code":"dechets_matiere","name":"Déchets de matière","kind":"sink","entity_type":"perte","icon":"trash-2"},{"type":"entity","code":"eau_pluie","name":"Eau de pluie","kind":"source","entity_type":"eau","icon":"cloud-rain"},{"type":"entity","code":"eau_ville","name":"Eau de ville","kind":"source","entity_type":"eau","icon":"building-2"},{"type":"entity","code":"egout","name":"Égout (eau sale)","kind":"sink","entity_type":"rejet","icon":"waves"},{"type":"entity","code":"expedition","name":"Expédition","kind":"sink","entity_type":"livraison","icon":"package-check"},{"type":"entity","code":"fournisseur_pse","name":"Fournisseur de polystyrène","kind":"source","entity_type":"matiere_premiere","icon":"truck"},{"type":"entity","code":"fuites_air","name":"Fuites d'air comprimé","kind":"sink","entity_type":"perte","icon":"wind"},{"type":"entity","code":"pertes_chaleur","name":"Pertes de chaleur","kind":"sink","entity_type":"perte","icon":"thermometer-sun"},{"type":"entity","code":"reseau_elec","name":"Réseau électrique","kind":"source","entity_type":"reseau_electrique","icon":"plug-zap"}]},{"type":"zone","code":"usine","name":"Usine démo","children":[{"type":"zone","code":"energie","name":"Énergie","children":[{"type":"entity","code":"citerne_mazout","name":"Citerne mazout","kind":"source","entity_type":"combustible","icon":"barrel"},{"type":"entity","code":"panneau_solaire","name":"Panneaux solaires","kind":"source","entity_type":"photovoltaique","icon":"sun"},{"type":"entity","code":"tableau_elec","name":"Tableau électrique général","kind":"distribution","entity_type":"tableau_electrique","icon":"circuit-board"}]},{"type":"zone","code":"production","name":"Production","children":[{"type":"entity","code":"formeuse","name":"Formeuse","kind":"machine","entity_type":"formeuse","icon":"stamp"},{"type":"entity","code":"premousseur","name":"Prémousseur","kind":"machine","entity_type":"premousseur","icon":"expand"},{"type":"entity","code":"radiateur","name":"Radiateur","kind":"machine","entity_type":"echangeur","icon":"heater"},{"type":"entity","code":"silo_pse","name":"Silos de stockage","kind":"storage","entity_type":"silo","icon":"cylinder"}]},{"type":"zone","code":"utilites","name":"Utilités","children":[{"type":"entity","code":"adoucisseur","name":"Adoucisseur","kind":"machine","entity_type":"adoucisseur","icon":"flask-conical"},{"type":"entity","code":"chaudiere","name":"Chaudière","kind":"machine","entity_type":"chaudiere","icon":"flame"},{"type":"entity","code":"compresseur","name":"Compresseur","kind":"machine","entity_type":"compresseur","icon":"gauge"},{"type":"entity","code":"osmoseur","name":"Osmoseur","kind":"machine","entity_type":"osmoseur","icon":"filter"}]}]}]}
+{
+ "type": "site",
+ "code": "usine_demo",
+ "name": "Demo plant (fictitious)",
+ "names": {
+  "en": "Demo plant (fictitious)",
+  "fr": "Usine démo (fictive)",
+  "it": "Stabilimento demo (fittizio)"
+ },
+ "children": [
+  {
+   "type": "zone",
+   "code": "exterieur_in",
+   "name": "Outside: Input",
+   "names": {
+    "en": "Outside: Input",
+    "fr": "Extérieur : Input",
+    "it": "Esterno: Input"
+   },
+   "children": [
+    {
+     "type": "entity",
+     "code": "eau_pluie",
+     "name": "Rainwater",
+     "names": {
+      "en": "Rainwater",
+      "fr": "Eau de pluie",
+      "it": "Acqua piovana"
+     },
+     "icon": "cloud-rain"
+    },
+    {
+     "type": "entity",
+     "code": "eau_ville",
+     "name": "Mains water",
+     "names": {
+      "en": "Mains water",
+      "fr": "Eau de ville",
+      "it": "Acqua di rete"
+     },
+     "icon": "building-2"
+    },
+    {
+     "type": "entity",
+     "code": "fournisseur_mazout",
+     "name": "Heating oil supplier",
+     "names": {
+      "en": "Heating oil supplier",
+      "fr": "Fournisseur de mazout",
+      "it": "Fornitore di olio combustibile"
+     },
+     "icon": "truck"
+    },
+    {
+     "type": "entity",
+     "code": "fournisseur_pse",
+     "name": "Polystyrene supplier",
+     "names": {
+      "en": "Polystyrene supplier",
+      "fr": "Fournisseur de polystyrène",
+      "it": "Fornitore di polistirene"
+     },
+     "icon": "truck"
+    },
+    {
+     "type": "entity",
+     "code": "reseau_elec",
+     "name": "Electrical grid",
+     "names": {
+      "en": "Electrical grid",
+      "fr": "Réseau électrique",
+      "it": "Rete elettrica"
+     },
+     "icon": "plug-zap"
+    }
+   ]
+  },
+  {
+   "type": "zone",
+   "code": "exterieur_out",
+   "name": "Outside: Output",
+   "names": {
+    "en": "Outside: Output",
+    "fr": "Extérieur : Output",
+    "it": "Esterno: Output"
+   },
+   "children": [
+    {
+     "type": "entity",
+     "code": "dechets_matiere",
+     "name": "Material waste",
+     "names": {
+      "en": "Material waste",
+      "fr": "Déchets de matière",
+      "it": "Scarti di materiale"
+     },
+     "icon": "trash-2"
+    },
+    {
+     "type": "entity",
+     "code": "egout",
+     "name": "Sewer (wastewater)",
+     "names": {
+      "en": "Sewer (wastewater)",
+      "fr": "Égout (eau sale)",
+      "it": "Fognatura (acque reflue)"
+     },
+     "icon": "waves"
+    },
+    {
+     "type": "entity",
+     "code": "expedition",
+     "name": "Shipping",
+     "names": {
+      "en": "Shipping",
+      "fr": "Expédition",
+      "it": "Spedizione"
+     },
+     "icon": "package-check"
+    },
+    {
+     "type": "entity",
+     "code": "fuites_air",
+     "name": "Compressed-air leaks",
+     "names": {
+      "en": "Compressed-air leaks",
+      "fr": "Fuites d'air comprimé",
+      "it": "Perdite di aria compressa"
+     },
+     "icon": "wind"
+    },
+    {
+     "type": "entity",
+     "code": "pertes_chaleur",
+     "name": "Heat losses",
+     "names": {
+      "en": "Heat losses",
+      "fr": "Pertes de chaleur",
+      "it": "Perdite di calore"
+     },
+     "icon": "thermometer-sun"
+    }
+   ]
+  },
+  {
+   "type": "zone",
+   "code": "usine",
+   "name": "Demo plant",
+   "names": {
+    "en": "Demo plant",
+    "fr": "Usine démo",
+    "it": "Stabilimento demo"
+   },
+   "children": [
+    {
+     "type": "zone",
+     "code": "energie",
+     "name": "Energy",
+     "names": {
+      "en": "Energy",
+      "fr": "Énergie",
+      "it": "Energia"
+     },
+     "children": [
+      {
+       "type": "entity",
+       "code": "citerne_mazout",
+       "name": "Heating oil tank",
+       "names": {
+        "en": "Heating oil tank",
+        "fr": "Citerne mazout",
+        "it": "Cisterna olio combustibile"
+       },
+       "icon": "barrel"
+      },
+      {
+       "type": "entity",
+       "code": "panneau_solaire",
+       "name": "Solar panels",
+       "names": {
+        "en": "Solar panels",
+        "fr": "Panneaux solaires",
+        "it": "Pannelli solari"
+       },
+       "icon": "sun"
+      },
+      {
+       "type": "entity",
+       "code": "tableau_elec",
+       "name": "Main switchboard",
+       "names": {
+        "en": "Main switchboard",
+        "fr": "Tableau électrique général",
+        "it": "Quadro elettrico generale"
+       },
+       "icon": "circuit-board"
+      }
+     ]
+    },
+    {
+     "type": "zone",
+     "code": "production",
+     "name": "Production",
+     "names": {
+      "en": "Production",
+      "fr": "Production",
+      "it": "Produzione"
+     },
+     "children": [
+      {
+       "type": "entity",
+       "code": "formeuse",
+       "name": "Moulding machine",
+       "names": {
+        "en": "Moulding machine",
+        "fr": "Formeuse",
+        "it": "Stampatrice"
+       },
+       "icon": "stamp"
+      },
+      {
+       "type": "entity",
+       "code": "premousseur",
+       "name": "Pre-expander",
+       "names": {
+        "en": "Pre-expander",
+        "fr": "Prémousseur",
+        "it": "Preespansore"
+       },
+       "icon": "expand"
+      },
+      {
+       "type": "entity",
+       "code": "radiateur",
+       "name": "Radiator",
+       "names": {
+        "en": "Radiator",
+        "fr": "Radiateur",
+        "it": "Radiatore"
+       },
+       "icon": "heater"
+      },
+      {
+       "type": "entity",
+       "code": "silo_pse",
+       "name": "Storage silos",
+       "names": {
+        "en": "Storage silos",
+        "fr": "Silos de stockage",
+        "it": "Silos di stoccaggio"
+       },
+       "icon": "cylinder"
+      }
+     ]
+    },
+    {
+     "type": "zone",
+     "code": "utilites",
+     "name": "Utilities",
+     "names": {
+      "en": "Utilities",
+      "fr": "Utilités",
+      "it": "Servizi ausiliari"
+     },
+     "children": [
+      {
+       "type": "entity",
+       "code": "adoucisseur",
+       "name": "Water softener",
+       "names": {
+        "en": "Water softener",
+        "fr": "Adoucisseur",
+        "it": "Addolcitore"
+       },
+       "icon": "flask-conical"
+      },
+      {
+       "type": "entity",
+       "code": "chaudiere",
+       "name": "Boiler",
+       "names": {
+        "en": "Boiler",
+        "fr": "Chaudière",
+        "it": "Caldaia"
+       },
+       "icon": "flame"
+      },
+      {
+       "type": "entity",
+       "code": "compresseur",
+       "name": "Compressor",
+       "names": {
+        "en": "Compressor",
+        "fr": "Compresseur",
+        "it": "Compressore"
+       },
+       "icon": "gauge"
+      },
+      {
+       "type": "entity",
+       "code": "osmoseur",
+       "name": "Reverse-osmosis unit",
+       "names": {
+        "en": "Reverse-osmosis unit",
+        "fr": "Osmoseur",
+        "it": "Unità a osmosi inversa"
+       },
+       "icon": "filter"
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

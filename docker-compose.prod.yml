@@ -35,11 +35,15 @@ services:
     environment:
       DATABASE_URL: postgresql://flowmon:${POSTGRES_PASSWORD}@db:5432/flowmon
       FLOWMON_AUTH: "on"                              # JAMAIS off sur un serveur
+      FLOWMON_PROJECTS_DIR: /app/projects             # fichiers YAML des autres usines (projets créés depuis l'interface) : volume ci-dessous
       FLOWMON_COOKIE_SECURE: ${COOKIE_SECURE:-1}      # 1 = cookie réservé au HTTPS (le site est servi en HTTPS par le nginx du serveur)
+      FLOWMON_DEEPL_KEY: ${DEEPL_KEY:-}               # traduction automatique de la documentation (DeepL) ; vide = bouton absent. Le texte des pages part chez DeepL.
       FORWARDED_ALLOW_IPS: "*"                        # l'API n'est joignable que par le conteneur web (aucun port publié) : on lui fait confiance pour l'IP réelle
       SEED_TEST_USERS: ${SEED_TEST_USERS:-0}
       TEST_USERS_PASSWORD: ${TEST_USERS_PASSWORD:-}
       TEST_USERS_ADMINS: ${TEST_USERS_ADMINS:-seb@example.com vic@example.com}
+    volumes:
+      - projects:/app/projects
     expose:
       - "8000"
 
@@ -51,7 +55,8 @@ services:
     depends_on:
       - api
     ports:
-      - "127.0.0.1:${WEB_PORT:-8081}:80"   # uniquement en local : le nginx du serveur y redirige le domaine
+      - "127.0.0.1:${WEB_PORT:-8080}:80"   # uniquement en local : le nginx du serveur y redirige le domaine
 
 volumes:
   pgdata:
+  projects:

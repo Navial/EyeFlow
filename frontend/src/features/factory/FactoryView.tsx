@@ -3,7 +3,7 @@ import {
   type Edge, type Node, type NodeTypes, type EdgeTypes,
 } from '@xyflow/react'
 import '@xyflow/react/dist/base.css'
-import { Coins, Hash, LayoutGrid, MoveHorizontal, MoveVertical, Rows3 } from 'lucide-react'
+import { Coins, Hash, LayoutGrid, Maximize2, Minimize2, MoveHorizontal, MoveVertical, Rows3 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useGraph } from '../../api/queries'
 import type { GraphEdge, GraphResponse, SiteInfo } from '../../api/types'
@@ -13,13 +13,15 @@ import { RichText, useLang, useT } from '../../i18n'
 import { useFilters } from '../../state/filters'
 import { useTheme } from '../../state/theme'
 import { FactoryContext, type Lod } from './context'
+import { useProject } from '../../state/project'
+import { useRoute } from '../../state/route'
 import { CostStrip } from './CostStrip'
 import { DetailPanel, type LayersTarget, type Selection } from './DetailPanel'
 import { FlowEdge, type FlowEdgeType } from './edge'
 import { routeShape } from './geometry'
 import { computeLayout, type LayoutResult } from './layout'
 import {
-  aggregateEdges, buildStructure, chipsByNode, entityNodeId, groupNodeId, nodeMoney, widthScale, type Structure,
+  aggregateEdges, buildStructure, chipsByNode, entityNodeId, groupNodeId, nodeMoney, nodeRoles, widthScale, type Structure,
 } from './model'
 import { EntityNode, ZoneNode, type EntityNodeType, type ZoneNodeType } from './nodes'
 
@@ -31,14 +33,15 @@ const selectLod = (s: { transform: [number, number, number] }): Lod => (s.transf
 
 /** Identifie la structure du diagramme : change avec la langue (les noms de zones sont dans les libellés et dans la taille des boîtes). */
 function structureKey(g: GraphResponse, lang: string): string {
-  return lang + '!' + g.nodes.map((n) => `${n.code}:${n.zone}:${n.kind}:${n.storage ? 's' : ''}:${n.name}`).join('|') +
+  return lang + '!' + g.nodes.map((n) => `${n.code}:${n.zone}:${n.storage ? 's' : ''}:${n.name}`).join('|') +
     '#' + g.zones.map((z) => `${z.code}:${z.parent_code}:${z.name}`).join('|')
 }
 
 function Canvas({ site, onOpenLayers }: { site: SiteInfo; onOpenLayers: (target: LayersTarget) => void }) {
   const t = useT()
   const { lang } = useLang()
-  const { at, hiddenEntities, hiddenResources, showLosses, animate, schematic, setSchematic, direction, setDirection, euro, setEuro } = useFilters()
+  const { at, hiddenEntities, setHiddenEntities, hiddenResources, showLosses, animate, schematic, setSchematic, direction, setDirection, euro, setEuro } = useFilters()
+  const { project } = useProject()
   const graphQ = useGraph(at)
   const graph = graphQ.data
   const rf = useReactFlow()
@@ -98,6 +101,7 @@ function Canvas({ site, onOpenLayers }: { site: SiteInfo; onOpenLayers: (target:
   const chips = useMemo(() => chipsByNode(shown), [shown])
 
   const unitOf = useMemo(() => new Map((graph?.resources ?? []).map((r) => [r.code, r.unit])), [graph])
+  const roles = useMemo(() => nodeRoles(graph ?? { nodes: [], zones: [], edges: [] }), [graph])
   const graphNodes = useMemo(() => new Map((graph?.nodes ?? []).map((n) => [n.code, n])), [graph])
 
   const entityShown = useCallback((code: string) => !hiddenEntities.has(code), [hiddenEntities])
@@ -144,19 +148,19 @@ function Canvas({ site, onOpenLayers }: { site: SiteInfo; onOpenLayers: (target:
         } satisfies EntityNodeType
       }
       const gn = graphNodes.get(n.ref)
-      const money = nodeMoney(chips.get(n.id) ?? [], gn?.kind ?? 'machine')
+      const money = nodeMoney(chips.get(n.id) ?? [], roles.isOrigin(n.ref))
       const storage = gn?.storage?.[0] ?? null
       return {
         ...base, type: 'entity', zIndex: 1000, hidden: !entityShown(n.ref),
         data: {
-          kind: gn?.kind ?? 'machine', label: gn?.name ?? n.ref, iconName: gn?.display?.icon, chips: chips.get(n.id) ?? [], storage,
+          kind: 'entity', external: roles.boundary(n.ref) !== null, origin: roles.isOrigin(n.ref), label: gn?.name ?? n.ref, iconName: gn?.display?.icon, chips: chips.get(n.id) ?? [], storage,
           active: (chips.get(n.id) ?? []).some((c) => (c.quantity ?? 0) > 0),
           storageUnit: storage ? unitOf.get(storage.resource) : undefined, gain: money.gain, revenue: money.revenue,
           dimmed: neighbours !== null && !neighbours.has(n.id), selected: selection?.type === 'node' && selection.id === n.id,
         },
       } satisfies EntityNodeType
     })
-  }, [layout, structure, chips, graphNodes, unitOf, neighbours, selection, focusNode, entityShown, groupShown])
+  }, [layout, structure, chips, graphNodes, roles, unitOf, neighbours, selection, focusNode, entityShown, groupShown])
 
   const rfEdges = useMemo<Edge[]>(() => {
     if (!layout) return []
@@ -189,8 +193,35 @@ function Canvas({ site, onOpenLayers }: { site: SiteInfo; onOpenLayers: (target:
   const firstFit = useRef(true)
   const idsRef = useRef(visibleIds)
   idsRef.current = visibleIds
+  // Lien vers un équipement (`#/usine?entity=code`, depuis la documentation) : on le sélectionne, son panneau s'ouvre et le cadrage se fait sur lui
+  // et ses voisins. Tant que ce cadrage n'est pas fait, le cadrage général attend (sinon il le défait).
+  const [route] = useRoute()
+  const wanted = route.name === 'usine' ? route.params.get('entity') : null
+  const focused = useRef<string | null>(null)
+  const focusPending = wanted !== null && focused.current !== wanted
   useEffect(() => {
-    if (!layout) return
+    if (!wanted || focused.current === wanted || !layout || !graph) return
+    if (!graphNodes.has(wanted)) { focused.current = wanted; return }                  // équipement inconnu ou retiré : on affiche l'usine entière
+    if (hiddenEntities.has(wanted)) {                                                    // masqué par un filtre : on le réaffiche
+      const next = new Set(hiddenEntities)
+      next.delete(wanted)
+      setHiddenEntities(next)
+      return
+    }
+    const id = entityNodeId(wanted)
+    const around = new Set<string>([id])
+    for (const e of shown) if (e.source === id || e.target === id) { around.add(e.source); around.add(e.target) }
+    const timer = window.setTimeout(() => {
+      if (!rf.getNode(id)) { focused.current = wanted; return }
+      focused.current = wanted
+      setSelection({ type: 'node', id })
+      rf.fitView({ nodes: [...around].filter((n) => rf.getNode(n)).map((n) => ({ id: n })), padding: 0.3, maxZoom: 1.3, duration: firstFit.current ? 0 : 600 })
+      firstFit.current = false
+    }, 150)
+    return () => window.clearTimeout(timer)
+  }, [wanted, layout, graph, graphNodes, hiddenEntities, setHiddenEntities, shown, rf])
+  useEffect(() => {
+    if (!layout || focusPending) return
     const ids = idsRef.current
     if (ids.length === 0) return
     const timer = window.setTimeout(() => {
@@ -199,7 +230,7 @@ function Canvas({ site, onOpenLayers }: { site: SiteInfo; onOpenLayers: (target:
     }, 80)
     return () => window.clearTimeout(timer)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fitKey, layout])
+  }, [fitKey, layout, focusPending])
 
   const toggleGroup = useCallback((gid: string) => {
     setSelection(null)
@@ -225,7 +256,7 @@ function Canvas({ site, onOpenLayers }: { site: SiteInfo; onOpenLayers: (target:
   const nothing = graph && graph.edges.length === 0
   // Hors des heures de production (dimanche, nuit) presque tous les flux sont à zéro : on le dit, pour que ça ne ressemble pas à une panne.
   const activeShare = allEdges.length === 0 ? 1 : allEdges.filter((e) => (e.quantity ?? 0) > 0).length / allEdges.length
-  const quiet = !!graph && !nothing && activeShare < 0.4
+  const quiet = !!graph && graph.at !== null && !nothing && activeShare < 0.4   // sans mesure (projet neuf) : pas d'heure à changer
 
   return (
     <div className={`factory lod-${lod}${schematic ? ' is-schematic' : ''}${hasStrip ? ' has-strip' : ''}`}>
@@ -275,17 +306,20 @@ function Canvas({ site, onOpenLayers }: { site: SiteInfo; onOpenLayers: (target:
             <button className={euro ? 'is-on' : ''} aria-pressed={euro} aria-label={t('factory.unit.euros')} onClick={() => setEuro(true)} title={t('factory.unit.euros.hint')}><Icon icon={Coins} size={15} /><span className="lbl">{t('factory.unit.euros')}</span></button>
           </div>
         )}
-        {collapsed.size > 0 && <button className="btn" onClick={() => setCollapsed(EMPTY)}>{t('factory.expandAll')}</button>}
+        <div className="seg" role="group" aria-label={t('factory.fold.label')}>
+          <button disabled={collapsed.size === 0} aria-label={t('factory.expandAll')} onClick={() => { setSelection(null); setCollapsed(EMPTY) }} title={t('factory.expandAll')}><Icon icon={Maximize2} size={15} /><span className="lbl">{t('factory.expandAll')}</span></button>
+          <button disabled={!structure || structure.roots.every((r) => collapsed.has(r))} aria-label={t('factory.collapseAll')} onClick={() => { setSelection(null); if (structure) setCollapsed(new Set(structure.roots)) }} title={t('factory.collapseAll')}><Icon icon={Minimize2} size={15} /><span className="lbl">{t('factory.collapseAll')}</span></button>
+        </div>
       </div>
 
-      {graph && <CostStrip graph={graph} site={site} />}
+      {graph && graph.at !== null && <CostStrip graph={graph} site={site} />}
 
       <div className="legend-note" aria-hidden="true">
         {schematic ? `${t('factory.note.activeOnly')} ` : ''}{euro && valued.size > 0 ? `${t('factory.note.euro')} ` : ''}{t('factory.note.width')}
       </div>
 
       {!layout && !nothing && <div className="overlay-msg">{t('factory.computing')}</div>}
-      {nothing && <div className="overlay-msg"><RichText k="factory.noFlows" values={{ command: <code>flowmon simulate</code> }} /></div>}
+      {nothing && <div className="overlay-msg">{project !== null ? t('project.noFlows') : <RichText k="factory.noFlows" values={{ command: <code>flowmon simulate</code> }} />}</div>}
       {quiet && !graphQ.isError && (
         <div className="overlay-msg is-hint" role="status">
           <RichText k="factory.quiet" values={{

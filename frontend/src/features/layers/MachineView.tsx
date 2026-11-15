@@ -10,7 +10,7 @@ import { fmtMoney, fmtPercent, fmtQty, prettyUnit } from '../../lib/format'
 import { resourceIcon } from '../../lib/icons'
 import { useFilters } from '../../state/filters'
 import { useIconColor, useTheme } from '../../state/theme'
-import { kindLabel, NodeIcon } from '../factory/nodes'
+import { NodeIcon } from '../factory/nodes'
 import { buildSankey, type EntityInfo, type ResourceInfo, type SankeyModel, type SankeyRow } from './buildSankey'
 import { MachineSankey } from './MachineSankey'
 
@@ -140,12 +140,12 @@ export function MachineView({ site, entity, period, info, resources, onSelect }:
   )
   const model = useMemo(
     () => (data
-      ? buildSankey({ rows: data.rows, center: { entity: data.entity.code, name: data.entity.name, kind: data.entity.kind }, hiddenEntities, showLosses, info, resources: resMap })
+      ? buildSankey({ rows: data.rows, center: { entity: data.entity.code, name: data.entity.name }, hiddenEntities, showLosses, info, resources: resMap })
       : null),
     [data, hiddenEntities, showLosses, info, resMap],
   )
 
-  if (entity === null) return <section className="chart-card"><div className="sk-empty">{t('sankey.noMachine')}</div></section>
+  if (entity === null) return <section className="chart-card"><div className="sk-empty">{t('sankey.noEquipment')}</div></section>
 
   const csv = period ? apiUrl(`/entities/${entity}/flows`, { from: period.from, to: period.to, format: 'csv' }) : '#'
   const stale = flowsQ.isPlaceholderData
@@ -162,8 +162,7 @@ export function MachineView({ site, entity, period, info, resources, onSelect }:
           <>
             <div className="sk-cols" aria-hidden="true">
               <span className="sk-col-title">{t('io.input')}</span>
-              <span className="sk-col-center"><NodeIcon kind={model.center.kind ?? 'machine'} size={15} /> {model.center.name}
-                {model.center.kind && <span className="muted"> · {kindLabel(model.center.kind)}</span>}</span>
+              <span className="sk-col-center"><NodeIcon kind="entity" size={15} /> {model.center.name}</span>
               <span className="sk-col-title">{t('io.output')}</span>
             </div>
             <MachineSankey model={model} theme={resolved} currency={site.currency} onSelect={onSelect} />

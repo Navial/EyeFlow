@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { CostBillRow, CostCompareResponse, CostEntityRow } from '../../api/types'
-import { compareModel, costGranularity, humanizeScenario, machineCosts, stackByResource, totalsByResource, uncostedHours } from './model'
+import type { CostBillRow, CostEntityRow } from '../../api/types'
+import { costGranularity, machineCosts, stackByResource, totalsByResource, uncostedHours } from './model'
 
 const bill: CostBillRow[] = [
   { t: '2026-10-26', resource: 'elec', quantity: 100, cost: 30, uncosted_hours: 0 },
@@ -59,42 +59,6 @@ describe('totalsByResource', () => {
   })
 })
 
-describe('compareModel', () => {
-  const resp: CostCompareResponse = {
-    meta: {
-      from: 'a', to: 'b', currency: 'EUR', reference: 'actual',
-      summary: [{ scenario: 'actual', net_total: 200, difference_vs_first: 0 }, { scenario: 'dyn', net_total: 180, difference_vs_first: -20 }],
-    },
-    rows: [
-      { t: 'd1', scenario: 'actual', resource: 'elec', quantity: 1, cost: 100, uncosted_hours: 0 },
-      { t: 'd2', scenario: 'actual', resource: 'elec', quantity: 1, cost: 100, uncosted_hours: 0 },
-      { t: 'd1', scenario: 'dyn', resource: 'elec', quantity: 1, cost: 70, uncosted_hours: 0 },
-      { t: 'd2', scenario: 'dyn', resource: 'elec', quantity: 1, cost: 110, uncosted_hours: 0 },
-    ],
-  }
-  const m = compareModel(resp)
-  it('écart et pourcentage par rapport à la référence', () => {
-    expect(m.contracts[0]).toMatchObject({ scenario: 'actual', isReference: true, diff: 0 })
-    expect(m.contracts[1].diff).toBe(-20)
-    expect(m.contracts[1].diffRatio).toBeCloseTo(-0.1)
-  })
-  it('courbes cumulées', () => {
-    expect(m.cumulative.find((c) => c.scenario === 'actual')!.values).toEqual([100, 200])
-    expect(m.cumulative.find((c) => c.scenario === 'dyn')!.values).toEqual([70, 180])
-  })
-  it('écart cumulé avec la référence', () => {
-    expect(m.gap).toEqual([{ scenario: 'dyn', values: [-30, -20] }])
-  })
-  it('le meilleur contrat est le moins cher que la référence', () => {
-    expect(m.best?.scenario).toBe('dyn')
-  })
-  it('pas de meilleur contrat s\'il est plus cher, ni sans donnée', () => {
-    const worse = compareModel({ ...resp, meta: { ...resp.meta, summary: [resp.meta.summary[0], { scenario: 'x', net_total: 250, difference_vs_first: 50 }] } })
-    expect(worse.best).toBeNull()
-    expect(compareModel(undefined).contracts).toEqual([])
-  })
-})
-
 describe('machineCosts', () => {
   const rows: CostEntityRow[] = [
     { entity: 'a', entity_name: 'A', resource: 'elec', quantity: 1, cost: 10 },
@@ -107,12 +71,5 @@ describe('machineCosts', () => {
     expect(m.map((x) => x.entity)).toEqual(['b', 'a'])
     expect(m[1].total).toBe(40)
     expect(m[1].byResource.map((r) => r.resource)).toEqual(['mazout', 'elec'])
-  })
-})
-
-describe('humanizeScenario', () => {
-  it('rend un code lisible', () => {
-    expect(humanizeScenario('contrat_dynamique')).toBe('Contrat dynamique')
-    expect(humanizeScenario('')).toBe('')
   })
 })

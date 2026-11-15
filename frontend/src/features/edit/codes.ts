@@ -45,10 +45,8 @@ export function uniqueCode(code: string, taken: ReadonlySet<string>): string {
 
 export const CODE_RE = /^[a-z][a-z0-9_]*$/
 
-/** Valeur saisie d'une caractéristique : nombre (virgule ou point décimal), true / false, ou texte. */
-export function parseAttrValue(text: string): string | number | boolean {
-  const t = text.trim()
-  if (t === 'true' || t === 'false') return t === 'true'
-  const n = t.replace(/\s/g, '').replace(',', '.')
-  return /^-?\d+(\.\d+)?$/.test(n) ? Number(n) : t
+/** Nombre saisi (virgule ou point décimal, espaces ignorés) ; NaN si le texte n'est pas un nombre. */
+export function parseQuantity(text: string): number {
+  const n = text.trim().replace(/\s/g, '').replace(',', '.')
+  return /^-?\d+(\.\d+)?$/.test(n) ? Number(n) : NaN
 }

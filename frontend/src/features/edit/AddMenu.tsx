@@ -1,20 +1,26 @@
-import { Boxes, ChevronDown, Cog, Layers, Plus } from 'lucide-react'
+import { ArrowRightLeft, Banknote, Boxes, ChevronDown, Cog, Factory, Layers, Plus } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Icon } from '../../components/Icon'
 import { useT, type TKey } from '../../i18n'
+import { useAuth } from '../../auth/AuthContext'
+import { canEditPrices } from '../../auth/model'
+import { AddPrice } from '../prices/AddPrice'
 import { useEditor, type EditTarget } from './EditContext'
 
 const ITEMS: { type: EditTarget['type']; label: TKey; hint: TKey; icon: typeof Cog }[] = [
   { type: 'entity', label: 'edit.menu.entity', hint: 'edit.menu.entityHint', icon: Cog },
   { type: 'resource', label: 'edit.menu.resource', hint: 'edit.menu.resourceHint', icon: Boxes },
   { type: 'zone', label: 'edit.menu.zone', hint: 'edit.menu.zoneHint', icon: Layers },
+  { type: 'flow', label: 'edit.menu.flow', hint: 'edit.menu.flowHint', icon: ArrowRightLeft },
 ]
 
 /** Bouton « Ajouter » de la barre du haut : ouvre le formulaire de création choisi. */
 export function AddMenu() {
   const t = useT()
-  const { open } = useEditor()
+  const { open, openProject } = useEditor()
   const [shown, setShown] = useState(false)
+  const [pricing, setPricing] = useState(false)
+  const canPrice = canEditPrices(useAuth().state)
   const box = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!shown) return
@@ -38,8 +44,20 @@ export function AddMenu() {
               <span><b>{t(it.label)}</b><em>{t(it.hint)}</em></span>
             </button>
           ))}
+          {canPrice && (
+            <button role="menuitem" className="menu-item" onClick={() => { setShown(false); setPricing(true) }}>
+              <Icon icon={Banknote} size={17} />
+              <span><b>{t('edit.menu.price')}</b><em>{t('edit.menu.priceHint')}</em></span>
+            </button>
+          )}
+          <hr className="menu-sep" />
+          <button role="menuitem" className="menu-item" onClick={() => { setShown(false); openProject() }}>
+            <Icon icon={Factory} size={17} />
+            <span><b>{t('edit.menu.project')}</b><em>{t('edit.menu.projectHint')}</em></span>
+          </button>
         </div>
       )}
+      {pricing && <AddPrice onClose={() => setPricing(false)} />}
     </div>
   )
 }

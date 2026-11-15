@@ -16,7 +16,7 @@ demande **le prix de ce plein** (zone Administration + fenêtre orange non invas
 ## 2. Détection (`backend/flowmon/storage.py`)
 
 Seuls les stocks qui ont un flux entrant `measurement_mode: computed` (le flux de **livraison**, ici `fournisseur_mazout -> citerne_mazout`) sont suivis.
-Livré = hausse du niveau + sortie mesurée - autres entrées mesurées, retenu s'il dépasse `attributes.refill_min` (défaut 3 % de la capacité).
+Livré = hausse du niveau + sortie mesurée - autres entrées mesurées, retenu s'il dépasse 3 % de la capacité (seuil fixe depuis le lot 2).
 Les heures consécutives sont fusionnées en un seul plein. La quantité livrée est écrite comme mesure (`origin = 'computed'`) du flux de livraison :
 ce flux vaut donc 0 (pas « inconnu ») les heures sans plein.
 
@@ -54,7 +54,7 @@ une base existante. Le simulateur disparaît avec les vrais capteurs : un connec
 
 - `RefillPrompt` : fenêtre orange (avertissement moyen) en bas à gauche de la vue Usine, jamais bloquante ; « Plus tard » la repousse (sessionStorage), « Pas une livraison » écarte ;
   visible seulement avec `canEditPrices`. Compacte sur téléphone.
-- `RefillList` : liste complète (saisie, correction) dans Administration ET sur l'écran Coûts (un manager n'a pas accès à Administration).
+- `RefillList` : liste complète (saisie, correction) sur l'écran Coûts uniquement (retiré de l'Administration au lot 5b ; un manager n'a de toute façon pas accès à Administration).
 - Bandeau « argent » de l'Usine : le mazout y est affiché comme l'électricité (`hourBill` / `stripPrice` dans `features/factory/model.ts` : prix du stock entre deux livraisons, 0 € d'achat sans livraison).
 - Clés i18n `refill.*`, `consistency.*`, `permission.finance.edit` en en/fr/it (termes italiens à faire relire, voir NOTES_C.md).
 

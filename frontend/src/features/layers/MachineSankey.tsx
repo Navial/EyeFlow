@@ -7,7 +7,6 @@ import { useT } from '../../i18n'
 import { fmtMoney, fmtPercent, fmtQty, fmtUnitPrice } from '../../lib/format'
 import { resourceIcon } from '../../lib/icons'
 import { useIconColor, type ResolvedTheme } from '../../state/theme'
-import { kindLabel } from '../factory/nodes'
 import { CENTER_ID, type SankeyLink, type SankeyModel, type SankeyNode } from './buildSankey'
 import { buildSankeyOption, sankeyLayout } from './sankeyOption'
 
@@ -189,7 +188,7 @@ function NodeTip({ node, model }: { node: SankeyNode; model: SankeyModel }) {
       .map((l) => ({ key: l.id, res: l.resource, label: l.isLoss ? t('io.loss') : '', value: fmtQty(l.total, l.unit) }))
   return (
     <>
-      <div className="sk-tip-title">{node.name}{node.kind && <span className="muted"> · {kindLabel(node.kind)}</span>}</div>
+      <div className="sk-tip-title">{node.name}</div>
       <ul className="sk-tip-lines">
         {lines.map((l) => (
           <li key={l.key}>

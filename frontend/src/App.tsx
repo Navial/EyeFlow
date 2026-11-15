@@ -3,11 +3,10 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { useGraph, useResources, useSite, useTree } from './api/queries'
 import { AuthGate } from './auth/AuthGate'
 import { useAuth, useCan } from './auth/AuthContext'
-import { canEditConfig, canSeeCosts } from './auth/model'
+import { canSeeCosts } from './auth/model'
 import { UserMenu } from './auth/UserMenu'
 import { Brand, BrandMark } from './components/Brand'
 import { Icon } from './components/Icon'
-import { ResourceChips } from './components/ResourceChips'
 import { ResourceTreeSelect } from './components/ResourceTreeSelect'
 import { ThemeButton } from './components/ThemeButton'
 import { TimeBar } from './components/TimeBar'
@@ -15,15 +14,20 @@ import { ZoneTreeSelect } from './components/ZoneTreeSelect'
 import { ErrorText } from './components/ErrorText'
 import { AdminView } from './features/admin/AdminView'
 import { AddMenu } from './features/edit/AddMenu'
+import { useCanEdit } from './features/edit/useCanEdit'
 import { EditProvider } from './features/edit/EditContext'
 import { usePendingCount } from './features/admin/hooks'
 import { FactoryView } from './features/factory/FactoryView'
 import { RefillPrompt } from './features/refills/RefillPrompt'
 import { LanguageSwitch, RichText, useT } from './i18n'
 import { CostsView } from './features/costs/CostsView'
+import { DocsView } from './features/docs/DocsView'
+import { PricesView } from './features/prices/PricesView'
 import { LayersView } from './features/layers/LayersView'
 import { fmtHourStart } from './lib/time'
 import { useFilters } from './state/filters'
+import { ProjectScope, useProject } from './state/project'
+import { ProjectSelect } from './features/projects/ProjectSelect'
 import { useRoute } from './state/route'
 
 function Message({ title, children }: { title: string; children: ReactNode }) {
@@ -60,6 +64,7 @@ function PendingBadge({ n }: { n: number | undefined }) {
 function Workspace() {
   const t = useT()
   const [route, navigate] = useRoute()
+  const { project } = useProject()
   const siteQ = useSite()
   const treeQ = useTree()
   const resQ = useResources()
@@ -69,7 +74,7 @@ function Workspace() {
   const canAdmin = useCan('users.manage')
   const pending = usePendingCount(canAdmin)
   // Ajout / modification de zones, ressources et machines : permission `config.edit` et API qui connaît le fichier d'usine.
-  const canEdit = canEditConfig(useAuth().state) && siteQ.data?.editing?.enabled === true
+  const canEdit = useCanEdit()
   // Euros, tarifs et écran Coûts : permission `finance.read` (l'ouvrier ne les voit pas ; le serveur les lui refuse de toute façon).
   const costsAllowed = canSeeCosts(useAuth().state)
   // Téléphone : le menu (écrans, filtres, heure) est rangé par défaut derrière une barre très fine. Sur grand écran il reste affiché.
@@ -107,7 +112,8 @@ function Workspace() {
       </div>
     )
   }
-  if (!adminRoute && site && (!site.measurements || site.measurements.rows === 0)) {
+  // Projet par défaut sans aucune mesure : base à remplir (données fictives). Un autre projet vide est normal : on l'affiche et on le remplit à la main.
+  if (!adminRoute && project === null && site && (!site.measurements || site.measurements.rows === 0)) {
     return (
       <div className="app">
         <header className="topbar"><Brand name={site.name} /><AccountTools /></header>
@@ -123,9 +129,9 @@ function Workspace() {
   const last = site?.measurements?.last ? Date.parse(site.measurements.last) : null
 
   const filtered = hiddenEntities.size > 0 || !showLosses || (route.name === 'usine' && hiddenResources.size > 0)
-  const screenTitle = route.name === 'usine' ? t('nav.factory') : route.name === 'couches' ? t('nav.layers') : route.name === 'couts' ? t('nav.costs') : t('nav.admin')
+  const screenTitle = route.name === 'usine' ? t('nav.factory') : route.name === 'couches' ? t('nav.layers') : route.name === 'couts' ? t('nav.costs') : route.name === 'prix' ? t('nav.prices') : route.name === 'docs' ? t('nav.docs') : t('nav.admin')
   // Les filtres de zones et de ressources ne portent pas sur les écrans Administration et Coûts : pas de barre d'outils.
-  const noToolbar = adminRoute || route.name === 'couts'
+  const noToolbar = adminRoute || route.name === 'couts' || route.name === 'prix' || route.name === 'docs'
   // Fuseau pour les dates de l'administration : celui de l'usine, ou à défaut celui du navigateur.
   const timezone = site?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone
 
@@ -149,6 +155,8 @@ function Workspace() {
             <a href="#/usine" aria-current={route.name === 'usine' ? 'page' : undefined}>{t('nav.factory')}</a>
             <a href="#/couches" aria-current={route.name === 'couches' ? 'page' : undefined}>{t('nav.layers')}</a>
             {costsAllowed && <a href="#/couts" aria-current={route.name === 'couts' ? 'page' : undefined}>{t('nav.costs')}</a>}
+            {costsAllowed && <a href="#/prix" aria-current={route.name === 'prix' ? 'page' : undefined}>{t('nav.prices')}</a>}
+            <a href="#/docs" aria-current={route.name === 'docs' ? 'page' : undefined}>{t('nav.docs')}</a>
             {canAdmin && (
               <a href="#/admin" aria-current={adminRoute ? 'page' : undefined}>{t('nav.admin')}<PendingBadge n={pending} /></a>
             )}
@@ -163,6 +171,7 @@ function Workspace() {
           <div className="toolbar">
             <div className="toolbar-body">
               <div className="toolbar-row">
+                <ProjectSelect />
                 <ZoneTreeSelect tree={tree} />
                 {route.name === 'usine' && resQ.data && <ResourceTreeSelect resources={resQ.data} />}
                 <label className="check"><input type="checkbox" checked={showLosses} onChange={(e) => setShowLosses(e.target.checked)} />{t('filter.losses')}</label>
@@ -173,9 +182,6 @@ function Workspace() {
                   </>
                 )}
               </div>
-              {route.name === 'usine' && resQ.data && (
-                <div className="toolbar-row"><ResourceChips resources={resQ.data} /></div>
-              )}
             </div>
           </div>
         )}
@@ -185,9 +191,17 @@ function Workspace() {
       <main className="main">
         {adminRoute ? (
           <AdminView timezone={timezone} />
+        ) : site && tree && site.counts.entities === 0 && project !== null ? (
+          <Message title={t('project.empty.title')}>{t('project.empty.text')}</Message>
         ) : site && tree ? (
           route.name === 'usine'
             ? <FactoryView site={site} onOpenLayers={(target) => navigate('couches', target)} />
+            : route.name === 'docs'
+            ? <DocsView timezone={timezone} />
+            : route.name === 'prix'
+            ? (costsAllowed
+              ? <PricesView site={site} />
+              : <Message title={t('costs.denied.title')}>{t('costs.denied.text')}</Message>)
             : route.name === 'couts'
             ? (costsAllowed
               ? <CostsView site={site} />
@@ -205,9 +219,11 @@ function Workspace() {
 export default function App() {
   return (
     <AuthGate>
-      <EditProvider>
-        <Workspace />
-      </EditProvider>
+      <ProjectScope>
+        <EditProvider>
+          <Workspace />
+        </EditProvider>
+      </ProjectScope>
     </AuthGate>
   )
 }

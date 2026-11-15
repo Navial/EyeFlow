@@ -11,10 +11,10 @@ Mission réalisée pour **Fixolite** : un système de monitoring des flux d'éne
 + réduction de la facture énergétique. Le produit doit être **facilement adaptable à d'autres usines/clients**.
 
 Besoins de base :
-- Plusieurs machines ; chacune consomme 0 à n ressources (électricité, air, eau, vapeur...) et produit 1 à n sorties.
-- Suivre toutes les consommations/productions entre machines et leur coût.
+- Plusieurs équipements ; chacun consomme 0 à n ressources (électricité, air, eau, vapeur...) et produit 1 à n sorties.
+- Suivre toutes les consommations/productions entre équipements et leur coût.
 - Diagramme des échanges entre entités de l'usine : flèches colorées par ressource, zoom pour voir le détail
-  (usine > zone > machine). Le diagramme montre l'**instant présent** ; les vues d'analyse ont une période au choix.
+  (usine > zone > équipement). Le diagramme montre l'**instant présent** ; les vues d'analyse ont une période au choix.
 - Stocker l'historique de chaque flux pour des moyennes par semaine/mois/année et analyser un maximum de données.
 - Tout est paramétrable par un **fichier de configuration** (ajouter/retirer des entités sans toucher au code).
 - Les pertes (système non étanche, chaleur, eau sale...) font partie du modèle.
@@ -24,24 +24,29 @@ heure (le matériel réel vient après). Hors périmètre pour l'instant : main 
 propagation des coûts le long de la chaîne (coût d'un produit), connecteur réel du prix du marché (ENTSO-E).
 
 **Première vue de l'application** (exigence du client) : le diagramme de TOUTE l'usine, dézoomé, avec tous les flux ;
-zoom possible sur une zone ou une machine ; page dynamique : des **filtres** (ressources affichées ou masquées, zones
-et machines...) mettent le diagramme à jour en direct. Le filtre de sélection est un **menu déroulant à cases à cocher en
-arborescence** : usine > zone > machine (cocher une zone coche toutes ses machines ; on peut en décocher certaines).
+zoom possible sur une zone ou un équipement ; page dynamique : des **filtres** (ressources affichées ou masquées, zones
+et équipements...) mettent le diagramme à jour en direct. Le filtre de sélection est un **menu déroulant à cases à cocher en
+arborescence** : usine > zone > équipement (cocher une zone coche tous ses équipements ; on peut en décocher certaines).
 
 Analyse fonctionnelle (document partagé, à garder à jour) : https://claude.ai/artifact/2fuSVWqTjeTU9KJY6NyQk4
 
 ## Décisions prises (ne pas remettre en cause sans raison)
 
 - Base : **PostgreSQL + TimescaleDB** (config relationnelle + séries temporelles dans une seule base).
-- **Une installation = une usine = une base.** Pas de multi-clients partagé.
+- **Une base, plusieurs usines = les PROJETS** (lot 5, `NOTES_G.md`) : un projet = un schéma PostgreSQL (`p_<code>`) + un fichier YAML (`FLOWMON_PROJECTS_DIR`, volume `projects` en prod) ; le projet par défaut est le schéma `public` (usine du fichier `--config`). Comptes et table `project` communs à tous les projets (tous les comptes voient tous les projets). Choix par `?project=<code>` (`get_conn` règle `search_path`). Un projet neuf est VIDE ; à la création on peut reprendre toutes les ressources et/ou toutes les équipements d'un autre projet, jamais les flux. Pas de multi-clients cloisonné.
+- **Ordre d'affichage** (lot 4) = position dans le fichier d'usine (`position` en base) ; clé YAML `groups:` pour l'ordre des groupes de ressources ; `PUT /order` permute les frères du fichier.
 - Modèle : `entity` (nœuds), `resource` (unité + couleur), `flow` (flèche orientée, une ressource),
   `measurement` (format long : ts, flow_id, quantity). Voir `db/schema.sql`.
 - Une mesure = **quantité** écoulée pendant l'heure qui commence à `ts` (pas une puissance). 1 mesure/heure.
-- Un échange dans les deux sens = **2 flux**. Une perte = un flux `is_loss` vers une entité `kind = 'sink'`.
+- Un échange dans les deux sens = **2 flux**. Une perte = un flux `is_loss` (marqué « Output (perte) » à l'édition ; destination quelconque, en général une entité de la zone frontière `out`).
+- **Modèle sans rôle ni type** (lot 2, `NOTES_G.md`) : une entité n'a ni `kind`, ni `type`, ni `attributes` ; tout est déduit des lignes de flux. `flow.usage` dit comment la
+  DESTINATION utilise le flux : `consumption` (défaut), `transit` (tableau, collecteur) ou `storage` (stock) ; `flow.max_quantity` = consommation max par heure (ou capacité
+  du stock), dans l'unité de la ressource. `zone.boundary` (`in`|`out`|NULL) marque l'extérieur de l'usine (« Extérieur : Input / Output »). YAML : clés `usage`, `max`, `boundary`.
+  Migration `005_no_roles.sql`.
 - **Les coûts ne sont jamais stockés** : calculés à la lecture (`v_flow_cost`) avec le tarif de l'heure locale
   (heures pleines/creuses, week-end, changements de prix datés). Portée d'un tarif : flux > entité source > ressource.
-- Un stock (silo) est une entité `kind: storage`. Sans capteur de niveau (silo de polystyrène), son niveau n'est **pas mesuré** : il est calculé (`v_storage_level` =
-  `attributes.initial_level` + cumul entrées - sorties) et peut dériver. La citerne de mazout, elle, a un capteur de niveau (`storage_reading`).
+- Un stock (silo) = une entité qui a une entrée d'usage `storage` pour une ressource (capacité = `max`). Sans capteur de niveau (silo de polystyrène), son niveau n'est **pas mesuré** : il est calculé (`v_storage_level` =
+  0,5 × capacité au départ (valeur fixe) + cumul entrées - sorties) et peut dériver. La citerne de mazout, elle, a un capteur de niveau (`storage_reading`).
 - Chaîne polystyrène : fournisseur_pse -> premousseur (+ vapeur, air, électricité) -> **silo_pse** -> formeuse -> expedition ;
   rebuts vers `dechets_matiere`. Le prémousseur n'est pas en flux tendu : il remplit le silo, les formeuses le vident.
 - **Groupes de ressources = `resource.category`** (energy, utility, water, material) : pas de table de plus. Libellés et ordre côté
@@ -51,7 +56,7 @@ Analyse fonctionnelle (document partagé, à garder à jour) : https://claude.ai
 - **Euros en temps réel** : `resource.valuation = 'tariff'` (seule valeur pour l'instant ; électricité et mazout). Rien n'est stocké :
   `/graph` joint `v_flow_cost` à l'heure demandée et ne renvoie `cost`/`unit_price` que pour les ressources valorisées. Un montant par
   flux est une valeur au tarif du réseau (le solaire entre à 0 € : une sortie peut dépasser une entrée) ; la dépense réelle est la
-  facture nette (flux sortant des entités `source` : achats moins injection), affichée dans la bande `CostStrip` (heure via `/graph`,
+  facture nette (flux qui touchent une entité de la zone frontière `in` : achats moins injection), affichée dans la bande `CostStrip` (heure via `/graph`,
   jour via `/costs/bill`). Les autres ressources seront valorisées plus tard par **commandes/livraisons saisies par commande**
   (quantité + prix) : `valuation: orders` est réservé, pas implémenté. Le mazout est le premier cas : voir « Citerne de mazout » ci-dessous.
 - **Migrations** : `db/migrations/NNN_*.sql`, idempotentes, appliquées par `apply_migrations(conn)` dans `flowmon load-config` (même
@@ -59,8 +64,7 @@ Analyse fonctionnelle (document partagé, à garder à jour) : https://claude.ai
   `docker compose down -v` pour ces changements-là.
 - Prix du marché : `price_series` (YAML) + table `price_hourly` (prix par unité de ressource, ex. €/kWh, peut être négatif).
   Un tarif indexé (`series`, `multiplier`, `adder`) = prix horaire x multiplier + adder. Prix manquant -> coût NULL.
-- **Scénarios de tarifs** (`scenario`, défaut `actual` = facture réelle) : comparer des contrats sur la même consommation
-  (`v_flow_cost_by_scenario`, `v_site_bill_by_scenario`). Un tarif de scénario remplace celui d'`actual` de même portée.
+- **Prix versionnés** (migration `013_pricing.sql`, `backend/flowmon/pricing.py`, `api/routes_pricing.py`, écran `#/prix`) : une ligne de prix (ressource + portée site | équipement | flux, coût ou revenu) est faite de versions (`tariff`) avec `rhythm` (fixed | schedule | market | period | delivery), `origin` (file | app | delivery), `status` (estimated | confirmed). On n'écrit jamais le passé : nouvelle version à partir d'une date, la précédente `app` est fermée ; la plus récente couvrant l'heure gagne (`v_flow_cost`). Plus de scénarios : `v_flow_cost_by_scenario` et `v_site_bill_by_scenario` n'existent plus. Seules les versions `app` se modifient ; `delivery` reste dérivé par `storage.py`. Codes réservés `app_`, `plein_`, `achat_`.
 - Le marché européen est au pas de 15 min depuis le 1er oct. 2025 : le futur connecteur moyenne 4 quarts d'heure en 1 heure.
 - Retirer une entité/flux du YAML la **désactive** (`active = FALSE`), l'historique reste.
 - Pour changer un prix : **nouveau tarif avec nouvelle `valid_from`**, jamais modifier l'ancien.
@@ -87,7 +91,7 @@ Analyse fonctionnelle (document partagé, à garder à jour) : https://claude.ai
   = jour entier, y compris le silo (tests `test_live.py`) : ne pas casser cette propriété. Une base sans mesure repart de minuit local, 60 jours en arrière. État : bloc `live` de `GET /site` (lu en base).
   Plus tard (capteurs) : la clé `(flow_id, ts)` n'autorise qu'une valeur par flux et par heure : décider comment garder estimation ET mesure réelle (voir NOTES_A.md) avant de brancher le premier capteur.
 - **Comptes et authentification** : tables `role`, `app_user`, `app_session` (migration `002_auth.sql` + `schema.sql` section 5). Inscription libre, compte `pending` jusqu'à validation par un admin, pas de vérification
-  d'e-mail. Rôles `admin|manager|ouvrier|viewer` ; permissions déclarées dans le CODE (`flowmon/auth/permissions.py` : `PERMISSIONS`, `ROLE_PERMISSIONS`), existent `data.read` (tous), `finance.read` (euros, tarifs, prix du marché, écran Coûts : tous SAUF `ouvrier`), `finance.edit` (admin, manager : saisir le prix d'un plein de citerne, voir `NOTES_F.md`), `config.edit` (admin, manager ; aussi la lecture de `GET /config?full=true`) et `users.manage` (admin) ; les routes qui mêlent quantités et euros (`/graph`, flux et bilan d'une machine, `/losses`, `/resources`, `/site`) retirent les champs d'euros pour un rôle sans `finance.read` (`hide_costs`, `COST_KEYS` dans `api/auth_deps.py` : tout NOUVEAU champ d'euros doit y être ajouté) ;
+  d'e-mail. Rôles `admin|manager|ouvrier|viewer` ; permissions déclarées dans le CODE (`flowmon/auth/permissions.py` : `PERMISSIONS`, `ROLE_PERMISSIONS`), existent `data.read` (tous), `finance.read` (euros, tarifs, prix du marché, écran Coûts : tous SAUF `ouvrier`), `finance.edit` (admin, manager : saisir le prix d'un plein de citerne, voir `NOTES_F.md`), `config.edit` (admin, manager ; aussi la lecture de `GET /config?full=true`) et `users.manage` (admin) ; les routes qui mêlent quantités et euros (`/graph`, flux et bilan d'un équipement, `/losses`, `/resources`, `/site`) retirent les champs d'euros pour un rôle sans `finance.read` (`hide_costs`, `COST_KEYS` dans `api/auth_deps.py` : tout NOUVEAU champ d'euros doit y être ajouté) ;
   pour un droit futur : `Depends(require_permission("..."))`. Session = cookie `flowmon_session` (HttpOnly, SameSite=Lax), seul le SHA-256 du jeton est en base, durée absolue `FLOWMON_SESSION_HOURS` (168). Mots de passe : `hashlib.scrypt`
   (bibliothèque standard, aucune dépendance), 8 caractères minimum. CSRF : `Content-Type: application/json` obligatoire sur POST/PATCH/DELETE (415) + SameSite. Connexions limitées (5 échecs par (IP, e-mail) → 60 s, en mémoire). Inscriptions limitées (`RegistrationLimiter`, `auth/ratelimit.py`) : 5 demandes par heure et par IP (toute demande compte, réussie ou non) → 429 `too_many_registrations` + `Retry-After` ; au plus 50 comptes `pending` (`MAX_PENDING_ACCOUNTS`) → 503 `registrations_full`.
   `FLOWMON_AUTH=off` / `serve --no-auth` : développement seulement, les DONNÉES (et l'édition de la configuration) sont ouvertes, mais PAS la gestion des comptes : les routes `/admin/*` répondent 403 `auth_disabled` (`ACCOUNT_PERMISSIONS` dans `api/auth_deps.py`) ; les comptes se gèrent en CLI (`flowmon create-user`). Une nouvelle route de données se range dans la boucle de `api/app.py` (permission `data.read`) ; un test vérifie qu'aucune route n'est ouverte par oubli.
@@ -132,21 +136,20 @@ même fuseau : faux au changement d'heure) ; connexions avec `jit=off` (le JIT P
 `measurement_daily`) n'a été vérifiée que syntaxiquement. Docker a démarré correctement chez l'utilisateur ;
 confirmer avec `docker compose logs db` et `flowmon status`.
 
-**Front (`frontend/`, version 1.2 faite)** : vue d'usine + écran « Couches » + filtre commun (arbre à cases usine > zone > machine,
+**Front (`frontend/`, version 1.2 faite)** : vue d'usine + écran « Couches » + filtre commun (arbre à cases usine > zone > équipement,
 ressources groupées par famille, pertes), thème clair/sombre, mobile, icônes SVG (lucide-react), vue schématique, euros. Détails à respecter :
 - Le diagramme est placé par **elkjs** (algorithme en couches, zones imbriquées, `INCLUDE_CHILDREN`, tracés orthogonaux
   `elk.json.edgeCoords: ROOT`) : le placement dépend de la structure et du repli des zones, **jamais des filtres** (les positions
-  restent stables quand on coche/décoche). Une zone qui contient sources ET sorties (« Extérieur ») est scindée en deux groupes
-  (`buildStructure`). Nœuds non déplaçables (les tracés ELK ne suivraient pas).
+  restent stables quand on coche/décoche). Une zone = un groupe (les zones frontière « Extérieur : Input / Output » sont des zones comme les autres ; `nodeRoles` déduit origine / extérieur / stock). Nœuds non déplaçables (les tracés ELK ne suivraient pas).
 - Niveaux de détail pilotés par le zoom (`lod` 0/1/2, seuils 0,42 et 0,9 dans `FactoryView.tsx`). Épaisseur des flèches relative au plus
   gros flux de la MÊME ressource. Repli d'une zone = agrégation côté navigateur (`aggregateEdges`), pas d'appel `level=zones`.
 - Graphe en couches (`buildLayers.ts`) : pour une ressource, une entité d'origine « fournit », une entité de destination « reçoit » ;
-  les entités `distribution` et `storage` sont des relais (pas de couche, sinon double compte). Palette de 8 teintes fixes
+  un équipement qui reçoit la ressource en `transit` ou `storage` est un relais (pas de couche de production, et ce qu'il reçoit n'est pas une consommation : sinon double compte) ; couche « consommation » = lignes d'usage `consumption`. Palette de 8 teintes fixes
   (`palette.ts`), au-delà « Autres » ; la couleur suit l'entité, pas son rang, et ne change pas quand on filtre.
 - Heures toujours dans le fuseau de l'usine (`lib/time.ts`), jamais celui du navigateur ; instants envoyés à l'API en ISO UTC.
 - Filtres : on mémorise ce qui est MASQUÉ (localStorage `flowmon.filters.v1`).
 - Menus : `CheckTreeSelect` générique (props `root`, `hidden`, `onChange`, `iconOf`...) ; `ZoneTreeSelect` et `ResourceTreeSelect` (groupes
-  = catégories) en sont des habillages. `ResourceChips` = légende groupée. Les icônes sont teintées par `useIconColor()` (couleur de la
+  = catégories) en sont des habillages. Les icônes sont teintées par `useIconColor()` (couleur de la
   ressource, éclaircie de 0,42 en thème sombre).
 - Vue schématique (`filters.schematic`) : vignettes `SCHEMA_W x SCHEMA_H` (132 x 128, +12 avec jauge), grande icône, nom, rangée de
   petites icônes de ressources, pastille € en mode euros ; seuls les flux non nuls sont tracés (flèches `2,5 + 6,5*sqrt`), lod forcé
@@ -163,12 +166,14 @@ ressources groupées par famille, pertes), thème clair/sombre, mobile, icônes 
   de `App.tsx` (jamais mémorisé : toujours rangé au chargement ; se ferme au changement d'écran, au toucher du fond, avec Échap).
 - Diagramme : `ReactFlow` est enveloppé dans `.canvas-area` (haut = `--strip-h` + `--tools-h`) car React Flow impose `height:100%` en
   ligne, qui ignorait toute marge. Sur téléphone la rangée `.canvas-tools` est réservée (`--tools-h: 44px`), elle ne recouvre plus rien.
-- Commandes : `cd frontend; npm install; npm run dev` (proxy `/api` vers `flowmon serve`), `npm test` (vitest, 205 tests), `npm run build`.
+- Commandes : `cd frontend; npm install; npm run dev` (proxy `/api` vers `flowmon serve`), `npm test` (vitest, 213 tests), `npm run build`.
   `npm install` est obligatoire après la mise à jour qui ajoute `lucide-react`.
-- **Couches / Sankey par machine** (`features/layers/buildSankey.ts` pur, `sankeyOption.ts`, `MachineSankey.tsx`, `MachineView.tsx`), alimenté par `GET /entities/{code}/flows`. Épaisseur normalisée PAR RESSOURCE (max(total Input, total Output) = 100, plancher 2), calculée avant les filtres : ne jamais la comparer entre ressources. Pertes = hachures. `layoutIterations: 0`. Filtres `flowmon.filters.v2` + `layersView` / `layersEntity`. Détails : `NOTES_D.md`.
+- **Couches / Sankey par équipement** (`features/layers/buildSankey.ts` pur, `sankeyOption.ts`, `MachineSankey.tsx`, `MachineView.tsx`), alimenté par `GET /entities/{code}/flows`. Épaisseur normalisée PAR RESSOURCE (max(total Input, total Output) = 100, plancher 2), calculée avant les filtres : ne jamais la comparer entre ressources. Pertes = hachures. `layoutIterations: 0`. Filtres `flowmon.filters.v2` + `layersView` / `layersEntity`. Détails : `NOTES_D.md`.
 - **Comptes (flux E)** : `AuthProvider` (`auth/AuthContext.tsx`) enveloppe tout ; `AuthGate` ne monte l'application (donc ne lance AUCUNE requête de données) que si `resolveAuthState(health, me)` vaut `ready` ou `off` (`auth/model.ts`). On réagit aux CODES d'erreur (`api/client.ts` : 401 `not_authenticated` = session perdue, 403 `must_change_password`), jamais au seul statut ; un 401 `invalid_credentials` n'est PAS une session perdue. Le cache TanStack est vidé à chaque connexion/déconnexion. Messages d'erreur issus du `code` (`auth/errors.ts`). Langue du compte prioritaire à la connexion (`applyAccountLanguage`). Page `#/admin` (`features/admin/`, permission `users.manage`). i18n : le test exige des clés écrites en toutes lettres (pas de `` t(`x.${v}`) ``). Détails : `NOTES_E.md`.
-- **Coûts (`#/couts`)** : `features/costs/` (`model.ts` pur + `costs.test.ts`, `CostCharts.tsx`, `CostsView.tsx`), alimenté par `/costs/bill` (pas jour/semaine/mois selon la durée, + `granularity=total`), `/costs/compare` (courbe de l'ÉCART cumulé avec la référence : les factures cumulées se superposent) et `/costs/by-entity` (vue consommation, jamais additionnée à la facture). Pas de barre de filtres sur cet écran (`noToolbar` dans `App.tsx`). Nom d'un scénario = code humanisé (`actual` = « Contrat actuel », clé `costs.scenario.actual`).
-- Reste côté front : lien Usine > Sankey d'une machine, qualité des données (/data-quality), PWA (manifeste + service worker),
+- **Coûts (`#/couts`)** : `features/costs/` (`model.ts` pur + `costs.test.ts`, `CostCharts.tsx`, `CostsView.tsx`), alimenté par `/costs/bill` (pas jour/semaine/mois selon la durée, + `granularity=total`), et `/costs/by-entity` (vue consommation, jamais additionnée à la facture). Pas de barre de filtres sur cet écran (`noToolbar` dans `App.tsx`). Le bloc « Quel contrat coûterait le moins ? » a été retiré de l'écran, puis l'API `/costs/compare` et les scénarios ont disparu au lot 8. Rubriques repliables (`components/Collapsible.tsx`, état dans `flowmon.folded.v1`) : titre + synthèse sur une ligne à droite quand c'est replié. Les pleins de citerne (`RefillList`) sont sous l'avertissement des heures sans tarif ; ils ne sont plus dans l'Administration.
+- **Prix (`#/prix`)** : `features/prices/` (`model.ts` pur + `prices.test.ts`, `hooks.ts`, `PricesView.tsx` liste + détail, `VersionDialog.tsx` assistant en 3 étapes portée > rythme > formulaire, `PriceGrid.tsx` grille horaire peinte, `SeriesManager.tsx`, `PriceChart.tsx`), alimenté par `/pricing/*`. Visible avec `finance.read` (`canSeeCosts`), modifiable avec `finance.edit` (`canEditPrices`). Les DELETE envoient aussi un `Content-Type: application/json` (le client le fait). Une courbe interrompue = jour sans prix, jamais zéro.
+- **Documentation / mini-wiki (`#/docs`)** : `features/docs/` (`DocsView` liste + recherche, `PageView` lecture / écriture / onglets de langue, `RichEditor` = Tiptap qui lit et écrit du Markdown, `NewPageDialog`, `model.ts` pur + tests), API `backend/flowmon/api/routes_wiki.py` sur `wiki.py` (logique, recherche) et `wiki_translate.py` (traduction automatique). Tables `wiki_page` / `wiki_translation` (SECTION 7 de `db/schema.sql` = migration `009_wiki.sql`) PAR PROJET ; extensions `unaccent` + `pg_trgm` communes (migration `008`, dans `GLOBAL_MIGRATIONS`). Une page = UNE langue source + au plus une version par langue ; `source_rev` / `based_on` donnent « à mettre à jour » (calculé) ; `rev` refuse une écriture sur un texte déjà modifié (409 `wiki_conflict`). Recherche : `tsvector` par langue (french / english / italian, accents ignorés, rempli par un déclencheur) + sous-chaîne dans le titre + `pg_trgm` (fautes de frappe) ; l'extrait est calculé en Python (positions des mots, jamais de HTML). Écrire : permission `wiki.edit` (admin, manager) ; lire : `data.read`. Traduction automatique : variable `FLOWMON_DEEPL_KEY` (vide = bouton absent) ; le Markdown est traduit ligne par ligne, la syntaxe est protégée par `<keep>` (`ignore_tags`) ; une traduction `auto` s'affiche avec un avertissement et devient « écrite à la main » dès qu'une personne l'enregistre. Les tests utilisent un traducteur de substitution (`app.state.wiki_translator`) : l'API DeepL réelle n'a jamais été appelée depuis ce dépôt. Écran Coûts : rubriques repliables ET réordonnables (`components/SortableSections.tsx`, ordre dans `flowmon.costs.order.v1`, par navigateur). **Lot 7** : arbre de pages (`parent_id`, `position`, migration `011`, déplacement avec refus des cycles, suppression = sous-pages remontées) ; images dans la table globale `wiki_image` (migration `010`, JSON base64 <= 5 Mo, servies sur `/wiki/images/{id}`) ; interface refaite (`DocTree` glisser-déposer, `Toc`, `MovePageDialog`, `ParentSelect`). Pages livrées : `wiki_seed.py` + dossier `backend/flowmon/wiki_pages/` (`flowmon load-docs`, appelé par `deploy/api-entrypoint.sh`) : empreinte `seed_hash`, jamais d'écrasement d'un texte modifié, rangement fixé à la création. DeepL : `.env` -> `DEEPL_KEY` lu par `cli.load_dotenv`, `flowmon deepl-check`, envois par lots ; la clé ne va JAMAIS dans le dépôt ; appel réel jamais testé depuis le bac à sable (réseau fermé).
+- Reste côté front : lien Usine > Sankey d'un équipement, qualité des données (/data-quality), PWA (manifeste + service worker),
   positions imposées dans le YAML (`position:` optionnel) pour corriger un placement, saisie des commandes/livraisons (valorisation en
   euros des autres ressources), mise en page du schéma plus étroite pour les téléphones (aujourd'hui l'ensemble est cadré très petit, on zoome au doigt).
 
@@ -177,7 +182,7 @@ Prochaines étapes :
    `/efficiency` compris). Édition de la configuration depuis l'interface (fait) ; reste : supprimer une entité, éditer
    tarifs, rendements et capteurs depuis l'interface.
 2. (fait en v1, voir ci-dessus) Front : **vue d'usine** = diagramme React Flow dézoomé (nœuds regroupés par zone, flèches colorées, épaisseur selon la
-   quantité, 3 niveaux de zoom usine > zone > machine) + panneau de filtres en direct (ressources, zones, pertes) ;
+   quantité, 3 niveaux de zoom usine > zone > équipement) + panneau de filtres en direct (ressources, zones, pertes) ;
    puis vues d'analyse avec sélecteur de période, comparaison de contrats, responsive/PWA.
 3. Ensuite seulement : vrais capteurs (connecteurs qui convertissent compteurs d'index, puissances ou impulsions en
    quantité par heure ; Modbus, MQTT, M-Bus), connecteur ENTSO-E, hébergement.
@@ -188,7 +193,7 @@ Prochaines étapes :
   (confirmé par le client). Silo : capacité 8 000 kg et niveau initial 3 000 kg = valeurs d'exemple.
 - Chaudière, osmoseur et formeuse sont alimentées en électricité par le tableau général.
 - Les rendements nominaux, prix et puissances sont des exemples inventés.
-- Questions ouvertes : machines et flux réels, capteurs existants (quels types, quelle fréquence), utilisateurs cibles,
+- Questions ouvertes : équipements et flux réels, capteurs existants (quels types, quelle fréquence), utilisateurs cibles,
   budget, produit à vendre ou outil interne, contrat d'électricité réel (fixe HP/HC ou dynamique), propagation des
   coûts (coût d'un produit). La liste complète est dans l'analyse fonctionnelle (section 11).
 

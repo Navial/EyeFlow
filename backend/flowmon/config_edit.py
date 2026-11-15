@@ -27,8 +27,8 @@ _QUOTED_KEYS = {"name", "description", "note"}      # textes libres : toujours e
 MAX_WIDTH = 130
 
 RESOURCE_KEYS = ("code", "name", "unit", "category", "color", "icon", "valuation", "description")
-ZONE_KEYS = ("code", "name", "parent", "description")
-ENTITY_KEYS = ("code", "name", "kind", "type", "zone", "display", "description", "attributes")
+ZONE_KEYS = ("code", "name", "parent", "boundary", "description")
+ENTITY_KEYS = ("code", "name", "zone", "display", "description")
 
 
 class EditError(ValueError):
@@ -250,6 +250,66 @@ def entity_flows(data: dict, code: str) -> list[dict]:
     return out
 
 
+def _edit_flow(text: str, entity: str, flow: str, usage: str | None = None, maximum=None, clear_max: bool = False,
+               other: str | None = None, loss: bool | None = None) -> str:
+    """Modifie un flux existant du fichier, vu depuis `entity` (l'un de ses deux bouts).
+
+    - usage / maximum : « consumption » = valeur par défaut (la clé est retirée) ; `clear_max` retire le maximum ;
+    - `other` : nouvelle entité à l'AUTRE bout (l'origine si `entity` est la destination, sinon la destination). Le flux GARDE son code :
+      on l'écrit dans le fichier s'il était implicite, pour que l'historique, les capteurs et les tarifs suivent le flux ;
+    - `loss` : marque ou démarque une perte (une perte n'a ni usage ni maximum)."""
+    data = load(text)
+    for index, f in enumerate(_list(data, "flows")):
+        if flow_code(f) != flow:
+            continue
+        item = dict(f)
+        if other is not None and other != item.get("from" if item.get("to") == entity else "to"):
+            if other == entity:
+                raise EditError("un flux ne peut pas relier un équipement à lui-même")
+            item = {"code": flow, **{k: v for k, v in item.items() if k != "code"}}
+            item["from" if f.get("to") == entity else "to"] = other
+        if loss is not None:
+            if loss:
+                item["loss"] = True
+                item.pop("usage", None)
+                item.pop("max", None)
+            else:
+                item.pop("loss", None)
+        if usage and not item.get("loss"):
+            if usage == "consumption":
+                item.pop("usage", None)
+            else:
+                item["usage"] = usage
+        if clear_max:
+            item.pop("max", None)
+        if maximum is not None and not item.get("loss"):
+            item["max"] = maximum
+        if usage == "transit":
+            item.pop("max", None)
+        return text if item == f else replace_item(text, "flows", index, item)
+    raise EditError(f"flux inconnu : {flow}", 404)
+
+
+def add_flow(text: str, source: str, target: str, resource: str, loss: bool = False, usage: str | None = None,
+             maximum: float | None = None, description: str | None = None) -> str:
+    """Ajoute un flux seul entre deux équipements existants (les entités et la ressource sont vérifiées au chargement).
+    L'usage et le maximum ne valent que pour une entrée qui n'est pas une perte (comme dans `upsert_entity`)."""
+    if source == target:
+        raise EditError("un flux ne peut pas relier un équipement à lui-même")
+    item = {"from": source, "to": target, "resource": resource}
+    if loss:
+        item["loss"] = True
+    elif usage and usage != "consumption":
+        item["usage"] = usage
+    if not loss and maximum is not None and usage != "transit":
+        item["max"] = maximum
+    if description:
+        item["description"] = description
+    if flow_code(item) in {flow_code(f) for f in _list(load(text), "flows")}:
+        raise EditError(f"ce flux existe déjà : {flow_code(item)}", 409)
+    return append_item(text, "flows", item)
+
+
 def upsert_entity(text: str, code: str, fields: dict, flows: list[dict] | None, create: bool) -> str:
     """Entité + ses flux. `flows` = liste COMPLÈTE voulue : un flux existant est désigné par son `code` (laissé
     tel quel), un nouveau par `direction` (in/out), `resource`, `other`, `loss`, `description`. Un flux existant
@@ -283,6 +343,8 @@ def upsert_entity(text: str, code: str, fields: dict, flows: list[dict] | None, 
         text = remove_item(text, "flows", stale[-1])
     for f in flows:
         if f.get("code"):
+            if f.get("usage") or f.get("max") is not None or f.get("no_max") or f.get("other") or f.get("loss") is not None:
+                text = _edit_flow(text, code, f["code"], f.get("usage"), f.get("max"), bool(f.get("no_max")), f.get("other"), f.get("loss"))
             continue
         if f.get("direction") not in ("in", "out"):
             raise EditError("flux : `direction` doit valoir in (entrée) ou out (sortie)")
@@ -290,7 +352,73 @@ def upsert_entity(text: str, code: str, fields: dict, flows: list[dict] | None, 
         item = {"from": src, "to": dst, "resource": f.get("resource")}
         if f.get("loss"):
             item["loss"] = True
+        if f["direction"] == "in" and not f.get("loss"):
+            if f.get("usage") and f["usage"] != "consumption":
+                item["usage"] = f["usage"]
+            if f.get("max") is not None:
+                item["max"] = f["max"]
         if f.get("description"):
             item["description"] = f["description"]
         text = append_item(text, "flows", item)
     return text
+
+
+# ----------------------------------------------------------------------------- ordre d'affichage
+def _span(text: str, node) -> tuple[int, int]:
+    """Lignes entières occupées par un élément de liste : de son « - » à la fin de sa dernière ligne (saut de ligne compris)."""
+    line_start = text.rfind("\n", 0, node.start_mark.index) + 1
+    if text[line_start:node.start_mark.index].strip() != "-":
+        raise EditError("forme de liste inattendue (attendu « - » en début de ligne)")
+    line_end = text.find("\n", _end(node))
+    return line_start, len(text) if line_end < 0 else line_end + 1
+
+
+def reorder_items(text: str, section: str, codes: list[str], siblings) -> str:
+    """Remet dans l'ordre `codes` des éléments de `section` qui sont des FRÈRES (`siblings(item)` vrai) : ils gardent les mêmes
+    emplacements dans le fichier, seuls leurs textes (commentaires de fin de ligne compris) changent de place.
+    `codes` peut ne citer qu'une PARTIE des frères (l'interface n'affiche ni les zones vides ni les équipements désactivés) ;
+    les autres ne bougent pas. Un code qui n'est pas un frère, ou cité deux fois, est refusé."""
+    if not text.endswith("\n"):
+        text += "\n"
+    items = _items(text, section)
+    data = (load(text).get(section)) or []
+    place = {item.get("code"): i for i, item in enumerate(data) if isinstance(item, dict) and siblings(item)}
+    if len(set(codes)) != len(codes) or any(c not in place for c in codes):
+        raise EditError("l'ordre demandé cite un élément inconnu, qui n'est pas voisin des autres ou en double (la liste a changé : rechargez la page)", 409)
+    slots = sorted(place[c] for c in codes)
+    current = [data[i]["code"] for i in slots]
+    if list(codes) == current:
+        return text
+    spans = [_span(text, node) for node in items]
+    chunk = {data[i]["code"]: text[spans[i][0]:spans[i][1]] for i in slots}
+    out, cursor = [], 0
+    for slot, code in zip(slots, codes):
+        start, end = spans[slot]
+        out.append(text[cursor:start])
+        out.append(chunk[code])
+        cursor = end
+    out.append(text[cursor:])
+    result = "".join(out)
+    wanted = set(codes)
+    written = [x.get("code") for x in (load(result).get(section) or []) if isinstance(x, dict) and x.get("code") in wanted]
+    if written != list(codes):                      # les frères gardent leurs emplacements : relus dans l'ordre du fichier, ils suivent `codes`
+        raise EditError("réécriture de l'ordre incorrecte")
+    return result
+
+
+def set_groups(text: str, order: list[str]) -> str:
+    """Écrit la clé `groups: [..]` (ordre d'affichage des groupes de ressources) : remplacée si elle existe, sinon ajoutée avant `resources`."""
+    line = "groups: [" + ", ".join(order) + "]"
+    key, node = _section(text, "groups")
+    if key is not None:
+        out = text[:key.start_mark.index] + line + text[_end(node):]
+    else:
+        rkey, _ = _section(text, "resources")
+        if rkey is None:
+            out = text.rstrip("\n") + "\n\n" + line + "\n"
+        else:
+            at = text.rfind("\n", 0, rkey.start_mark.index) + 1
+            out = text[:at] + "# Ordre d'affichage des groupes de ressources (modifiable depuis l'interface)\n" + line + "\n\n" + text[at:]
+    if (load(out).get("groups") or []) != list(order):
+        raise EditError("écriture de `groups` incorrecte")
+    return out

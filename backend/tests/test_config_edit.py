@@ -26,7 +26,7 @@ def test_render_item_reads_back_identically():
 
 
 def test_long_item_is_wrapped_under_the_brace():
-    item = {"code": "c", "name": "N" * 70, "kind": "machine", "zone": "production", "description": "D" * 60}
+    item = {"code": "c", "name": "N" * 70, "zone": "production", "description": "D" * 60}
     text = ce.render_item(item, 4)
     assert "\n      " in text and all(len(l) <= ce.MAX_WIDTH + 10 for l in text.splitlines())
     assert yaml.safe_load(text) == item
@@ -42,9 +42,9 @@ def test_add_resource_touches_one_line_and_keeps_comments():
 
 
 def test_update_keeps_unmanaged_keys_and_unchanged_items_untouched():
-    out = ce.upsert_entity(DEMO, "panneau_solaire", {"name": "Panneaux PV", "kind": "source", "icon": "sun"}, None, False)
+    out = ce.upsert_entity(DEMO, "panneau_solaire", {"name": "Panneaux PV", "icon": "sun", "description": "Puissance crête : 99 kWc"}, None, False)
     item = next(e for e in yaml.safe_load(out)["entities"] if e["code"] == "panneau_solaire")
-    assert item["name"] == "Panneaux PV" and item["attributes"] == {"puissance_crete_kwc": 99} and item["type"] == "photovoltaique"
+    assert item["name"] == "Panneaux PV" and item["zone"] == "energie" and item["description"] == "Puissance crête : 99 kWc"
     same = next(e for e in yaml.safe_load(DEMO)["entities"] if e["code"] == "panneau_solaire")["name"]   # {en, fr, it}
     assert ce.upsert_entity(DEMO, "panneau_solaire", {"name": same, "icon": "sun"}, None, False) == DEMO
 
@@ -62,9 +62,8 @@ def test_empty_value_removes_the_key():
 
 
 def test_new_machine_with_flows_is_valid():
-    out = ce.upsert_entity(DEMO, "broyeur", {"name": "Broyeur", "kind": "machine", "zone": "production", "icon": "recycle",
-                                             "attributes": {"puissance_kw": 15}},
-                           [{"direction": "in", "resource": "elec", "other": "tableau_elec"},
+    out = ce.upsert_entity(DEMO, "broyeur", {"name": "Broyeur", "zone": "production", "icon": "recycle"},
+                           [{"direction": "in", "resource": "elec", "other": "tableau_elec", "max": 15},
                             {"direction": "out", "resource": "chaleur", "other": "pertes_chaleur", "loss": True}], True)
     cfg = parse_config(out.encode())
     codes = {f["code"] for f in cfg["flows"]}
@@ -104,3 +103,104 @@ def test_append_to_missing_or_empty_section():
     assert yaml.safe_load(out)["zones"] == [{"code": "a", "name": "A"}]
     out = ce.upsert_resource("version: 1\n", "r", {"name": "R", "unit": "kg", "category": "material", "color": "#123456"}, True)
     assert yaml.safe_load(out)["resources"][0]["code"] == "r"
+
+
+def test_new_input_line_can_be_a_stock_or_transit_with_a_maximum():
+    out = ce.upsert_entity(DEMO, "silo_pse", {}, [{"code": f["code"]} for f in ce.entity_flows(ce.load(DEMO), "silo_pse")]
+                           + [{"direction": "in", "resource": "polystyrene_preexpanse", "other": "fournisseur_pse", "usage": "storage"},
+                              {"direction": "in", "resource": "elec", "other": "tableau_elec", "usage": "transit"},
+                              {"direction": "in", "resource": "air", "other": "compresseur", "usage": "consumption", "max": 3.5}], False)
+    flows = {f["code"]: f for f in parse_config(out.encode())["flows"]}
+    assert flows["fournisseur_pse>silo_pse:polystyrene_preexpanse"]["usage"] == "storage"
+    assert "max" not in flows["fournisseur_pse>silo_pse:polystyrene_preexpanse"]
+    assert flows["tableau_elec>silo_pse:elec"]["usage"] == "transit"
+    assert flows["compresseur>silo_pse:air"]["usage"] == "consumption" and flows["compresseur>silo_pse:air"]["max"] == 3.5
+    assert "usage: consumption" not in "\n".join(l for l in out.splitlines() if not l.lstrip().startswith("#"))   # le défaut n'est pas écrit
+
+
+def test_changing_the_usage_of_an_existing_line_keeps_the_rest_of_the_line():
+    code = "tableau_elec>compresseur:elec"
+    keep = [{"code": f["code"]} for f in ce.entity_flows(ce.load(DEMO), "compresseur")]
+    keep = [{"code": c["code"], "usage": "transit"} if c["code"] == code else c for c in keep]
+    out = ce.upsert_entity(DEMO, "compresseur", {}, keep, False)
+    flow = next(f for f in parse_config(out.encode())["flows"] if f["code"] == code)
+    assert flow["usage"] == "transit" and "max" not in flow                  # le maximum n'a pas de sens en transit
+    back = ce.upsert_entity(out, "compresseur", {}, [{"code": c["code"], "usage": "consumption", "max": 40} if c["code"] == code else {"code": c["code"]} for c in keep], False)
+    flow = next(f for f in parse_config(back.encode())["flows"] if f["code"] == code)
+    assert flow["usage"] == "consumption" and flow["max"] == 40
+
+
+def test_a_maximum_can_be_removed_from_an_existing_line():
+    code = "tableau_elec>compresseur:elec"
+    keep = [{"code": f["code"]} for f in ce.entity_flows(ce.load(DEMO), "compresseur")]
+    with_max = ce.upsert_entity(DEMO, "compresseur", {}, [{"code": c["code"], "max": 40} if c["code"] == code else c for c in keep], False)
+    assert next(f for f in parse_config(with_max.encode())["flows"] if f["code"] == code)["max"] == 40
+    cleared = ce.upsert_entity(with_max, "compresseur", {}, [{"code": c["code"], "no_max": True} if c["code"] == code else c for c in keep], False)
+    assert "max" not in next(f for f in parse_config(cleared.encode())["flows"] if f["code"] == code)
+
+
+def _keep(entity):
+    return [{"code": f["code"]} for f in ce.entity_flows(ce.load(DEMO), entity)]
+
+
+def test_changing_the_origin_of_an_input_keeps_the_code_of_the_flow():
+    code = "tableau_elec>compresseur:elec"
+    out = ce.upsert_entity(DEMO, "compresseur", {}, [{"code": c["code"], "other": "reseau_elec"} if c["code"] == code else c for c in _keep("compresseur")], False)
+    flow = next(f for f in parse_config(out.encode())["flows"] if f["code"] == code)      # même code : l'historique suit
+    assert flow["from"] == "reseau_elec" and flow["to"] == "compresseur" and flow["max"] == 37
+    assert yaml.safe_load(out)["flows"][[ce.flow_code(f) for f in yaml.safe_load(DEMO)["flows"]].index(code)]["code"] == code   # écrit dans le fichier
+    assert ce.upsert_entity(out, "compresseur", {}, [{"code": c["code"], "other": "reseau_elec"} if c["code"] == code else c for c in _keep("compresseur")], False) == out
+
+
+def test_changing_the_destination_of_an_output_and_marking_it_as_a_loss():
+    code = "compresseur>formeuse:air"
+    out = ce.upsert_entity(DEMO, "compresseur", {}, [{"code": c["code"], "other": "premousseur", "loss": True} if c["code"] == code else c for c in _keep("compresseur")], False)
+    flow = next(f for f in parse_config(out.encode())["flows"] if f["code"] == code)
+    assert flow["to"] == "premousseur" and flow["loss"] is True
+    back = ce.upsert_entity(out, "compresseur", {}, [{"code": c["code"], "loss": False} if c["code"] == code else c for c in _keep("compresseur")], False)
+    assert not next(f for f in parse_config(back.encode())["flows"] if f["code"] == code)["loss"]
+
+
+def test_an_end_cannot_be_the_machine_itself():
+    code = "compresseur>formeuse:air"
+    with pytest.raises(ce.EditError):
+        ce.upsert_entity(DEMO, "compresseur", {}, [{"code": c["code"], "other": "compresseur"} if c["code"] == code else c for c in _keep("compresseur")], False)
+
+
+def _codes(text, section, keep):
+    return [x["code"] for x in yaml.safe_load(text)[section] if keep(x)]
+
+
+def test_reordering_siblings_moves_only_their_lines_and_keeps_the_comments():
+    machines = _codes(DEMO, "entities", lambda e: e.get("zone") == "utilites")
+    out = ce.reorder_items(DEMO, "entities", list(reversed(machines)), lambda e: e.get("zone") == "utilites")
+    assert _codes(out, "entities", lambda e: e.get("zone") == "utilites") == list(reversed(machines))
+    assert sorted(_codes(out, "entities", lambda e: True)) == sorted(_codes(DEMO, "entities", lambda e: True))   # rien perdu ni dupliqué
+    assert out.count("HYPOTHÈSE") == DEMO.count("HYPOTHÈSE") and out.count("#") == DEMO.count("#")
+    others = lambda text: [c for c in _codes(text, "entities", lambda e: True) if c not in machines]
+    assert others(out) == others(DEMO)                                       # les autres éléments ne bougent pas
+    parse_config(out.encode())
+    assert ce.reorder_items(DEMO, "entities", machines, lambda e: e.get("zone") == "utilites") == DEMO
+
+
+def test_reordering_accepts_a_part_of_the_siblings_and_refuses_strangers():
+    machines = _codes(DEMO, "entities", lambda e: e.get("zone") == "utilites")
+    part = [machines[2], machines[0]]                                                    # la liste de l'interface peut en omettre
+    out = ce.reorder_items(DEMO, "entities", part, lambda e: e.get("zone") == "utilites")
+    now = _codes(out, "entities", lambda e: e.get("zone") == "utilites")
+    assert now[1] == machines[1] and now[0] == machines[2] and now[2] == machines[0]     # le voisin omis garde sa place
+    for wrong in (machines + ["compresseur"], machines[:-1] + ["inconnu"], ["reseau_elec"], [machines[0], machines[0]]):
+        with pytest.raises(ce.EditError) as exc:
+            ce.reorder_items(DEMO, "entities", wrong, lambda e: e.get("zone") == "utilites")
+        assert exc.value.status == 409
+
+
+def test_resource_groups_order_is_written_before_the_resources_and_replaced_next_time():
+    once = ce.set_groups(DEMO, ["water", "energy", "utility", "material"])
+    assert once.index("groups: [water") < once.index("\nresources:")
+    twice = ce.set_groups(once, ["material", "water", "energy", "utility"])
+    assert twice.count("groups:") == 1 and parse_config(twice.encode())["groups"] == ["material", "water", "energy", "utility"]
+    from flowmon.config import group_order
+    assert group_order({"groups": ["water"]}) == ["water", "energy", "utility", "material"]
+    with pytest.raises(ConfigError, match="groups"):
+        parse_config(DEMO.replace("\nresources:", "\ngroups: [energy, nimporte]\nresources:", 1).encode())

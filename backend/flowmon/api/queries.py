@@ -28,7 +28,7 @@ def compute_series(conn, flows: list[dict], period: Period, granularity: str, ag
     return [{"flow_code": f["code"], "flow_name": f["name"], "flow_names": names.of("flow", f["code"]),
              "from_entity": f["from_entity"], "to_entity": f["to_entity"],
              "resource": f["resource_code"], "unit": f["unit"], "color": f["color"], "is_loss": f["is_loss"],
-             "points": by_flow[f["flow_id"]]} for f in flows]
+             "usage": f["usage"], "points": by_flow[f["flow_id"]]} for f in flows]
 
 
 def series_rows(series: list[dict]) -> list[dict]:
@@ -40,7 +40,7 @@ def series_rows(series: list[dict]) -> list[dict]:
 SERIES_COLUMNS = ["t", "flow_code", "resource", "unit", "is_loss", "value", "hours"]
 
 
-# --------------------------------------------------------------------------- flux d'une entité (vue « par machine » : Sankey)
+# --------------------------------------------------------------------------- flux d'une entité (vue « par équipement » : Sankey)
 ENTITY_FLOWS_COLUMNS = ["flow_code", "direction", "from_entity", "from_name", "to_entity", "to_name", "resource", "unit", "is_loss",
                         "total", "hours", "cost", "unit_price_avg", "uncosted_hours"]
 
@@ -60,7 +60,8 @@ def assemble_entity_flows(code: str, flows: list[dict], costs: dict[int, dict], 
             "flow_code": f["flow_code"], "direction": "in" if f["to_entity"] == code else "out",
             "from_entity": f["from_entity"], "from_name": f["from_name"], "from_names": names.of("entity", f["from_entity"]),
             "to_entity": f["to_entity"], "to_name": f["to_name"], "to_names": names.of("entity", f["to_entity"]),
-            "resource": f["resource"], "unit": f["unit"], "is_loss": f["is_loss"], "total": f["total"], "hours": f["hours"],
+            "resource": f["resource"], "unit": f["unit"], "is_loss": f["is_loss"], "usage": f["usage"], "max_quantity": f["max_quantity"],
+            "total": f["total"], "hours": f["hours"],
             "cost": c["cost"] if c else None, "unit_price_avg": c["unit_price_avg"] if c else None,
             "uncosted_hours": c["uncosted_hours"] if c else None,
         })
@@ -68,16 +69,17 @@ def assemble_entity_flows(code: str, flows: list[dict], costs: dict[int, dict], 
     return rows
 
 
-def entity_flow_rows(conn, code: str, period: Period, scenario: str, names: Names) -> list[dict]:
+def entity_flow_rows(conn, code: str, period: Period, names: Names) -> list[dict]:
     """Flux actifs qui touchent l'entité, totalisés sur la période (seuls les flux ayant au moins une mesure y figurent)."""
     flows = conn.execute(
         """SELECT f.flow_id, f.code AS flow_code, f.from_entity, fe.name AS from_name, f.to_entity, te.name AS to_name,
-                  f.resource_code AS resource, r.unit, f.is_loss, sum(m.quantity) AS total, count(*) AS hours
+                  f.resource_code AS resource, r.unit, f.is_loss, f.usage, f.max_quantity,
+                  sum(m.quantity) AS total, count(*) AS hours
            FROM flow f JOIN entity fe ON fe.code = f.from_entity JOIN entity te ON te.code = f.to_entity
            JOIN resource r ON r.code = f.resource_code
            JOIN measurement m ON m.flow_id = f.flow_id AND m.ts >= %(s)s AND m.ts < %(e)s
            WHERE f.active AND (f.from_entity = %(c)s OR f.to_entity = %(c)s)
-           GROUP BY f.flow_id, f.code, f.from_entity, fe.name, f.to_entity, te.name, f.resource_code, r.unit, f.is_loss""",
+           GROUP BY f.flow_id, f.code, f.from_entity, fe.name, f.to_entity, te.name, f.resource_code, r.unit, f.is_loss, f.usage, f.max_quantity""",
         {"c": code, "s": period.start, "e": period.end}).fetchall()
     valued = {r["code"] for r in conn.execute("SELECT code FROM resource WHERE valuation = 'tariff'").fetchall()}
     ids = [f["flow_id"] for f in flows if f["resource"] in valued]
@@ -89,7 +91,7 @@ def entity_flow_rows(conn, code: str, period: Period, scenario: str, names: Name
                       CASE WHEN sum(quantity) FILTER (WHERE unit_price IS NOT NULL) > 0
                            THEN sum(quantity * unit_price) FILTER (WHERE unit_price IS NOT NULL) / sum(quantity) FILTER (WHERE unit_price IS NOT NULL)
                            ELSE avg(unit_price) END AS unit_price_avg
-               FROM v_flow_cost_by_scenario
-               WHERE scenario = %(sc)s AND flow_id = ANY(%(ids)s) AND ts >= %(s)s AND ts < %(e)s GROUP BY flow_id""",
-            {"sc": scenario, "ids": ids, "s": period.start, "e": period.end}).fetchall()}
+               FROM v_flow_cost
+               WHERE flow_id = ANY(%(ids)s) AND ts >= %(s)s AND ts < %(e)s GROUP BY flow_id""",
+            {"ids": ids, "s": period.start, "e": period.end}).fetchall()}
     return assemble_entity_flows(code, flows, costs, valued, names)

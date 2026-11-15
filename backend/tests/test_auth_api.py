@@ -373,7 +373,7 @@ def test_a_role_change_applies_to_the_very_next_request(client, admin):
     assert code(c.get(u("/admin/users")), 403) == "forbidden"
     assert patch(admin, f"/admin/users/{user['id']}", {"role": "admin"}).status_code == 200
     assert c.get(u("/admin/users")).status_code == 200
-    assert c.get(u("/auth/me")).json()["permissions"] == ["data.read", "finance.read", "finance.edit", "users.manage", "config.edit"]
+    assert c.get(u("/auth/me")).json()["permissions"] == ["data.read", "finance.read", "finance.edit", "users.manage", "config.edit", "wiki.edit"]
     assert patch(admin, f"/admin/users/{user['id']}", {"role": "viewer"}).status_code == 200
     assert code(c.get(u("/admin/users")), 403) == "forbidden"
 
@@ -398,8 +398,8 @@ def test_roles_listing(admin):
     roles = admin.get(u("/admin/roles")).json()["roles"]
     assert [r["code"] for r in roles] == ["admin", "manager", "ouvrier", "viewer"]
     assert all(set(r) == {"code", "label", "permissions"} and r["label"] for r in roles)
-    assert {r["code"]: r["permissions"] for r in roles} == {"admin": ["data.read", "finance.read", "finance.edit", "users.manage", "config.edit"],
-                                                            "manager": ["data.read", "finance.read", "finance.edit", "config.edit"],
+    assert {r["code"]: r["permissions"] for r in roles} == {"admin": ["data.read", "finance.read", "finance.edit", "users.manage", "config.edit", "wiki.edit"],
+                                                            "manager": ["data.read", "finance.read", "finance.edit", "config.edit", "wiki.edit"],
                                                             "ouvrier": ["data.read"], "viewer": ["data.read", "finance.read"]}
 
 

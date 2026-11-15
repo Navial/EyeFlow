@@ -79,3 +79,28 @@ export const resolveSchematic = (stored: boolean | null, compact: boolean): bool
 
 /** Sens effectif : le choix de la personne, sinon vertical (haut vers bas) sur un téléphone tenu droit, horizontal sinon. */
 export const resolveDirection = (stored: Direction | null, upright: boolean): Direction => stored ?? (upright ? 'DOWN' : 'RIGHT')
+
+/** Ce dont le stockage a besoin (localStorage ou, dans les tests, un dictionnaire). */
+export type KeyValue = Pick<Storage, 'getItem' | 'setItem'>
+
+/**
+ * Filtres mémorisés pour le projet `scope` (null = projet par défaut). Les préférences d'affichage (sens, animation, euros...) sont
+ * communes à tous les projets ; les éléments masqués (machines, ressources) sont propres à chaque projet : leurs codes n'ont rien à voir.
+ */
+export function loadScoped(kv: KeyValue, scope: string | null): Stored {
+  const base = parseStored(kv.getItem(KEY), kv.getItem(LEGACY_KEY))
+  if (!scope) return base
+  const own = parseStored(kv.getItem(`${KEY}:${scope}`), null)
+  return { ...base, hiddenEntities: own.hiddenEntities, hiddenResources: own.hiddenResources }
+}
+
+export function saveScoped(kv: KeyValue, scope: string | null, stored: Stored): void {
+  if (!scope) {
+    kv.setItem(KEY, JSON.stringify(stored))
+    return
+  }
+  // Autre projet : les préférences vont dans la clé commune (en gardant les éléments masqués du projet par défaut), les éléments masqués dans la clé du projet.
+  const common = parseStored(kv.getItem(KEY), kv.getItem(LEGACY_KEY))
+  kv.setItem(KEY, JSON.stringify({ ...stored, hiddenEntities: common.hiddenEntities, hiddenResources: common.hiddenResources }))
+  kv.setItem(`${KEY}:${scope}`, JSON.stringify({ hiddenEntities: stored.hiddenEntities, hiddenResources: stored.hiddenResources }))
+}

@@ -17,10 +17,36 @@ MAX_SERIES = 200
 
 
 # ----------------------------------------------------------------------------- connexion
+PROJECT_PARAM = "project"
+
+
 def get_conn(request: Request):
-    """Une connexion du pool par requête (lecture seule, autocommit)."""
+    """Une connexion du pool par requête (autocommit), réglée sur le projet demandé.
+
+    Le projet est choisi par le paramètre `?project=<code>` (absent = projet par défaut, schéma `public`) : `search_path` =
+    schéma du projet puis `public` (les comptes y sont communs), rétabli avant de rendre la connexion au pool. Projet inconnu : 404.
+    `request.state.project` = ligne de la table `project` (None pour le projet par défaut sans paramètre)."""
+    from .. import projects
+    code = request.query_params.get(PROJECT_PARAM)
     with request.app.state.pool.connection() as conn:
-        yield conn
+        project = None
+        if code:
+            project = projects.get_project(conn, code)
+            if project is None:
+                raise HTTPException(404, f"projet inconnu : '{code}'")
+        request.state.project = project
+        schema = project["schema_name"] if project else "public"
+        if schema == "public":
+            yield conn
+            return
+        conn.execute("SELECT set_config('search_path', %s, false)", (f'"{schema}", public',))
+        try:
+            yield conn
+        finally:
+            try:
+                conn.execute("RESET search_path")
+            except Exception:              # connexion cassée : le pool l'écartera, elle ne repartira pas avec ce search_path
+                conn.close()
 
 
 def get_site(conn=Depends(get_conn)) -> dict:
@@ -93,9 +119,6 @@ def granularity_param(granularity: str = Query("hour", description="hour | day |
         raise HTTPException(422, f"`granularity` doit être l'une de : {', '.join(GRANULARITIES)}")
     return granularity
 
-
-def scenario_param(scenario: str = Query("actual", description="jeu de tarifs ('actual' = facture réelle)")) -> str:
-    return scenario
 
 
 def bucket_sql(granularity: str, column: str = "m.ts") -> str:
@@ -170,7 +193,7 @@ def select_flows(conn, flows: str | None = None, entity: str | None = None, zone
         where.append("NOT f.is_loss")
     rows = conn.execute(
         f"""SELECT f.flow_id, f.code, f.name, f.from_entity, f.to_entity, f.resource_code, f.is_loss,
-                   f.measurement_mode, r.unit, r.color, r.name AS resource_name
+                   f.measurement_mode, f.usage, r.unit, r.color, r.name AS resource_name
             FROM flow f JOIN entity fe ON fe.code = f.from_entity JOIN entity te ON te.code = f.to_entity
             JOIN resource r ON r.code = f.resource_code
             WHERE {' AND '.join(where)} ORDER BY f.code""", params).fetchall()

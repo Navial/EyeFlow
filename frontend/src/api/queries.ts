@@ -1,7 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useLocalizer } from '../i18n'
-import { getJson, patchJson, postJson } from './client'
-import type { CostBillResponse, CostCompareResponse, CostEntityResponse, EditableModel, SaveResult } from './types'
+import { getJson, patchJson, postJson, putJson } from './client'
+import type { CostBillResponse, CostEntityResponse, EditableModel, Project, ProjectCreateBody, SaveResult } from './types'
 import type { BalanceResponse, BillResponse, EntityFlowsResponse, GraphResponse, Resource, SeriesResponse, SiteInfo, TreeNodeDto } from './types'
 import { toApiTime } from '../lib/time'
 
@@ -127,7 +127,7 @@ export function useEditable(enabled: boolean) {
   })
 }
 
-export type SaveKind = 'resources' | 'zones' | 'entities'
+export type SaveKind = 'resources' | 'zones' | 'entities' | 'flows'
 export interface SaveRequest { kind: SaveKind; code: string | null; body: Record<string, unknown> }
 
 /** Création (code nul : le code est dans le corps) ou modification. Tout est relu ensuite : arbre, ressources, diagramme. */
@@ -142,22 +142,22 @@ export function useSaveConfig() {
   })
 }
 
+export interface OrderRequest { kind: 'resources' | 'groups' | 'zones' | 'entities'; parent?: string; codes: string[] }
+
+/** Nouvel ordre d'affichage de frères (glisser-déposer) : écrit dans le fichier d'usine, donc le même pour tout le monde. */
+export function useReorder() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (r: OrderRequest) => putJson<SaveResult>('/order', r),
+    onSuccess: () => qc.invalidateQueries(),
+  })
+}
+
 /** Facture réelle (scénario `actual`) par ressource et par période de `granularity` ; dates locales, `to` exclu. */
 export function useCostBill(from: string, to: string, granularity: string, enabled: boolean) {
   return useQuery({
     queryKey: ['costs', 'bill', from, to, granularity],
     queryFn: ({ signal }) => getJson<CostBillResponse>('/costs/bill', { from, to, granularity, group_by: 'resource' }, signal),
-    enabled: enabled && from !== '',
-    placeholderData: keepPreviousData,
-    staleTime: 30_000,
-  })
-}
-
-/** La même consommation facturée avec chaque contrat (scénario de tarifs) ; le premier est la référence. */
-export function useCostCompare(from: string, to: string, granularity: string, enabled: boolean) {
-  return useQuery({
-    queryKey: ['costs', 'compare', from, to, granularity],
-    queryFn: ({ signal }) => getJson<CostCompareResponse>('/costs/compare', { from, to, granularity }, signal),
     enabled: enabled && from !== '',
     placeholderData: keepPreviousData,
     staleTime: 30_000,
@@ -174,5 +174,24 @@ export function useCostByEntity(from: string, to: string, enabled: boolean) {
     enabled: enabled && from !== '',
     placeholderData: keepPreviousData,
     staleTime: 30_000,
+  })
+}
+
+/** Projets (usines). Liste commune à tous les projets : sa clé ne dépend pas du projet affiché (voir `queryKeyHashFn` dans main.tsx). */
+export function useProjects(enabled = true) {
+  return useQuery({
+    queryKey: ['projects'],
+    queryFn: ({ signal }) => getJson<Project[]>('/projects', undefined, signal),
+    enabled,
+    staleTime: MINUTE,
+  })
+}
+
+/** Crée un projet (vide, ou avec ressources / machines reprises d'un autre) ; renvoie le projet créé. */
+export function useCreateProject() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (body: ProjectCreateBody) => postJson<Project>('/projects', body),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['projects'] }),
   })
 }

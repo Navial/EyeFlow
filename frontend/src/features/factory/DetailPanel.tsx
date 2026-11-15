@@ -1,21 +1,23 @@
-import { useMemo, type ReactNode, Fragment } from 'react'
+import { useMemo, type ReactNode } from 'react'
 import { useBalance } from '../../api/queries'
 import type { BalanceLine, GraphResponse, Resource, SiteInfo } from '../../api/types'
 import { Pencil, X } from 'lucide-react'
 import { useAuth } from '../../auth/AuthContext'
 import { canEditConfig } from '../../auth/model'
 import { Icon } from '../../components/Icon'
-import { translateOptional, useT, type TKey } from '../../i18n'
+import { useLang, useT, type TKey } from '../../i18n'
 import { fmtGain, fmtMoney, fmtNumber, fmtQty, fmtUnitPrice, prettyUnit } from '../../lib/format'
 import { resourceIcon } from '../../lib/icons'
 import { useIconColor } from '../../state/theme'
 import { addDays, fmtHourRange, localDate } from '../../lib/time'
 import { useEditor, type EditTarget } from '../edit/EditContext'
-import { MONEY_EPS, type DisplayEdge, type Structure } from './model'
+import { MONEY_EPS, nodeRoles, type DisplayEdge, type Structure } from './model'
 import { periodLabel } from './CostStrip'
-import { isSelectableKind } from '../layers/buildSankey'
-import { kindLabel, NodeIcon } from './nodes'
+import { Markdown } from '../../components/Markdown'
+import { NodeIcon } from './nodes'
 import { ConsistencySection } from '../refills/Consistency'
+import { useEquipmentDoc } from '../docs/hooks'
+import { docsHref, equipmentExcerpt } from '../docs/model'
 
 /** Mode de mesure d'un flux -> libellé (« estimated » existe dans la configuration ; un mélange de modes = « mixed »). */
 const MODE_KEY: Record<string, TKey> = {
@@ -33,6 +35,25 @@ interface Props {
   onClose: () => void
   onOpenLayers: (target: LayersTarget) => void
   onToggleGroup: (groupId: string) => void
+}
+
+/**
+ * Description de l'équipement : le début de sa fiche dans la documentation, avec un lien vers la page entière. Tant qu'aucune fiche n'existe,
+ * on montre la description du fichier d'usine (elle devient une fiche au prochain démarrage du serveur ou à la première modification).
+ */
+function EquipmentDocSection({ code, legacy }: { code: string; legacy: string | null | undefined }) {
+  const t = useT()
+  const { lang } = useLang()
+  const doc = useEquipmentDoc(code, lang).data?.page ?? null
+  const excerpt = useMemo(() => (doc ? equipmentExcerpt(doc.body) : null), [doc])
+  if (!doc) return legacy ? <section className="panel-sec"><h3>{t('panel.documentation')}</h3><Markdown text={legacy} /></section> : null
+  return (
+    <section className="panel-sec">
+      <h3>{t('panel.documentation')}</h3>
+      {excerpt && excerpt.text && <Markdown text={excerpt.text} />}
+      <a className="panel-doclink" href={docsHref(doc.id, lang)}>{t(excerpt?.more ? 'panel.docMore' : 'panel.docOpen')}</a>
+    </section>
+  )
 }
 
 interface Fmt { resources: ReadonlyMap<string, Resource>; currency: string }
@@ -117,7 +138,7 @@ function Totals({ title, lines, fmt }: { title: string; lines: (BalanceLine & { 
 
 function Balance({ site, entity, graph, nameOf, fmt }: { site: SiteInfo; entity: string; graph: GraphResponse; nameOf: (r: string) => string; fmt: Fmt }) {
   const t = useT()
-  const ref = Date.parse(graph.at)
+  const ref = graph.at ? Date.parse(graph.at) : Date.now()
   const day = localDate(ref, site.timezone)
   const q = useBalance(entity, addDays(day, -6), addDays(day, 1))
   if (q.isLoading) return <p className="muted">{t('panel.balance.loading')}</p>
@@ -133,20 +154,6 @@ function Balance({ site, entity, graph, nameOf, fmt }: { site: SiteInfo; entity:
       {b.inputs.length + b.outputs.length + b.losses.length === 0 && <p className="muted">{t('panel.balance.none')}</p>}
     </section>
   )
-}
-
-/** Valeur d'une caractéristique de la configuration : nombre dans la langue courante, code de ressource -> nom traduit. */
-function attrValue(v: string | number, resources: ReadonlyMap<string, Resource>): string {
-  if (typeof v === 'number') return fmtNumber(v)
-  return resources.get(v)?.name ?? v
-}
-
-/** Nom d'une caractéristique (clé de la configuration) : `attr.<clé>` traduit, sinon la clé lisible (« puissance kw »). */
-function attrLabel(key: string): string {
-  const text = translateOptional(`attr.${key}`)
-  if (text) return text
-  const plain = key.replace(/_/g, ' ')
-  return plain.charAt(0).toUpperCase() + plain.slice(1)
 }
 
 /** Où mène « historique en couches » : la vue par machine pour une machine, sinon la vue par ressource. */
@@ -166,6 +173,7 @@ export function DetailPanel({ site, graph, selection, structure, edges, onClose,
     return structure.nodes.get(id.slice(2))?.name ?? id
   }
 
+  const roles = useMemo(() => (graph ? nodeRoles(graph) : null), [graph])
   const content = useMemo(() => {
     if (!selection || !graph || !structure) return null
     if (selection.type === 'edge') {
@@ -186,7 +194,7 @@ export function DetailPanel({ site, graph, selection, structure, edges, onClose,
 
   const biggestResource = (rows: DisplayEdge[]) => [...rows].sort((a, b) => (b.quantity ?? 0) - (a.quantity ?? 0))[0]?.resource
 
-  let title = '', subtitle = '', icon: Parameters<typeof NodeIcon>[0]['kind'] = 'machine'
+  let title = '', subtitle = '', icon: Parameters<typeof NodeIcon>[0]['kind'] = 'entity'
   let iconName: string | null | undefined
   let body: ReactNode = null
   let openResource: string | undefined
@@ -200,7 +208,7 @@ export function DetailPanel({ site, graph, selection, structure, edges, onClose,
     const earned = e.cost !== null && e.cost < -MONEY_EPS
     title = nameOf(e.resource)
     subtitle = `${labelOfNode(e.source)} → ${labelOfNode(e.target)}`
-    icon = 'distribution'
+    icon = 'entity'
     openResource = e.resource
     edit = { type: 'resource', code: e.resource }
     body = (
@@ -213,7 +221,7 @@ export function DetailPanel({ site, graph, selection, structure, edges, onClose,
           {e.gain !== null && e.gain >= MONEY_EPS && !earned && (
             <p className="gain">{t('panel.gain.edge', { value: fmtGain(e.gain, fmt.currency) })}</p>
           )}
-          <p className="muted">{fmtHourRange(Date.parse(graph.at), site.timezone)}</p>
+          {graph.at && <p className="muted">{fmtHourRange(Date.parse(graph.at), site.timezone)}</p>}
           <dl className="kv">
             {edgeInfo?.description && (<><dt>{t('panel.description')}</dt><dd>{edgeInfo.description}</dd></>)}
             {e.valued && e.count === 1 && edgePrice && (<><dt>{t('panel.price')}</dt><dd>{fmtUnitPrice(edgePrice.unit_price, fmt.currency, e.unit)}{edgePrice.price_period ? `, ${periodLabel(edgePrice.price_period)}` : ''}</dd></>)}
@@ -248,23 +256,22 @@ export function DetailPanel({ site, graph, selection, structure, edges, onClose,
     const n = content.node
     title = n.name
     const zone = graph.zones.find((z) => z.code === n.zone)
-    subtitle = zone ? t('panel.inZone', { kind: kindLabel(n.kind), zone: zone.name }) : kindLabel(n.kind)
-    icon = n.kind
+    subtitle = zone ? t('panel.inZone', { zone: zone.name }) : ''
+    icon = 'entity'
     iconName = n.display?.icon
     const inflow = content.related.filter((e) => e.target === content.id)
     const outflow = content.related.filter((e) => e.source === content.id)
     openResource = biggestResource(inflow.length ? inflow : outflow)
-    // Une machine (ou un stock, un tableau) ouvre la vue « par machine » centrée sur elle ; sources et sorties gardent la vue par ressource.
-    if (isSelectableKind(n.kind)) openEntity = n.code
+    // Tout équipement ouvre la vue « par machine » centrée sur lui.
+    openEntity = n.code
     edit = { type: 'entity', code: n.code }
     const storage = n.storage?.[0]
-    const attrs = Object.entries(n.attributes ?? {}).filter(([, v]) => typeof v === 'string' || typeof v === 'number')
     // Revenu reçu : entrées au coût négatif (le réseau qui rachète le surplus solaire injecté).
     const revenue = -inflow.filter((e) => e.valued && e.cost !== null && e.cost < 0).reduce((s, e) => s + (e.cost ?? 0), 0)
     body = (
       <>
-        <p className="muted">{fmtHourRange(Date.parse(graph.at), site.timezone)}</p>
-        {n.kind === 'source' && <GainSection rows={outflow} nameOf={nameOf} labelOf={labelOfNode} fmt={fmt} />}
+        {graph.at && <p className="muted">{fmtHourRange(Date.parse(graph.at), site.timezone)}</p>}
+        {roles?.isOrigin(n.code) && <GainSection rows={outflow} nameOf={nameOf} labelOf={labelOfNode} fmt={fmt} />}
         {revenue >= MONEY_EPS && (
           <section className="panel-sec gain-sec">
             <h3>{t('panel.revenue.title')}</h3>
@@ -272,6 +279,7 @@ export function DetailPanel({ site, graph, selection, structure, edges, onClose,
             <p className="muted">{t('panel.revenue.hint')}</p>
           </section>
         )}
+        <EquipmentDocSection code={n.code} legacy={n.description} />
         <FlowList title={t('io.input')} rows={inflow} nameOf={nameOf} fmt={fmt} />
         <FlowList title={t('io.output')} rows={outflow.filter((e) => !e.isLoss)} nameOf={nameOf} fmt={fmt} />
         <FlowList title={t('io.losses')} rows={outflow.filter((e) => e.isLoss)} nameOf={nameOf} fmt={fmt} />
@@ -284,12 +292,6 @@ export function DetailPanel({ site, graph, selection, structure, edges, onClose,
         )}
         {storage?.measured && <ConsistencySection entity={content.code} unit={resources.get(storage.resource)?.unit ?? ''} />}
         <Balance site={site} entity={content.code} graph={graph} nameOf={nameOf} fmt={fmt} />
-        {attrs.length > 0 && (
-          <section className="panel-sec">
-            <h3>{t('panel.attributes')}</h3>
-            <dl className="kv">{attrs.map(([k, v]) => (<Fragment key={k}><dt>{attrLabel(k)}</dt><dd>{attrValue(v as string | number, resources)}</dd></Fragment>))}</dl>
-          </section>
-        )}
       </>
     )
   }

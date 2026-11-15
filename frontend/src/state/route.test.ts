@@ -10,6 +10,12 @@ describe('routage par ancre', () => {
   it('#/couts est reconnu', () => {
     expect(parseRoute('#/couts').name).toBe('couts')
   })
+  it('#/docs est reconnu, avec ses paramètres', () => {
+    const r = parseRoute('#/docs?page=3&lang=fr')
+    expect(r.name).toBe('docs')
+    expect(r.params.get('page')).toBe('3')
+    expect(r.params.get('lang')).toBe('fr')
+  })
   it('#/admin est reconnu', () => {
     expect(parseRoute('#/admin').name).toBe('admin')
     expect(parseRoute('#admin').name).toBe('admin')

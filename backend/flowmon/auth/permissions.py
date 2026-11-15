@@ -6,8 +6,9 @@ ni l'interface (qui lit `permissions` dans GET /auth/me et GET /admin/roles).
 
 `data.read` : tous les rôles ; `finance.read` (euros, tarifs, prix du marché, écran Coûts) : tous SAUF ouvrier ;
 `finance.edit` (saisir le prix d'un plein de mazout) : admin et manager ;
-`users.manage` : admin ; `config.edit` (ajouter / modifier zones, ressources et machines depuis l'interface, et lire le
-contenu complet de la configuration) : admin et manager.
+`users.manage` : admin ; `config.edit` (ajouter / modifier zones, ressources et équipements depuis l'interface, et lire le
+contenu complet de la configuration) : admin et manager ;
+`wiki.edit` (écrire, traduire et supprimer des pages de documentation ; les lire ne demande que `data.read`) : admin et manager.
 """
 from __future__ import annotations
 
@@ -17,7 +18,8 @@ PERMISSIONS: dict[str, str] = {
     "finance.read": "View costs: amounts in euros, tariffs, market prices and the Costs screen",
     "finance.edit": "Enter the price paid for a delivery (e.g. heating oil refill)",
     "users.manage": "Manage user accounts and roles",
-    "config.edit": "Add and edit zones, resources and machines (written to the factory file)",
+    "config.edit": "Add and edit zones, resources and equipment (written to the factory file)",
+    "wiki.edit": "Write and translate documentation pages (reading needs only data.read)",
 }
 
 # Ordre = ordre d'affichage. Les codes sont ceux de la table `role` (db/migrations/002_auth.sql).
@@ -25,8 +27,8 @@ ROLES: tuple[str, ...] = ("admin", "manager", "ouvrier", "viewer")
 DEFAULT_ROLE = "viewer"
 
 ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
-    "admin": frozenset({"data.read", "finance.read", "finance.edit", "users.manage", "config.edit"}),
-    "manager": frozenset({"data.read", "finance.read", "finance.edit", "config.edit"}),
+    "admin": frozenset({"data.read", "finance.read", "finance.edit", "users.manage", "config.edit", "wiki.edit"}),
+    "manager": frozenset({"data.read", "finance.read", "finance.edit", "config.edit", "wiki.edit"}),
     "ouvrier": frozenset({"data.read"}),
     "viewer": frozenset({"data.read", "finance.read"}),
 }

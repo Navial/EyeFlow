@@ -1,8 +1,8 @@
 # =====================================================================
 # Fixolite — Configuration d'une usine FICTIVE (démo / POC)
 #
-# Ce fichier décrit TOUTE l'usine. Ajouter une machine = ajouter une entrée
-# dans `entities` et ses flèches dans `flows`. Retirer une machine = la
+# Ce fichier décrit TOUTE l'usine. Ajouter un équipement = ajouter une entrée
+# dans `entities` et ses flèches dans `flows`. Retirer un équipement = le
 # retirer ici (le loader la désactive, l'historique est conservé).
 # Une autre usine = un autre fichier de ce type, sans toucher au code.
 #
@@ -58,73 +58,78 @@ price_series:
 
 # ---------------------------------------------------------------------
 # Zones : hiérarchie utilisée pour les niveaux de zoom
-# (usine > zone > machine). `exterieur` = hors du périmètre de l'usine.
+# (usine > zone > équipement). `exterieur_in` / `exterieur_out` = hors du périmètre de l'usine (voir `boundary`).
 # ---------------------------------------------------------------------
 zones:
-  - { code: exterieur,  name: { en: "Outside (suppliers, environment)", fr: "Extérieur (fournisseurs, environnement)", it: "Esterno (fornitori, ambiente)" } }
+  # Frontière de l'usine : `boundary: in` = extérieur d'où l'on reçoit (réseau, fournisseurs ; reçoit aussi l'injection du surplus solaire) ;
+  # `boundary: out` = extérieur où l'on envoie (pertes, rejets, expédition). Sans `boundary` : zone intérieure.
+  - { code: exterieur_in,  boundary: in,  name: { en: "Outside: Input", fr: "Extérieur : Input", it: "Esterno: Input" } }
+  - { code: exterieur_out, boundary: out, name: { en: "Outside: Output", fr: "Extérieur : Output", it: "Esterno: Output" } }
   - { code: usine,      name: { en: "Demo plant", fr: "Usine démo", it: "Stabilimento demo" } }
   - { code: energie,    name: { en: "Energy", fr: "Énergie", it: "Energia" },    parent: usine }
   - { code: utilites,   name: { en: "Utilities", fr: "Utilités", it: "Servizi ausiliari" },   parent: usine }
   - { code: production, name: { en: "Production", fr: "Production", it: "Produzione" }, parent: usine }
+  - { code: exterieur_rentrant, name: { fr: "Extérieur (rentrant)" } }
 
 # ---------------------------------------------------------------------
-# Entités (nœuds du diagramme)
-#   kind : source | machine | distribution | sink
-#   attributes : métadonnées libres (exemples ci-dessous)
-#   display    : aide optionnelle au dessin : icon (pictogramme, ex. { icon: flame }) ; le diagramme se place
-#                automatiquement. Sans icon, l'interface en choisit un d'après le kind.
+# Équipements (nœuds du diagramme) : réseau, chaudière, cuve, sortie... Il n'y a pas de « rôle » (source, chaudière...) :
+# la nature d'un équipement se lit dans ses flux. Pas de type ni de caractéristiques libres : ce qui compte est dans
+# `description` et dans `usage` / `max` des flux.
+#   display : aide optionnelle au dessin : icon (pictogramme, ex. { icon: flame }) ; le diagramme se place automatiquement.
 # ---------------------------------------------------------------------
 entities:
   # --- Sources (producteurs / fournisseurs) ---
-  - { code: reseau_elec,     name: { en: "Electrical grid", fr: "Réseau électrique", it: "Rete elettrica" }, kind: source, type: reseau_electrique, zone: exterieur, display: { icon: plug-zap },
+  - { code: reseau_elec,     name: { en: "Electrical grid", fr: "Réseau électrique", it: "Rete elettrica" }, zone: exterieur_in, display: { icon: plug-zap },
       description: "Soutirage ET injection du surplus solaire" }
-  - { code: eau_ville,       name: { en: "Mains water", fr: "Eau de ville", it: "Acqua di rete" },      kind: source, type: eau,       zone: exterieur, display: { icon: building-2 } }
-  - { code: eau_pluie,       name: { en: "Rainwater", fr: "Eau de pluie", it: "Acqua piovana" },      kind: source, type: eau,       zone: exterieur, display: { icon: cloud-rain } }
+  - { code: eau_ville,       name: { en: "Mains water", fr: "Eau de ville", it: "Acqua di rete" },      zone: exterieur_in, display: { icon: building-2 } }
+  - { code: eau_pluie,       name: { en: "Rainwater", fr: "Eau de pluie", it: "Acqua piovana" },      zone: exterieur_in, display: { icon: cloud-rain } }
   # Citerne : un capteur de niveau (relevés) ET un débitmètre de sortie, dont on recoupe les valeurs. Un plein est
   # détecté quand le niveau monte ; son prix est alors demandé (écran Administration et fenêtre orange de la vue Usine).
-  # refill_min (facultatif) : hausse minimale en une heure pour parler de plein (défaut : 3 % de la capacité).
-  - { code: citerne_mazout,  name: { en: "Heating oil tank", fr: "Citerne mazout", it: "Cisterna olio combustibile" },    kind: storage, type: citerne, zone: energie, display: { icon: barrel },
-      attributes: { capacity: 10000, initial_level: 5000 },
-      description: "Capteur de niveau intégré + débitmètre de sortie (recoupés pour vérifier la cohérence)" }
-  - { code: fournisseur_mazout, name: { en: "Heating oil supplier", fr: "Fournisseur de mazout", it: "Fornitore di olio combustibile" }, kind: source, type: combustible, zone: exterieur, display: { icon: truck } }
-  - { code: fournisseur_pse, name: { en: "Polystyrene supplier", fr: "Fournisseur de polystyrène", it: "Fornitore di polistirene" }, kind: source, type: matiere_premiere, zone: exterieur, display: { icon: truck },
+  # Un plein est une hausse de niveau d'au moins 3 % de la capacité en une heure (valeur fixe).
+  - { code: citerne_mazout,  name: { en: "Heating oil tank", fr: "Citerne mazout", it: "Cisterna olio combustibile" },    zone: energie, display: { icon: barrel },
+      description: "Capacité 10 000 L (voir l'entrée « stockage » ci-dessous). Capteur de niveau intégré + débitmètre de sortie (recoupés pour vérifier la cohérence)" }
+  - { code: fournisseur_mazout, name: { en: "Heating oil supplier", fr: "Fournisseur de mazout", it: "Fornitore di olio combustibile" }, zone: exterieur_in, display: { icon: truck } }
+  - { code: fournisseur_pse, name: { en: "Polystyrene supplier", fr: "Fournisseur de polystyrène", it: "Fornitore di polistirene" }, zone: exterieur_in, display: { icon: truck },
       description: "Billes de polystyrène expansible (matière première)" }
-  - { code: panneau_solaire, name: { en: "Solar panels", fr: "Panneaux solaires", it: "Pannelli solari" }, kind: source, type: photovoltaique, zone: energie, display: { icon: sun },
-      attributes: { puissance_crete_kwc: 99 } }
+  - { code: panneau_solaire, name: { en: "Solar panels", fr: "Panneaux solaires", it: "Pannelli solari" }, zone: energie, display: { icon: sun },
+      description: "Puissance crête : 99 kWc" }
 
   # --- Distribution ---
-  - { code: tableau_elec,    name: { en: "Main switchboard", fr: "Tableau électrique général", it: "Quadro elettrico generale" }, kind: distribution, type: tableau_electrique, zone: energie, display: { icon: circuit-board } }
+  - { code: tableau_elec,    name: { en: "Main switchboard", fr: "Tableau électrique général", it: "Quadro elettrico generale" }, zone: energie, display: { icon: circuit-board } }
 
   # --- Machines : utilités ---
-  - { code: chaudiere,   name: { en: "Boiler", fr: "Chaudière", it: "Caldaia" },   kind: machine, type: chaudiere,   zone: utilites, display: { icon: flame },
-      attributes: { puissance_kw: 400, combustible: mazout } }
-  - { code: compresseur, name: { en: "Compressor", fr: "Compresseur", it: "Compressore" }, kind: machine, type: compresseur, zone: utilites, display: { icon: gauge },
-      attributes: { puissance_kw: 37 } }
-  - { code: adoucisseur, name: { en: "Water softener", fr: "Adoucisseur", it: "Addolcitore" }, kind: machine, type: adoucisseur, zone: utilites, display: { icon: flask-conical } }
-  - { code: osmoseur,    name: { en: "Reverse-osmosis unit", fr: "Osmoseur", it: "Unità a osmosi inversa" },    kind: machine, type: osmoseur,    zone: utilites, display: { icon: filter } }
+  - { code: chaudiere,   name: { en: "Boiler", fr: "Chaudière", it: "Caldaia" },   zone: utilites, display: { icon: flame },
+      description: "Puissance : 400 kW, combustible : mazout" }
+  - { code: compresseur, name: { en: "Compressor", fr: "Compresseur", it: "Compressore" }, zone: utilites, display: { icon: gauge },
+      description: "Puissance : 37 kW" }
+  - { code: osmoseur,    name: { en: "Reverse-osmosis unit", fr: "Osmoseur", it: "Unità a osmosi inversa" },    zone: utilites, display: { icon: filter } }
+  - { code: adoucisseur, name: { en: "Water softener", fr: "Adoucisseur", it: "Addolcitore" }, zone: utilites, display: { icon: flask-conical } }
 
   # --- Machines : production ---
-  - { code: premousseur, name: { en: "Pre-expander", fr: "Prémousseur", it: "Preespansore" }, kind: machine, type: premousseur, zone: production, display: { icon: expand },
+  - { code: premousseur, name: { en: "Pre-expander", fr: "Prémousseur", it: "Preespansore" }, zone: production, display: { icon: expand },
       description: "Pré-expansion des billes (vapeur, électricité, air comprimé) avant stockage en silos" }
-  - { code: formeuse,    name: { en: "Moulding machine", fr: "Formeuse", it: "Stampatrice" },    kind: machine, type: formeuse,    zone: production, display: { icon: stamp } }
-  - { code: radiateur,   name: { en: "Radiator", fr: "Radiateur", it: "Radiatore" },   kind: machine, type: echangeur,   zone: production, display: { icon: heater },
+  - { code: formeuse,    name: { en: "Moulding machine", fr: "Formeuse", it: "Stampatrice" },    zone: production, display: { icon: stamp } }
+  - { code: radiateur,   name: { en: "Radiator", fr: "Radiateur", it: "Radiatore" },   zone: production, display: { icon: heater },
       description: "Circuit d'eau douce en échange avec la formeuse" }
-  - { code: silo_pse,    name: { en: "Storage silos", fr: "Silos de stockage", it: "Silos di stoccaggio" }, kind: storage, type: silo, zone: production, display: { icon: cylinder },
-      description: "Billes pré-expansées en attente des formeuses (pas de flux tendu)",
-      attributes: { capacity: 8000, initial_level: 3000 } }          # kg
+  - { code: silo_pse,    name: { en: "Storage silos", fr: "Silos de stockage", it: "Silos di stoccaggio" }, zone: production, display: { icon: cylinder },
+      description: "Billes pré-expansées en attente des formeuses (pas de flux tendu). Capacité 8 000 kg." }
 
   # --- Sorties du système (pertes) ---
-  - { code: egout,          name: { en: "Sewer (wastewater)", fr: "Égout (eau sale)", it: "Fognatura (acque reflue)" },     kind: sink, type: rejet, zone: exterieur, display: { icon: waves } }
-  - { code: pertes_chaleur, name: { en: "Heat losses", fr: "Pertes de chaleur", it: "Perdite di calore" },    kind: sink, type: perte, zone: exterieur, display: { icon: thermometer-sun } }
-  - { code: fuites_air,     name: { en: "Compressed-air leaks", fr: "Fuites d'air comprimé", it: "Perdite di aria compressa" }, kind: sink, type: perte, zone: exterieur, display: { icon: wind } }
-  - { code: dechets_matiere, name: { en: "Material waste", fr: "Déchets de matière", it: "Scarti di materiale" },  kind: sink, type: perte, zone: exterieur, display: { icon: trash-2 },
+  - { code: egout,          name: { en: "Sewer (wastewater)", fr: "Égout (eau sale)", it: "Fognatura (acque reflue)" },     zone: exterieur_out, display: { icon: waves } }
+  - { code: pertes_chaleur, name: { en: "Heat losses", fr: "Pertes de chaleur", it: "Perdite di calore" },    zone: exterieur_out, display: { icon: thermometer-sun } }
+  - { code: fuites_air,     name: { en: "Compressed-air leaks", fr: "Fuites d'air comprimé", it: "Perdite di aria compressa" }, zone: exterieur_out, display: { icon: wind } }
+  - { code: dechets_matiere, name: { en: "Material waste", fr: "Déchets de matière", it: "Scarti di materiale" },  zone: exterieur_out, display: { icon: trash-2 },
       description: "Rebuts et chutes de polystyrène" }
-  - { code: expedition,     name: { en: "Shipping", fr: "Expédition", it: "Spedizione" },           kind: sink, type: livraison, zone: exterieur, display: { icon: package-check },
+  - { code: expedition,     name: { en: "Shipping", fr: "Expédition", it: "Spedizione" },           zone: exterieur_out, display: { icon: package-check },
       description: "Pièces moulées livrées : sortie utile, pas une perte" }
 
 # ---------------------------------------------------------------------
 # Flux (flèches). Un flux = une direction + une ressource.
-#   loss: true            -> perte (la destination doit être un `sink`)
+#   loss: true            -> perte (Output (perte) : le flux sort du système)
+#   usage: consumption (défaut) | transit | storage : comment l'équipement de DESTINATION utilise ce flux (son Input) :
+#                           consommé / traverse sans être consommé (tableau, circuit d'eau) / alimente un stock
+#   max:                  consommation maximale par heure (consumption) ou capacité du stock (storage), dans l'unité de la ressource
+#                           (une seule capacité par stock, même si plusieurs entrées sont en `storage`)
 #   mode: measured (défaut) | estimated | computed (déduit d'un bilan)
 #   code: optionnel ; par défaut  <from>><to>:<resource>
 #         (à renseigner quand un tarif ou un capteur doit le référencer)
@@ -132,16 +137,17 @@ entities:
 # ---------------------------------------------------------------------
 flows:
   # --- Électricité ---
-  - { from: panneau_solaire, to: tableau_elec, resource: elec, description: { en: "Solar self-consumption", fr: "Autoconsommation solaire", it: "Autoconsumo solare" } }
+  - { from: panneau_solaire, to: tableau_elec, resource: elec, usage: transit, description: { en: "Solar self-consumption", fr: "Autoconsommation solaire", it: "Autoconsumo solare" } }
   - { from: panneau_solaire, to: reseau_elec,  resource: elec, code: injection_pv,
       description: { en: "Solar surplus fed into the grid", fr: "Injection du surplus solaire sur le réseau", it: "Immissione del surplus solare in rete" } }
   - from: reseau_elec
     to: tableau_elec
     resource: elec
+    usage: transit
     description: { en: "Draw from the grid", fr: "Soutirage sur le réseau", it: "Prelievo dalla rete" }
     sensor: { code: cpt_reseau, protocol: modbus, model: "Compteur triphasé Modbus (exemple)",
               status: planned, connection: { host: "192.168.1.50", port: 502, unit_id: 1 } }
-  - { from: tableau_elec, to: compresseur, resource: elec }
+  - { from: tableau_elec, to: compresseur, resource: elec, max: 37 }
   - { from: tableau_elec, to: chaudiere,   resource: elec, description: { en: "Burner, pumps", fr: "Brûleur, pompes", it: "Bruciatore, pompe" } }       # HYPOTHÈSE
   - { from: tableau_elec, to: osmoseur,    resource: elec, description: { en: "High-pressure pump", fr: "Pompe haute pression", it: "Pompa ad alta pressione" } }  # HYPOTHÈSE
   - { from: tableau_elec, to: premousseur, resource: elec }
@@ -153,10 +159,13 @@ flows:
     to: citerne_mazout
     resource: mazout
     mode: computed
+    usage: storage
+    max: 10000
     description: { en: "Fuel deliveries (deduced from the tank level)", fr: "Livraisons de mazout (déduites du niveau de la citerne)", it: "Consegne di olio combustibile (dedotte dal livello della cisterna)" }
   - from: citerne_mazout
     to: chaudiere
     resource: mazout
+    max: 15
     sensor: { code: debitmetre_mazout, protocol: pulse, model: "Débitmètre mazout à impulsions (exemple)",
               status: planned }
   - { from: chaudiere, to: formeuse,    resource: vapeur }
@@ -168,7 +177,7 @@ flows:
 
   # --- Polystyrène : matière première -> pré-expansion -> silos -> expansion finale (formeuses) ---
   - { from: fournisseur_pse, to: premousseur, resource: polystyrene, description: { en: "Raw beads", fr: "Billes brutes", it: "Perle grezze" } }
-  - { from: premousseur, to: silo_pse, resource: polystyrene_preexpanse, description: { en: "Pre-expanded beads sent to storage", fr: "Billes pré-expansées stockées", it: "Perle preespanse inviate allo stoccaggio" } }
+  - { from: premousseur, to: silo_pse, resource: polystyrene_preexpanse, usage: storage, max: 8000, description: { en: "Pre-expanded beads sent to storage", fr: "Billes pré-expansées stockées", it: "Perle preespanse inviate allo stoccaggio" } }
   - { from: silo_pse, to: formeuse, resource: polystyrene_preexpanse,
       description: { en: "Feeding the moulding machines (the stock decouples the two machines)", fr: "Alimentation des formeuses (le stock découple les deux machines)", it: "Alimentazione delle stampatrici (lo stock rende indipendenti le due macchine)" } }
   - { from: formeuse, to: expedition, resource: produit_fini, description: { en: "Moulded parts", fr: "Pièces moulées", it: "Pezzi stampati" } }
@@ -184,8 +193,8 @@ flows:
     sensor: { code: cpt_eau_osmosee, protocol: mbus, model: "Compteur d'eau M-Bus (exemple)", status: planned }
 
   # --- Circuit quasi fermé radiateur <-> formeuse : DEUX flux, un par sens ---
-  - { from: radiateur, to: formeuse,  resource: eau_douce, description: { en: "Supply", fr: "Aller", it: "Mandata" } }
-  - { from: formeuse,  to: radiateur, resource: eau_douce, description: { en: "Return", fr: "Retour", it: "Ritorno" } }
+  - { from: radiateur, to: formeuse,  resource: eau_douce, usage: transit, description: { en: "Supply", fr: "Aller", it: "Mandata" } }
+  - { from: formeuse,  to: radiateur, resource: eau_douce, usage: transit, description: { en: "Return", fr: "Retour", it: "Ritorno" } }
 
   # --- Pertes ---
   - { from: adoucisseur, to: egout, resource: eau_sale, loss: true, description: { en: "Regeneration", fr: "Régénération", it: "Rigenerazione" } }
@@ -221,8 +230,9 @@ conversions:
 #   Plages horaires en heures LOCALES (fin exclue), jours ISO 1 = lundi.
 #   Tarif INDEXÉ : `series` au lieu de `periods` ; prix = prix de la série x multiplier + adder
 #   (l'ajout couvre marge du fournisseur, réseau, taxes).
-#   `scenario` (défaut `actual` = facture réelle) : jeu de tarifs alternatif pour comparer des
-#   contrats sur la même consommation ; il remplace les tarifs `actual` de même portée.
+#   Les prix peuvent aussi se créer dans l'application (écran Prix) ; changer un prix ici =
+#   ajouter un tarif avec un nouveau `valid_from` (le passé n'est jamais réécrit).
+#   Codes réservés : `app_*`, `plein_*`, `achat_*`. `scenario:` n'existe plus (tarif ignoré).
 #   valid_from / valid_to : minuit dans le fuseau du site.
 # ---------------------------------------------------------------------
 tariffs:
@@ -294,12 +304,3 @@ tariffs:
     periods:
       - { name: unique, hours: [0, 24], unit_price: 1.6500 }     # €/kg, valeur fictive
 
-  # SCÉNARIO « contrat_dynamique » : même consommation, électricité du réseau facturée au prix
-  # horaire du marché. Ne remplace que ce tarif ; les autres prix restent ceux du scénario `actual`.
-  - code: elec_dynamique
-    scenario: contrat_dynamique
-    resource: elec
-    series: spot_be
-    multiplier: 1.0
-    adder: 0.13                        # €/kWh : marge, réseau, taxes (valeur fictive)
-    valid_from: 2026-01-01

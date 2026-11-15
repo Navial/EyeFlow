@@ -79,7 +79,7 @@ def j(client, url, status=200):
 def test_health_and_site(client):
     assert j(client, "/health")["status"] == "ok"
     site = j(client, "/site")
-    assert site["counts"] == {"entities": 21, "flows": 34, "zones": 5, "resources": 12}
+    assert site["counts"] == {"entities": 21, "flows": 34, "zones": 6, "resources": 12}
     assert site["measurements"]["current_hour"] == "2026-10-25T23:00:00+01:00"
     assert site["measurements"]["end_exclusive"] == "2026-10-26T00:00:00+01:00"
     assert site["prices"][0]["series"] == "spot_be"
@@ -108,7 +108,7 @@ def test_tree_contains_every_entity_once_in_its_zone(client):
 
 
 def test_entities_filters_and_detail(client):
-    assert [e["code"] for e in j(client, "/entities?kind=storage")] == ["citerne_mazout", "silo_pse"]
+    assert "kind" not in j(client, "/entities/premousseur") and "attributes" not in j(client, "/entities/premousseur")
     assert "formeuse" in {e["code"] for e in j(client, "/entities?zone=production")}
     assert "formeuse" in {e["code"] for e in j(client, "/entities?zone=usine")}            # sous-zones incluses
     prem = j(client, "/entities/premousseur")
@@ -127,7 +127,7 @@ def test_graph_default_is_last_complete_hour_with_all_flows(client):
     silo = next(n for n in g["nodes"] if n["code"] == "silo_pse")
     assert silo["storage"][0]["capacity"] == 8000 and silo["storage"][0]["measured"] is False
     tank = next(n for n in g["nodes"] if n["code"] == "citerne_mazout")           # niveau relevé par le capteur de la citerne
-    assert tank["kind"] == "storage" and tank["storage"][0]["measured"] is True and tank["storage"][0]["capacity"] == 10000
+    assert tank["storage"][0]["measured"] is True and tank["storage"][0]["capacity"] == 10000
     assert 0 < tank["storage"][0]["level"] < 10000
     assert {r["code"] for r in g["resources"]} >= {"elec", "vapeur", "polystyrene_preexpanse"}
 
@@ -236,7 +236,7 @@ def test_entity_flows_agree_with_balance_and_costs(client):
     """/entities/{code}/flows : mêmes totaux que le bilan, entrées/sorties/pertes bien classées, euros comme /costs/by-entity."""
     f = j(client, f"/entities/chaudiere/flows?{WEEK}")
     assert f["entity"]["code"] == "chaudiere" and f["entity"]["names"]["fr"] == "Chaudière" and f["hours"] == 169
-    assert f["scenario"] == "actual" and f["period"]["from"].startswith("2026-10-19T00:00:00")
+    assert "scenario" not in f and f["period"]["from"].startswith("2026-10-19T00:00:00")
     rows = f["rows"]
     assert {(r["direction"], r["resource"], r["is_loss"]) for r in rows} == {
         ("in", "mazout", False), ("in", "eau_osmosee", False), ("in", "elec", False), ("out", "vapeur", False), ("out", "chaleur", True)}
@@ -272,17 +272,6 @@ def test_entity_flows_of_a_distribution_board_are_closed_and_injection_is_a_reve
     assert [r["direction"] for r in grid] == ["in", "out"]
 
 
-def test_entity_flows_scenario_changes_euros_not_quantities(client):
-    base = j(client, f"/entities/compresseur/flows?{WEEK}")["rows"]
-    dyn = j(client, f"/entities/compresseur/flows?{WEEK}&scenario=contrat_dynamique")
-    assert dyn["scenario"] == "contrat_dynamique"
-    a = next(r for r in base if r["resource"] == "elec")
-    b = next(r for r in dyn["rows"] if r["resource"] == "elec")
-    assert b["total"] == pytest.approx(a["total"]) and b["cost"] != pytest.approx(a["cost"])
-    unknown = next(r for r in j(client, f"/entities/compresseur/flows?{WEEK}&scenario=zzz")["rows"] if r["resource"] == "elec")
-    assert unknown["cost"] is None                                                           # scénario inconnu : pas de tarif, pas d'erreur
-
-
 def test_entity_flows_stopped_factory_and_empty_period_are_not_errors(client):
     sunday = j(client, "/entities/expedition/flows?from=2026-10-18&to=2026-10-19")["rows"]   # dimanche : usine fermée
     assert sunday and sunday[0]["total"] == 0 and sunday[0]["hours"] == 24
@@ -313,7 +302,7 @@ def test_storage_level_returns_to_baseline_each_day(client):
     rows = j(client, "/storage/silo_pse/level?from=2026-10-19&to=2026-10-26&granularity=day")["rows"]
     assert len(rows) == 7
     assert all(r["level_min"] >= 0 and r["level_max"] <= 8000 for r in rows)
-    assert all(abs(r["level"] - 3000) < 0.1 for r in rows)
+    assert all(abs(r["level"] - 4000) < 0.1 for r in rows)               # départ fixe : la moitié de la capacité
     assert max(r["level_max"] for r in rows) > 3300                                       # le silo se remplit dans la journée
     j(client, "/storage/formeuse/level", 422)
 
@@ -381,33 +370,23 @@ def test_efficiency_per_day(client):
 
 
 # --------------------------------------------------------------------- coûts et tarifs
-def test_effective_tariff_hp_hc_and_dynamic(client):
+def test_effective_tariff_hp_hc(client):
     flow = "reseau_elec%3Etableau_elec:elec"
     hp = j(client, f"/tariffs/effective?flow={flow}&at=2026-10-19T10:00")["tariff"]
     hc = j(client, f"/tariffs/effective?flow={flow}&at=2026-10-25T12:00")["tariff"]
     assert (hp["period_name"], float(hp["unit_price"])) == ("HP", 0.28) and (hc["period_name"], float(hc["unit_price"])) == ("HC", 0.19)
-    dyn = j(client, f"/tariffs/effective?flow={flow}&at=2026-10-19T10:00&scenario=contrat_dynamique")["tariff"]
-    spot = j(client, "/prices?from=2026-10-19T10:00&to=2026-10-19T11:00")["rows"][0]["price"]
-    assert dyn["tariff_code"] == "elec_dynamique" and float(dyn["unit_price"]) == pytest.approx(spot + 0.13, abs=1e-5)
     j(client, "/tariffs/effective?flow=inconnu", 404)
 
 
-def test_bill_and_scenarios(client):
+def test_bill(client):
     actual = j(client, f"/costs/bill?{WEEK}")
-    dynamic = j(client, f"/costs/bill?{WEEK}&scenario=contrat_dynamique")
     by_res = {r["resource"]: r for r in actual["rows"]}
     assert by_res["elec"]["cost"] > 0
     assert "mazout" not in by_res                                  # le mazout s'achète à la livraison (16 octobre), pas cette semaine-là
     assert actual["meta"]["net_total"] == pytest.approx(sum(r["cost"] for r in actual["rows"] if r["cost"] is not None))
-    assert dynamic["meta"]["net_total"] != actual["meta"]["net_total"]
-    cmp_ = j(client, f"/costs/compare?{WEEK}")
-    summary = {s["scenario"]: s for s in cmp_["meta"]["summary"]}
-    assert summary["actual"]["net_total"] == pytest.approx(actual["meta"]["net_total"])
-    assert summary["contrat_dynamique"]["net_total"] == pytest.approx(dynamic["meta"]["net_total"])
-    assert summary["contrat_dynamique"]["difference_vs_first"] == pytest.approx(
-        dynamic["meta"]["net_total"] - actual["meta"]["net_total"])
-    assert [s["scenario"] for s in j(client, "/costs/scenarios")] == ["actual", "contrat_dynamique"]
-    j(client, f"/costs/compare?scenarios=zzz&{WEEK}", 404)
+    assert "scenario" not in actual["meta"]
+    j(client, f"/costs/compare?{WEEK}", 404)                       # la comparaison de contrats n'existe plus
+    j(client, "/costs/scenarios", 404)
 
 
 def test_bill_by_day_sums_to_total_and_injection_is_a_revenue(client):
@@ -422,10 +401,9 @@ def test_cost_by_entity_and_tariff_listing(client):
     rows = j(client, f"/costs/by-entity?{WEEK}")["rows"]
     assert {r["entity"] for r in rows} >= {"formeuse", "premousseur", "compresseur"}
     t = j(client, "/tariffs")["tariffs"]
-    kinds = {x["code"]: x["kind"] for x in t}
-    assert kinds["elec_dynamique"] == "indexed" and kinds["elec_2026"] == "fixed"
+    rhythms = {x["code"]: (x["rhythm"], x["origin"]) for x in t}
+    assert rhythms["elec_2026"] == ("schedule", "file") and rhythms["polystyrene_2026"] == ("fixed", "file")
     assert len(next(x for x in t if x["code"] == "elec_2026")["periods"]) == 4
-    assert [x["code"] for x in j(client, "/tariffs?scenario=contrat_dynamique")["tariffs"]] == ["elec_dynamique"]
 
 
 def test_prices(client):
@@ -486,7 +464,7 @@ def test_tree_nodes_carry_names(client):
         for c in node.get("children", []):
             walk(c)
     walk(tree)
-    assert len(seen) == 1 + 5 + 21 and all(set(n["names"]) == LANGS for n in seen)
+    assert len(seen) == 1 + 6 + 21 and all(set(n["names"]) == LANGS for n in seen)
     chaudiere = next(n for n in seen if n["code"] == "chaudiere")
     assert chaudiere["name"] == "Boiler" and chaudiere["names"]["it"] == "Caldaia"
 
@@ -605,7 +583,7 @@ def _browser_as(client, role):
 
 
 COST_ROUTES = ["/costs/bill?from=2026-10-19&to=2026-10-26", "/costs/by-entity?from=2026-10-19&to=2026-10-26",
-               "/costs/compare?from=2026-10-19&to=2026-10-26", "/costs/scenarios", "/tariffs", "/tariffs/effective?flow=reseau_elec>tableau_elec:elec&at=2026-10-19T10:00", "/prices"]
+               "/tariffs", "/tariffs/effective?flow=reseau_elec>tableau_elec:elec&at=2026-10-19T10:00", "/prices"]
 
 
 def _all_keys(node, out=None):
@@ -738,3 +716,179 @@ def test_consistency_compares_the_level_with_the_outgoing_flow_meter(client):
     assert j(client, "/storage/silo_pse/consistency?from=2026-10-12&to=2026-10-26")["available"] is False
     j(client, "/storage/chaudiere/consistency", 422)
     j(client, "/storage/fantome/consistency", 404)
+
+
+# --------------------------------------------------------------------- gestion des prix (versions datées, rythmes, séries)
+def _send(client, method, url, body=None, status=200):
+    r = client.request(method, "/api/v1" + url, json={} if body is None and method != "GET" else body)     # le serveur exige Content-Type: application/json
+    assert r.status_code == status, f"{method} {url} -> {r.status_code} {r.text[:400]}"
+    return r.json() if r.content else None
+
+
+def _clean_pricing():
+    with psycopg.connect(URL, autocommit=True) as conn:
+        conn.execute("DELETE FROM tariff WHERE origin = 'app'")
+        conn.execute("DELETE FROM price_hourly WHERE series_code IN (SELECT series_code FROM price_series WHERE origin = 'app')")
+        conn.execute("DELETE FROM price_series WHERE origin = 'app'")
+
+
+def _line(detail, entity=None, flow=None, revenue=False):
+    return next(ln for ln in detail["lines"] if (ln["entity"], ln["flow"], ln["is_revenue"]) == (entity, flow, revenue))
+
+
+def _flow_of(resource):
+    with psycopg.connect(URL, autocommit=True) as conn:
+        return conn.execute("SELECT code FROM flow WHERE resource_code = %s AND active ORDER BY flow_id LIMIT 1", (resource,)).fetchone()[0]
+
+
+def test_pricing_overview_says_where_each_price_is_defined_and_its_value(client):
+    ov = _send(client, "GET", "/pricing/overview")
+    elec = next(r for r in ov["resources"] if r["code"] == "elec")
+    site_line = next(ln for ln in elec["lines"] if ln["entity"] is None and ln["flow"] is None and not ln["is_revenue"])
+    assert site_line["rhythm"] == "schedule" and site_line["origin"] == "file" and site_line["now"]["unit_price"] in (0.28, 0.19)
+    assert site_line["range"] == {"min": 0.19, "max": 0.28} and site_line["next"]["reason"] in ("next_period", "new_version")
+    assert any(ln["is_revenue"] for ln in elec["lines"])                              # l'injection du surplus est un revenu
+    assert next(r for r in ov["resources"] if r["code"] == "air")["priced"] is False   # ressource sans prix : le dit
+    mazout = next(r for r in ov["resources"] if r["code"] == "mazout")
+    assert any(ln["derived"] for ln in mazout["lines"])                                 # les prix des livraisons (pleins) sont des lignes dérivées
+    assert mazout["deliverable"] and mazout["deliverable"][0]["entity"] == "citerne_mazout"
+    assert all(v["editable"] is False for ln in mazout["lines"] for v in ln["versions"])
+
+
+def test_adding_a_version_never_rewrites_the_past_and_closes_the_previous_one(client):
+    _clean_pricing()
+    try:
+        flow = _flow_of("polystyrene")
+        first = _send(client, "POST", "/pricing/versions", {"resource": "polystyrene", "rhythm": "fixed", "valid_from": "2026-10-01", "unit_price": 2.0,
+                                                          "label": "Nouveau contrat"}, 201)["id"]
+        detail = _send(client, "GET", "/pricing/resources/polystyrene")
+        line = _line(detail)
+        assert [v["origin"] for v in line["versions"]] == ["app", "file"] and line["versions"][1]["valid_to"] is None   # la version du fichier n'est pas touchée
+        assert line["versions"][0]["editable"] and line["now"]["unit_price"] == 2.0 and line["origin"] == "app"
+        at = lambda t: float(_send(client, "GET", f"/tariffs/effective?flow={flow}&at={t}")["tariff"]["unit_price"])
+        assert at("2026-09-30T10:00") == 1.65 and at("2026-10-19T10:00") == 2.0                       # avant : l'ancien prix ; après : le nouveau
+        second = _send(client, "POST", "/pricing/versions", {"resource": "polystyrene", "rhythm": "fixed", "valid_from": "2026-10-20", "unit_price": 2.5}, 201)["id"]
+        versions = {v["id"]: v for v in _line(_send(client, "GET", "/pricing/resources/polystyrene"))["versions"]}
+        assert versions[first]["valid_to"].startswith("2026-10-20T00:00") and versions[second]["valid_to"] is None
+        assert at("2026-10-19T10:00") == 2.0 and at("2026-10-21T10:00") == 2.5
+        # insérer une version au milieu de l'historique : elle s'arrête là où la suivante commence
+        mid = _send(client, "POST", "/pricing/versions", {"resource": "polystyrene", "rhythm": "fixed", "valid_from": "2026-10-10", "unit_price": 2.2}, 201)["id"]
+        versions = {v["id"]: v for v in _line(_send(client, "GET", "/pricing/resources/polystyrene"))["versions"]}
+        assert versions[mid]["valid_to"].startswith("2026-10-20T00:00") and versions[first]["valid_to"].startswith("2026-10-10T00:00")
+        # supprimer la dernière : la précédente reprend sa place (pas de trou)
+        _send(client, "DELETE", f"/pricing/versions/{second}", None, 204)
+        assert _line(_send(client, "GET", "/pricing/resources/polystyrene"))["versions"][0]["valid_to"] is None
+        assert at("2026-10-21T10:00") == 2.2
+        _send(client, "PUT", f"/pricing/versions/{mid}", {"rhythm": "fixed", "valid_from": "2026-10-10", "unit_price": 2.3, "status": "estimated"})
+        assert _line(_send(client, "GET", "/pricing/resources/polystyrene"))["warnings"] == ["estimated"] and at("2026-10-21T10:00") == 2.3
+    finally:
+        _clean_pricing()
+
+
+def test_a_version_from_the_factory_file_or_a_delivery_cannot_be_edited(client):
+    with psycopg.connect(URL, autocommit=True) as conn:
+        file_id = conn.execute("SELECT tariff_id FROM tariff WHERE code = 'elec_2026'").fetchone()[0]
+        derived_id = conn.execute("SELECT tariff_id FROM tariff WHERE origin = 'delivery' LIMIT 1").fetchone()[0]
+    body = {"rhythm": "fixed", "valid_from": "2026-10-01", "unit_price": 1}
+    for vid in (file_id, derived_id):
+        assert _send(client, "PUT", f"/pricing/versions/{vid}", body, 409)["code"] == "version_not_editable"
+        _send(client, "DELETE", f"/pricing/versions/{vid}", None, 409)
+    _send(client, "DELETE", "/pricing/versions/999999", None, 404)
+
+
+def test_pricing_validation(client):
+    base = {"resource": "polystyrene", "rhythm": "fixed", "valid_from": "2026-10-01", "unit_price": 2}
+    assert _send(client, "POST", "/pricing/versions", {**base, "unit_price": -1}, 422)["code"] == "invalid_price"
+    assert _send(client, "POST", "/pricing/versions", {**base, "resource": "zzz"}, 404)["code"] == "unknown_resource"
+    assert _send(client, "POST", "/pricing/versions", {**base, "valid_from": "demain"}, 422)["code"] == "invalid_date"
+    assert _send(client, "POST", "/pricing/versions", {**base, "valid_to": "2026-09-01"}, 422)["code"] == "invalid_dates"
+    assert _send(client, "POST", "/pricing/versions", {**base, "rhythm": "delivery"}, 422)["code"] == "invalid_rhythm"
+    assert _send(client, "POST", "/pricing/versions", {**base, "rhythm": "period"}, 422)["code"] == "period_needs_end"
+    assert _send(client, "POST", "/pricing/versions", {**base, "entity": "citerne_mazout", "flow": "x"}, 422)["code"] == "invalid_scope"
+    assert _send(client, "POST", "/pricing/versions", {**base, "flow": "inconnu"}, 404)["code"] == "unknown_flow"
+    assert _send(client, "POST", "/pricing/versions", {**base, "status": "maybe"}, 422)["code"] == "invalid_status"
+    hours = lambda a, b: {"name": "X", "days": [1, 2, 3, 4, 5, 6, 7], "hours": [a, b], "unit_price": 0.2}
+    sched = {**base, "rhythm": "schedule", "unit_price": None}
+    assert _send(client, "POST", "/pricing/versions", {**sched, "periods": [hours(0, 12)]}, 422)["code"] == "periods_incomplete"
+    assert _send(client, "POST", "/pricing/versions", {**sched, "periods": [hours(0, 24), hours(6, 8)]}, 422)["code"] == "periods_overlap"
+    assert _send(client, "POST", "/pricing/versions", {**base, "unit_price": 2, "extra": 1}, 422)["code"] == "validation_error"
+
+
+def test_schedule_rhythm_and_a_future_version_is_announced_as_the_next_change(client):
+    _clean_pricing()
+    try:
+        grid = [{"name": "Jour", "days": [1, 2, 3, 4, 5, 6, 7], "hours": [6, 22], "unit_price": 0.5},
+                {"name": "Nuit", "days": [1, 2, 3, 4, 5, 6, 7], "hours": [0, 6], "unit_price": 0.3},
+                {"name": "Nuit", "days": [1, 2, 3, 4, 5, 6, 7], "hours": [22, 24], "unit_price": 0.3}]
+        _send(client, "POST", "/pricing/versions", {"resource": "eau_douce", "rhythm": "schedule", "valid_from": "2026-01-01", "periods": grid}, 201)
+        _send(client, "POST", "/pricing/versions", {"resource": "eau_douce", "rhythm": "fixed", "valid_from": "2099-01-01", "unit_price": 9.0}, 201)
+        line = _line(_send(client, "GET", "/pricing/resources/eau_douce"))
+        assert line["rhythm"] == "schedule" and line["range"] == {"min": 0.3, "max": 0.5}
+        assert line["next"]["reason"] == "new_version" and line["next"]["unit_price"] == 9.0 and line["versions"][0]["future"] is True
+        assert next(r for r in _send(client, "GET", "/pricing/overview")["resources"] if r["code"] == "eau_douce")["priced"] is True
+        with psycopg.connect(URL, autocommit=True) as conn:
+            assert conn.execute("SELECT valuation FROM resource WHERE code = 'eau_douce'").fetchone()[0] == "tariff"
+    finally:
+        _clean_pricing()
+
+
+def test_market_rhythm_with_a_series_created_and_filled_in_the_application(client):
+    _clean_pricing()
+    try:
+        code = _send(client, "POST", "/pricing/series", {"name": "Indice gaz mensuel", "resource": "elec"}, 201)["code"]
+        assert code == "app_indice_gaz_mensuel"
+        assert _send(client, "PUT", f"/pricing/series/{code}/values", {"granularity": "day", "values": [{"t": "2026-10-19", "price": 0.1}, {"t": "2026-10-20", "price": 0.3}]})["written"] == 48
+        values = _send(client, "GET", f"/pricing/series/{code}/values?from=2026-10-19&to=2026-10-21")["rows"]
+        assert [(v["day"], v["avg"], v["manual"]) for v in values] == [("2026-10-19", 0.1, True), ("2026-10-20", 0.3, True)]
+        _send(client, "POST", "/pricing/versions", {"resource": "elec", "entity": "reseau_elec", "rhythm": "market", "series": code, "multiplier": 2, "adder": 0.05,
+                                                  "valid_from": "2026-10-19"}, 201)
+        eff = _send(client, "GET", "/tariffs/effective?flow=reseau_elec%3Etableau_elec:elec&at=2026-10-20T10:00")["tariff"]
+        assert float(eff["unit_price"]) == pytest.approx(0.3 * 2 + 0.05) and eff["period_name"] == "spot"       # la portée « équipement » l'emporte sur le site
+        assert _send(client, "DELETE", f"/pricing/series/{code}", None, 409)["code"] == "series_in_use"
+        curve = _send(client, "GET", "/pricing/curve?resource=elec&entity=reseau_elec&from=2026-10-19&to=2026-10-22")["rows"]
+        assert [(c["day"], c["avg"], c["priced_hours"]) for c in curve][:2] == [("2026-10-19", pytest.approx(0.25), 24), ("2026-10-20", pytest.approx(0.65), 24)]
+        assert curve[2]["priced_hours"] == 0 and curve[2]["avg"] is None                                         # pas de valeur le 21 : un trou, pas zéro
+        assert _send(client, "POST", "/pricing/versions", {"resource": "mazout", "rhythm": "market", "series": code, "valid_from": "2026-10-19"}, 422)["code"] == "series_resource_mismatch"
+        with psycopg.connect(URL, autocommit=True) as conn:
+            conn.execute("DELETE FROM tariff WHERE origin = 'app'")
+        _send(client, "DELETE", f"/pricing/series/{code}", None, 204)
+        _send(client, "GET", f"/pricing/series/{code}/values", None, 404)
+        file_series = next(s for s in _send(client, "GET", "/pricing/series")["rows"] if s["code"] == "spot_be")
+        assert file_series["origin"] == "file" and file_series["points"] > 0
+        _send(client, "PUT", "/pricing/series/spot_be", {"name": "x"}, 409)
+    finally:
+        _clean_pricing()
+
+
+def test_period_rhythm_needs_an_end_and_can_be_estimated(client):
+    _clean_pricing()
+    try:
+        _send(client, "POST", "/pricing/versions", {"resource": "eau_osmosee", "rhythm": "period", "valid_from": "2026-10-01", "valid_to": "2026-11-01",
+                                                  "unit_price": 1.1, "status": "estimated", "label": "Octobre"}, 201)
+        line = _line(_send(client, "GET", "/pricing/resources/eau_osmosee"))
+        v = line["versions"][0]
+        assert v["rhythm"] == "period" and v["status"] == "estimated" and v["valid_to"].startswith("2026-11-01") and v["label"] == "Octobre"
+    finally:
+        _clean_pricing()
+
+
+def test_only_finance_editors_change_prices(client):
+    worker, viewer = _browser_as(client, "ouvrier"), _browser_as(client, "viewer")
+    for url in ("/pricing/overview", "/pricing/resources/elec", "/pricing/series"):
+        assert worker.get("/api/v1" + url).status_code == 403
+        assert viewer.get("/api/v1" + url).status_code == 200
+    body = {"resource": "polystyrene", "rhythm": "fixed", "valid_from": "2026-10-01", "unit_price": 2}
+    assert viewer.post("/api/v1/pricing/versions", json=body).status_code == 403
+    assert viewer.post("/api/v1/pricing/series", json={"name": "x", "resource": "elec"}).status_code == 403
+    assert viewer.request("DELETE", "/api/v1/pricing/versions/1", json={}).status_code == 403
+
+
+def test_migration_013_can_be_replayed(client):
+    from flowmon.loader import apply_migrations
+    with psycopg.connect(URL, autocommit=True) as conn:
+        assert "013_pricing.sql" in apply_migrations(conn)
+        apply_migrations(conn)
+        cols = {r[0] for r in conn.execute("SELECT column_name FROM information_schema.columns WHERE table_name = 'tariff' AND table_schema = 'public'")}
+        assert {"rhythm", "origin", "status", "label", "created_by"} <= cols and "scenario" not in cols
+        assert conn.execute("SELECT count(*) FROM tariff WHERE origin = 'delivery' AND code NOT LIKE 'plein%' AND code NOT LIKE 'achat%'").fetchone()[0] == 0
+    assert _send(client, "GET", "/pricing/overview")["resources"]

@@ -50,17 +50,47 @@ def test_unknown_entity_in_flow():
     assert has(errors_after(mutate), "destination inconnue 'machine_fantome'")
 
 
-def test_loss_flow_must_go_to_a_sink():
+def test_a_loss_can_go_to_any_equipment_and_nothing_is_forbidden_as_an_origin():
+    """Plus de rôle : une perte peut aller vers n'importe quel équipement, et n'importe lequel peut être une origine."""
     def mutate(raw):
-        loss = next(f for f in raw["flows"] if f.get("loss"))
-        loss["to"] = "formeuse"
-    assert has(errors_after(mutate), "doit aller vers une entité de kind 'sink'")
-
-
-def test_a_sink_cannot_be_a_source_of_flow():
-    def mutate(raw):
+        next(f for f in raw["flows"] if f.get("loss"))["to"] = "formeuse"
         raw["flows"].append({"from": "egout", "to": "formeuse", "resource": "eau_douce"})
-    assert has(errors_after(mutate), "sortie du système")
+    assert errors_after(mutate) == []
+
+
+def test_removed_entity_keys_are_refused_with_an_explanation():
+    def mutate(raw):
+        raw["entities"][0].update({"kind": "machine", "type": "x", "attributes": {"a": 1}})
+    errors = errors_after(mutate)
+    assert all(has(errors, f"`{key}` n'existe plus") for key in ("kind", "type", "attributes"))
+
+
+def test_flow_usage_and_maximum():
+    def bad_usage(raw):
+        raw["flows"][0]["usage"] = "stockage"
+    def bad_max(raw):
+        raw["flows"][0]["max"] = 0
+    def max_on_transit(raw):
+        flow = next(f for f in raw["flows"] if f.get("usage") == "transit")
+        flow["max"] = 5
+    assert has(errors_after(bad_usage), "usage 'stockage' invalide")
+    assert has(errors_after(bad_max), "`max` doit être un nombre positif")
+    assert has(errors_after(max_on_transit), "transit")
+
+
+def test_a_stock_has_a_single_capacity_even_with_several_storage_inputs():
+    def two_capacities(raw):
+        raw["flows"].append({"from": "fournisseur_pse", "to": "silo_pse", "resource": "polystyrene_preexpanse", "usage": "storage", "max": 100})
+    def second_input_without_capacity(raw):
+        raw["flows"].append({"from": "fournisseur_pse", "to": "silo_pse", "resource": "polystyrene_preexpanse", "usage": "storage"})
+    assert has(errors_after(two_capacities), "la capacité du stock 'silo_pse'")
+    assert errors_after(second_input_without_capacity) == []
+
+
+def test_zone_boundary_is_in_out_or_absent():
+    def mutate(raw):
+        raw["zones"][0]["boundary"] = "dehors"
+    assert has(errors_after(mutate), "boundary 'dehors' invalide")
 
 
 def test_duplicate_codes():
@@ -106,19 +136,17 @@ def test_negative_price():
     assert has(errors_after(mutate), "unit_price")
 
 
-def test_invalid_color_and_kind():
+def test_invalid_color():
     def mutate(raw):
         raw["resources"][0]["color"] = "orange"
-        raw["entities"][0]["kind"] = "robot"
-    errors = errors_after(mutate)
-    assert has(errors, "couleur invalide") and has(errors, "kind 'robot'")
+    assert has(errors_after(mutate), "couleur invalide")
 
 
 def test_zone_cycle():
     def mutate(raw):
         raw["zones"][0]["parent"] = "production"
-        raw["zones"][1]["parent"] = "production"
-        raw["zones"][4]["parent"] = "exterieur"
+        raw["zones"][2]["parent"] = "production"
+        raw["zones"][5]["parent"] = "exterieur_in"
     assert has(errors_after(mutate), "cycle")
 
 
@@ -141,27 +169,46 @@ def test_read_config_raises_config_error(tmp_path):
 
 def test_orphan_entity_is_a_warning_not_an_error():
     raw = yaml.safe_load(DEMO.read_text(encoding="utf-8"))
-    raw["entities"].append({"code": "isolee", "name": "Isolée", "kind": "machine"})
+    raw["entities"].append({"code": "isolee", "name": "Isolée"})
     errors, warnings = validate(normalize(raw))
     assert errors == []
     assert any("isolee" in w for w in warnings)
 
 
-# --------------------------------------------------------------------- silo, prix indexés, scénarios
+# --------------------------------------------------------------------- silo, prix indexés
 def dynamic_tariff(raw):
-    return next(t for t in raw["tariffs"] if t["code"] == "elec_dynamique")
+    """Un tarif indexé sur la série de prix du marché (ajouté à la configuration de démo, qui n'en contient plus)."""
+    tariff = {"code": "elec_dynamique", "resource": "elec", "series": "spot_be", "multiplier": 1.0, "adder": 0.13, "valid_from": "2027-06-01"}
+    raw["tariffs"].append(tariff)
+    return tariff
 
 
-def test_storage_is_a_valid_entity_kind():
+def test_demo_stocks_are_the_entities_with_a_storage_input():
     cfg = read_config(DEMO)
-    assert {e["code"] for e in cfg["entities"] if e["kind"] == "storage"} == {"citerne_mazout", "silo_pse"}
+    stocks = {f["to"]: f["max"] for f in cfg["flows"] if f["usage"] == "storage"}
+    assert stocks == {"citerne_mazout": 10000, "silo_pse": 8000}
 
 
-def test_dynamic_tariff_defaults_and_scenario():
+def test_demo_tariffs_have_no_scenario_and_series_stay_available():
     cfg = read_config(DEMO)
-    dynamic = next(t for t in cfg["tariffs"] if t["code"] == "elec_dynamique")
-    assert dynamic["scenario"] == "contrat_dynamique" and dynamic["series"] == "spot_be"
-    assert all(t["scenario"] == "actual" for t in cfg["tariffs"] if t["code"] != "elec_dynamique")
+    assert all("scenario" not in t for t in cfg["tariffs"])
+    assert [s["code"] for s in cfg["price_series"]] == ["spot_be"]
+
+
+def test_a_tariff_of_a_removed_scenario_is_ignored_with_a_warning():
+    raw = yaml.safe_load(DEMO.read_text(encoding="utf-8"))
+    raw["tariffs"].append({"code": "elec_dyn", "scenario": "contrat_dynamique", "resource": "elec", "series": "spot_be",
+                           "valid_from": "2026-01-01"})
+    cfg = normalize(raw)
+    errors, warnings = validate(cfg)
+    assert errors == [] and all(t["code"] != "elec_dyn" for t in cfg["tariffs"])
+    assert any("elec_dyn" in w and "scénario" in w for w in warnings)
+
+
+def test_tariff_codes_reserved_for_the_application_are_refused():
+    def mutate(raw):
+        raw["tariffs"][0]["code"] = "app_12345678"
+    assert has(errors_after(mutate), "réservé")
 
 
 def test_tariff_series_must_exist():
@@ -199,24 +246,17 @@ def test_negative_multiplier_is_rejected_but_negative_adder_is_allowed():
     assert errors_after(ok) == []
 
 
-def test_invalid_scenario_name():
-    def mutate(raw):
-        dynamic_tariff(raw)["scenario"] = "Contrat Dynamique"
-    assert has(errors_after(mutate), "scenario")
-
-
-def test_overlapping_tariffs_of_the_same_scenario_give_a_warning():
+def test_overlapping_tariffs_of_the_same_scope_give_a_warning():
     raw = yaml.safe_load(DEMO.read_text(encoding="utf-8"))
-    twin = dict(dynamic_tariff(raw))
-    twin["code"] = "elec_dynamique_bis"
+    twin = dict(raw["tariffs"][0])
+    twin["code"] = twin["code"] + "_bis"
     raw["tariffs"].append(twin)
     errors, warnings = validate(normalize(raw))
     assert errors == []
-    assert any("contrat_dynamique" in w and "chevauchent" in w for w in warnings)
+    assert any("chevauchent" in w for w in warnings)
 
 
-def test_a_scenario_does_not_conflict_with_the_actual_tariff_of_the_same_scope():
-    # elec_2026 (scénario actual) et elec_dynamique (contrat_dynamique) couvrent la même période : normal
+def test_demo_config_has_no_warning():
     assert read_config(DEMO)["_warnings"] == []
 
 
@@ -240,11 +280,11 @@ def test_unknown_valuation_is_rejected():
     assert has(errors_after(lambda raw: raw["resources"][0].update(valuation="orders")), "valuation 'orders' invalide")
 
 
-def test_valuation_without_a_tariff_is_a_warning():
+def test_valuation_without_a_file_tariff_is_fine_the_price_can_be_set_in_the_application():
     raw = yaml.safe_load(DEMO.read_text(encoding="utf-8"))
     next(r for r in raw["resources"] if r["code"] == "air")["valuation"] = "tariff"
     errors, warnings = validate(normalize(raw))
-    assert errors == [] and any("'air'" in w and "aucun tarif" in w for w in warnings)
+    assert errors == [] and not any("'air'" in w for w in warnings)
 
 
 # --------------------------------------------------------------------- noms traduits (en / fr / it)
@@ -264,7 +304,7 @@ def test_demo_names_are_translated_into_every_language():
     cfg = read_config(DEMO)
     labelled = ([cfg["site"]] + cfg["resources"] + cfg["zones"] + cfg["entities"]
                 + [f for f in cfg["flows"] if f.get("name")])
-    assert len(labelled) == 1 + 12 + 5 + 21
+    assert len(labelled) == 1 + 12 + 6 + 21
     for item in labelled:
         assert isinstance(item["name"], dict) and set(item["name"]) == set(I18N_LANGS), item.get("code", "site")
     described = [f for f in cfg["flows"] if isinstance(f.get("description"), dict)]

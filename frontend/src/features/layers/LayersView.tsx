@@ -3,7 +3,6 @@ import { apiUrl } from '../../api/client'
 import { useResources, useSeries } from '../../api/queries'
 import type { Resource, SiteInfo, TreeNodeDto } from '../../api/types'
 import { useT, type TKey } from '../../i18n'
-import { kindLabel } from '../factory/nodes'
 import { fmtNumber, fmtPercent, prettyUnit } from '../../lib/format'
 import { HOUR, addDays, daysBetween, localDate, toApiTime } from '../../lib/time'
 import { useFilters } from '../../state/filters'
@@ -33,7 +32,7 @@ const MODES: { id: Mode; label: TKey; help: TKey }[] = [
 ]
 
 function collectInfo(node: TreeNodeDto, out: Map<string, EntityInfo>): Map<string, EntityInfo> {
-  if (node.type === 'entity' && node.kind) out.set(node.code, { name: node.name, kind: node.kind })
+  if (node.type === 'entity') out.set(node.code, { name: node.name })
   for (const c of node.children ?? []) collectInfo(c, out)
   return out
 }
@@ -124,7 +123,7 @@ export function LayersView({ site, tree, initialResource, initialEntity }: Props
           <span>{t('layers.view')}</span>
           <div className="seg" role="group" aria-label={t('layers.view.label')}>
             <button className={byResource ? 'is-on' : ''} aria-pressed={byResource} onClick={() => setLayersView('resource')}>{t('layers.view.resource')}</button>
-            <button className={!byResource ? 'is-on' : ''} aria-pressed={!byResource} onClick={() => setLayersView('machine')}>{t('layers.view.machine')}</button>
+            <button className={!byResource ? 'is-on' : ''} aria-pressed={!byResource} onClick={() => setLayersView('machine')}>{t('layers.view.equipment')}</button>
           </div>
         </div>
         {byResource ? (
@@ -136,11 +135,11 @@ export function LayersView({ site, tree, initialResource, initialEntity }: Props
           </label>
         ) : (
           <label className="field">
-            <span>{t('layers.machine')}</span>
+            <span>{t('layers.equipment')}</span>
             <select value={entity ?? ''} onChange={(e) => setLayersEntity(e.target.value)} disabled={entity === null}>
               {groups.map((g) => (
                 <optgroup key={g.key} label={g.label}>
-                  {g.entities.map((e) => <option key={e.code} value={e.code}>{e.kind === 'machine' ? e.name : `${e.name} (${kindLabel(e.kind)})`}</option>)}
+                  {g.entities.map((e) => <option key={e.code} value={e.code}>{e.name}</option>)}
                 </optgroup>
               ))}
             </select>
@@ -235,7 +234,7 @@ export function LayersView({ site, tree, initialResource, initialEntity }: Props
         </>
       ) : (
         <>
-          <p className="muted layers-help">{t('layers.help.machine')}</p>
+          <p className="muted layers-help">{t('layers.help.equipment')}</p>
           <MachineView site={site} entity={entity} period={period} info={info} resources={resources} onSelect={setLayersEntity} />
         </>
       )}

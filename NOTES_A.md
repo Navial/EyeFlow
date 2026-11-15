@@ -36,7 +36,7 @@ Flux A du projet flowmon. Migration créée : **aucune** (le schéma ne change p
 **Aucun changement n'a été nécessaire dans le simulateur** : `_day_plan` calcule déjà le plan de production d'un jour local COMPLET à partir de (graine, date) seulement (rien ne dépend de la plage demandée),
 donc générer une heure, un jour ou trois mois donne les mêmes valeurs. Prouvé :
 - `test_live.py` : heure par heure (`generate(ts, ts+1h)`) = lot du 23 au 26/10/2026 (dimanche 25/10 de 25 h), égalité exacte flux par flux, prix compris ; chemin réel `pending_hours` + lots coupant les jours ; redémarrage
-  à 13 h ; niveau du silo identique à chaque heure et revenu à `initial_level` à la fin de chaque jour local (y compris le 25 h) ;
+  à 13 h ; niveau du silo identique à chaque heure et revenu à son niveau de départ (0,5 × capacité) à la fin de chaque jour local (y compris le 25 h) ;
 - `test_live_db.py` : rattrapage depuis une base vide et depuis une base arrêtée en milieu de journée = lot complet, niveau du silo lu dans `v_storage_level` ;
 - en vrai : la base de dev (historique `simulate` jusqu'au 25/10 17 h + 170 h rattrapées par `serve`) est **identique au lot complet** régénéré sur toute la plage (1 610 heures, 53 130 mesures, 0 doublon).
 

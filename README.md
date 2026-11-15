@@ -1,6 +1,6 @@
 # flowmon (nom provisoire)
 
-Monitoring des flux d'énergie et de matières d'une usine : entités (machines, sources, pertes) reliées
+Monitoring des flux d'énergie et de matières d'une usine : entités (équipements, sources, pertes) reliées
 par des flux colorés par ressource, mesures horaires stockées pour analyser les moyennes (semaine, mois, année)
 et les coûts (heures pleines/creuses incluses). Une installation = une usine = une base, décrite par un fichier YAML.
 
@@ -12,14 +12,14 @@ et les coûts (heures pleines/creuses incluses). Une installation = une usine = 
 | Configuration d'usine (`config/usine_demo.yaml`) + validation + chargement en base | fait |
 | Simulateur de mesures horaires cohérentes (33 flux) + prix horaires du marché | fait |
 | Chaîne polystyrène (prémousseur, silo de stockage, formeuses) | fait |
-| Tarifs indexés sur le marché + comparaison de contrats (scénarios) | fait |
+| Prix des ressources : écran Prix (fixe, grille horaire, marché, période limitée, par livraison), versions datées, séries de prix | fait |
 | API (FastAPI, lecture seule) : 30 routes, documentation interactive sur `/docs` | fait |
 | Application web (`frontend/`) : diagramme de l'usine, filtres en arborescence, graphe en couches | fait (version 1) |
 | Groupes de ressources, vue schématique, icônes, valeur en euros de l'électricité | fait (version 1.1) |
 | Simulation en continu (« En direct » suit l'horloge, lancée par `flowmon serve`) | fait |
 | Comptes et authentification (inscription validée par un admin, rôles, sessions par cookie, CLI) | fait (backend ; écrans : voir plus bas) |
 | Interface en anglais, français et italien (noms de l'usine traduits) | fait |
-| Écran Coûts (facture, comparaison de contrats, coût par machine) | fait |
+| Écran Coûts (facture, pleins de citerne, coût par équipement) | fait |
 | Citerne de mazout : niveau par capteur, pleins détectés, prix demandé à chaque plein, recoupement niveau / débit (`NOTES_F.md`) | fait |
 | Qualité des données, PWA installable | à faire (l'API de qualité est prête) |
 
@@ -50,7 +50,7 @@ flowmon serve                              # API + simulation en continu sur htt
 flowmon serve --no-auth                    # développement : sans connexion (tout est ouvert)
 ```
 
-**Le schéma a changé depuis la première version** (silo, prix du marché, scénarios) : si ta base existait déjà,
+**Le schéma a changé depuis la première version** (silo, prix du marché, prix versionnés) : si ta base existait déjà,
 repars de zéro (les données simulées se régénèrent, rien de précieux n'est perdu) :
 
 ```bash
@@ -92,19 +92,21 @@ et permet de les essayer dans le navigateur. Après une mise à jour du dépôt,
 `pip install -e "backend[dev]"`.
 
 Conventions : préfixe `/api/v1` ; périodes en dates **locales** de l'usine, `from` inclus et `to` exclu (défaut : les 7 derniers jours de
-données) ; `granularity` = hour, day, week, month ou year ; `scenario` = jeu de tarifs (défaut `actual`) ; `format=csv` (séparateur `;`,
+données) ; `granularity` = hour, day, week, month ou year ; `format=csv` (séparateur `;`,
 s'ouvre dans Excel) sur les routes de données.
 
 | Écran | Routes |
 |---|---|
-| Socle | `/health`, `/site`, `/resources`, `/zones`, `/tree` (usine > zone > machine), `/entities`, `/entities/{code}` |
+| Socle | `/health`, `/site`, `/resources`, `/zones`, `/tree` (usine > zone > équipement), `/entities`, `/entities/{code}` |
 | 1. Vue d'usine | `/graph` (graphe + valeurs d'une heure ; `level=zones` pour les flux entre zones), `/graph/hours` |
-| 2. Machine | `/entities/{code}/flows` (Input/Output d'une machine sur une période, `format=csv`), `/entities/{code}/balance`, `/entities/{code}/series`, `/storage/{code}/level` |
+| 2. Équipement | `/entities/{code}/flows` (Input/Output d'un équipement sur une période, `format=csv`), `/entities/{code}/balance`, `/entities/{code}/series`, `/storage/{code}/level` |
 | 3. Analyses | `/series`, `/totals`, `/stats/periods`, `/compare`, `/sankey`, `/losses`, `/efficiency` |
-| 4. Coûts | `/costs/bill`, `/costs/by-entity`, `/costs/compare`, `/costs/scenarios`, `/tariffs`, `/tariffs/effective`, `/prices` |
+| 4. Coûts | `/costs/bill`, `/costs/by-entity`, `/tariffs`, `/tariffs/effective`, `/prices` |
+| 4b. Prix | `/pricing/overview`, `/pricing/resources/{code}`, `/pricing/curve`, `/pricing/versions` (POST, PUT et DELETE : droit `finance.edit`), `/pricing/series` et `/pricing/series/{code}/values` |
+| 6. Documentation | `/wiki/equipment/{code}` (GET lit, PUT écrit la fiche d'un équipement), `/wiki/config`, `/wiki/pages` (liste, `q=` recherche), `/wiki/pages/{id}`, `/wiki/pages/{id}/versions/{lang}` (+ `/auto`) |
 | 5. Données | `/config`, `/config/loads`, `/sensors`, `/data-quality` |
 
-Les filtres du diagramme (ressources, zones, machines, pertes) se font dans le navigateur : `/graph` renvoie tout le graphe.
+Les filtres du diagramme (ressources, zones, équipements, pertes) se font dans le navigateur : `/graph` renvoie tout le graphe.
 
 ### Simulation en continu (« En direct »)
 
@@ -152,10 +154,10 @@ Elle se trouve dans `frontend/` (React + TypeScript + Vite). Trois écrans de do
 - **Usine** : le diagramme de toute l'usine (zones imbriquées, une flèche par flux, couleur = ressource, épaisseur = quantité
   de l'heure choisie). Molette ou boutons pour zoomer : de loin, seuls les noms restent ; plus près, les pastilles de
   valeurs ; tout près, les valeurs et unités sur chaque flèche. Clic sur le titre d'une zone : zoom sur la zone ; bouton
-  « – » de la zone : la replier en un seul nœud (les flux sont alors additionnés) ; clic sur une machine ou une flèche :
+  « – » de la zone : la replier en un seul nœud (les flux sont alors additionnés) ; clic sur un équipement ou une flèche :
   panneau de détail (flux de l'heure, bilan des 7 jours, niveau du silo). Barre d'heure : jour, heure, pas à pas,
   lecture automatique, « En direct » (rafraîchi chaque minute).
-- **Couches** : deux modes. **Par machine** (Sankey) : Input à gauche, la machine au centre, Output à droite, pertes hachurées ; l'épaisseur est normalisée par ressource (non comparable entre ressources) ; survol = quantité, part, euros ; clic sur un voisin = recentrage ; tableau et CSV équivalents ; lien direct `#/couches?entity=chaudiere`. **Par ressource** : graphe empilé d'une ressource sur une période (24 h à 90 jours ou dates libres, pas heure/jour/semaine/mois).
+- **Couches** : deux modes. **Par équipement** (Sankey) : Input à gauche, l'équipement au centre, Output à droite, pertes hachurées ; l'épaisseur est normalisée par ressource (non comparable entre ressources) ; survol = quantité, part, euros ; clic sur un voisin = recentrage ; tableau et CSV équivalents ; lien direct `#/couches?entity=chaudiere`. **Par ressource** : graphe empilé d'une ressource sur une période (24 h à 90 jours ou dates libres, pas heure/jour/semaine/mois).
   « Bilan » : ce qui est fourni au-dessus de zéro, ce qui est reçu en dessous ; « Consommation » ou « Production » seules.
   Tableau des totaux et export CSV.
 - **Compte** : l'application demande de se connecter (sauf `flowmon serve --no-auth`). « Créer un compte » envoie une demande : le compte reste « en attente » tant
@@ -164,10 +166,10 @@ Elle se trouve dans `frontend/` (React + TypeScript + Vite). Trois écrans de do
   prioritaire à la connexion), le changement de mot de passe et la déconnexion.
 - **Administration** (`#/admin`, réservée au rôle administrateur) : demandes en attente (Approuver / Refuser), tous les utilisateurs (rôle, activer/désactiver,
   mot de passe temporaire affiché UNE seule fois, avec bouton Copier), description des rôles.
-- **Filtres** (communs aux deux écrans) : « Zones et machines » (menu à cases en arborescence usine > zone > machine) ;
+- **Filtres** (communs aux deux écrans) : « Zones et équipements » (menu à cases en arborescence usine > zone > équipement) ;
   « Ressources » (même principe, **groupé par famille** : Énergie, Fluides industriels, Eau, Matières : cocher ou décocher une
   famille en un clic) ; pertes ; thème clair/sombre/automatique. Les choix sont mémorisés dans le navigateur.
-- **Vue schématique** (bouton « Schéma » de l'écran Usine) : le même diagramme, simplifié. Chaque machine devient une grande
+- **Vue schématique** (bouton « Schéma » de l'écran Usine) : le même diagramme, simplifié. Chaque équipement devient une grande
   vignette (grande icône, nom, petites icônes des ressources qui la traversent), seuls les flux actifs sont tracés, avec des
   flèches plus fines et sans valeurs sur les flèches. Les filtres, l'heure et le panneau de détail fonctionnent comme dans la
   vue détaillée.
@@ -177,8 +179,8 @@ Elle se trouve dans `frontend/` (React + TypeScript + Vite). Trois écrans de do
   changeant d'écran. Le diagramme s'ouvre en **vue schématique et verticale** (de haut en bas) ; les boutons d'affichage
   (sens, détail, euros) ont leur propre rangée sous la bande des euros. Un choix explicite (« Détaillé », « Horizontal »...)
   est mémorisé et remplace ce défaut ; sur ordinateur le défaut reste détaillé et horizontal.
-- **Icônes** : chaque ressource et chaque machine a une petite icône SVG (bibliothèque Lucide, installée avec `npm install`).
-  Elles se règlent dans le fichier d'usine (voir « Ajouter ou retirer une machine »).
+- **Icônes** : chaque ressource et chaque équipement a une petite icône SVG (bibliothèque Lucide, installée avec `npm install`).
+  Elles se règlent dans le fichier d'usine (voir « Ajouter ou retirer un équipement »).
 - **Valeur en euros** (bouton « € » de l'écran Usine) : pour l'**électricité uniquement** pour l'instant. Les flèches et le
   panneau de détail montrent le montant de chaque flux au tarif du réseau de l'heure choisie ; la bande en haut du diagramme
   donne la **facture réelle** : achats au réseau moins injection, pour l'heure et pour la journée. Les montants par flux sont
@@ -186,10 +188,8 @@ Elle se trouve dans `frontend/` (React + TypeScript + Vite). Trois écrans de do
   représente de l'argent réellement dépensé. Les autres ressources (mazout, polystyrène...) seront valorisées plus tard à
   partir de **commandes ou de livraisons saisies par commande** (quantité, prix) ; rien n'est stocké pour l'instant.
 
-- **Coûts** (`#/couts`, sans filtre de zones) : période au choix (7, 30, 90 jours, mois en cours, dates). Quatre repères (facture nette, moyenne par jour, plus gros poste,
-  contrat le moins cher), la facture par jour/semaine/mois empilée par ressource (l'injection du surplus solaire est un revenu, sous zéro), le tableau par ressource,
-  la **comparaison de contrats** (la même consommation facturée avec chaque scénario de tarifs du fichier d'usine ; courbe de l'écart cumulé avec le contrat actuel : sous zéro = économie)
-  et le coût de la consommation de chaque machine (vue « consommation » : à ne pas additionner à la facture). Les heures sans tarif sont signalées, jamais comptées pour zéro. Export CSV de chaque bloc.
+- **Coûts** (`#/couts`, sans filtre de zones) : période au choix (7, 30, 90 jours, mois en cours, dates). Trois repères (facture nette, moyenne par jour, plus gros poste), la facture par jour/semaine/mois empilée par ressource (l'injection du surplus solaire est un revenu, sous zéro), le tableau par ressource,
+  et le coût de la consommation de chaque équipement (vue « consommation » : à ne pas additionner à la facture). Les heures sans tarif sont signalées, jamais comptées pour zéro. Export CSV de chaque bloc.
   Code : `features/costs/` (`model.ts` pur et testé, `CostCharts.tsx`, `CostsView.tsx`).
 
 À lancer **dans deux terminaux** (l'API d'abord) :
@@ -223,15 +223,24 @@ La simulation est en continu : « En direct » suit l'heure réelle. L'usine dé
 | `flowmon create-user --email E [--name N] [--role R] [--password P]` | crée un compte actif (premier admin) ; mot de passe demandé sans écho si omis |
 | `flowmon reset-password --email E` | mot de passe temporaire (à changer à la prochaine connexion) |
 | `flowmon list-users` | liste les comptes |
+| `flowmon load-docs [--project P] [--force] [--translate en,it]` | charge les pages de documentation livrées (`backend/flowmon/wiki_pages/`) ; ne remplace jamais un texte modifié dans l'application (sauf `--force`) ; `--translate` complète par DeepL |
+| `flowmon deepl-check` | vérifie la clé DeepL (`DEEPL_KEY` du `.env`) : consommation et traduction d'essai |
 | `cd frontend; npm run dev` | démarre l'application web sur http://localhost:5173 (l'API doit tourner) |
 
-## Ajouter ou retirer une machine
+## Documentation livrée et traduction automatique
+
+- Les pages de l'écran Documentation livrées avec l'application sont des fichiers Markdown : `backend/flowmon/wiki_pages/<slug>.<langue>.md` (en-tête `title`, `parent`, `order`), images dans `wiki_pages/img/`
+  (`![légende](img:fichier.png)`), liens entre pages `[texte](wiki:slug)`. `flowmon load-docs` les charge (le conteneur API le fait à chaque démarrage). Un texte modifié dans l'application n'est jamais écrasé ; le rangement (parent, ordre) n'est fixé qu'à la création.
+- DeepL : mettre `DEEPL_KEY=...` dans `.env` (ignoré par git ; clé gratuite = se termine par `:fx`), vérifier avec `flowmon deepl-check`. **Ne jamais** écrire la clé dans le dépôt ni dans une page.
+- Après la mise à jour qui ajoute les images dans l'éditeur : `cd frontend; npm install` (dépendance `@tiptap/extension-image`).
+
+## Ajouter ou retirer un équipement
 
 1. Édite `config/usine_demo.yaml` : une entrée dans `entities`, ses flèches dans `flows`.
 2. `flowmon check-config config/usine_demo.yaml`
 3. `flowmon load-config config/usine_demo.yaml`
 
-Retirer une machine du fichier la **désactive** (elle disparaît du diagramme) mais ses mesures restent en base.
+Retirer un équipement du fichier le **désactive** (il disparaît du diagramme) mais ses mesures restent en base.
 Pour changer un prix, **ajoute un nouveau tarif** avec une nouvelle `valid_from` au lieu de modifier l'ancien :
 l'historique reste valorisé au prix de l'époque.
 
@@ -270,21 +279,19 @@ SELECT * FROM v_flow_period_stats WHERE period = 'week';   -- moyennes par semai
 SELECT * FROM v_conversion_efficiency_daily;               -- rendement réel vs nominal, par jour
 SELECT ts, level, capacity FROM v_storage_level            -- niveau calculé du silo de polystyrène
   WHERE entity_code = 'silo_pse' ORDER BY ts DESC LIMIT 24;
-SELECT scenario, round(sum(cost)::numeric) AS euros        -- même semaine, deux contrats comparés
-  FROM v_site_bill_by_scenario
-  WHERE ts >= '2026-10-12' AND ts < '2026-10-19' GROUP BY 1;
 ```
 
-## Prix de l'électricité et comparaison de contrats
+## Prix des ressources
 
-- Le contrat actuel est décrit par des plages fixes (heures pleines/creuses), voir `tariffs` dans le YAML.
-- Un contrat **indexé** (dynamique) se décrit avec `series:` : prix payé = prix horaire du marché x `multiplier` + `adder`
-  (l'ajout couvre marge du fournisseur, réseau et taxes). Les prix horaires sont dans la table `price_hourly`.
-- `scenario:` range un tarif dans un jeu alternatif (ex. `contrat_dynamique`) : les vues `v_flow_cost_by_scenario`
-  et `v_site_bill_by_scenario` recalculent le coût de **la même consommation** avec ce contrat.
-- En POC, les prix du marché sont **simulés** (`prices:` dans `usine_demo.simulation.yaml`). Plus tard, un connecteur
-  les lira auprès de l'API ENTSO-E (clé d'accès à demander) en ramenant les quarts d'heure à l'heure.
-- `backend/scripts/verify_costs.py` contrôle ces calculs sur une base de test (voir son en-tête).
+Écran **Prix** (`#/prix`) : où chaque prix est défini, sa valeur, son historique. Aucune ressource n'est ciblée en dur : n'importe laquelle peut recevoir un prix.
+
+- Un **prix** = une ligne (ressource + portée : toute l'usine, un équipement — les flux qui en sortent —, ou un flux précis ; coût ou revenu) faite de **versions datées** (table `tariff`).
+- **Cinq rythmes** : `fixed` (une valeur), `schedule` (grille 24 h x 7 jours, plages nommées), `market` (série de prix x coefficient + supplément), `period` (entre deux dates), `delivery` (moyenne pondérée des pleins, dérivée par `storage.py`).
+- On ne réécrit jamais le passé : changer un prix = ajouter une version à partir d'une date (la précédente saisie dans l'application se ferme ce jour-là). À portée égale, la version la plus récente couvrant l'heure l'emporte. Heure sans prix = trou (coût NULL), jamais zéro.
+- Origine d'une version : `file` (YAML, non modifiable dans l'interface), `app` (saisie dans l'écran Prix, modifiable), `delivery`. Un tarif du YAML qui change = nouveau `valid_from`.
+- **Séries de prix** (`price_series` + `price_hourly`) : créées et remplies dans l'application (un prix sur une période, ou liste collée), ou alimentées par un connecteur (ENTSO-E plus tard ; ramener les quarts d'heure à l'heure). Les prix du marché de la démo sont **simulés** (`prices:` dans `usine_demo.simulation.yaml`).
+- L'ancienne comparaison de contrats (`scenario`) a été retirée ; un tarif YAML avec `scenario` est ignoré avec un avertissement. Codes réservés : `app_`, `plein_`, `achat_`.
+- `backend/scripts/verify_costs.py` contrôle les calculs de coût sur une base de test (voir son en-tête).
 
 ## Organisation du dépôt
 

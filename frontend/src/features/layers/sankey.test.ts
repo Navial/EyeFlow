@@ -4,16 +4,16 @@ import { CENTER_ID, FULL_SCALE, MIN_VALUE, buildSankey, estimateScale, estimateT
 import { defaultEntity, resolveEntity, selectableGroups } from './entityOptions'
 
 const info = new Map<string, EntityInfo>([
-  ['reseau', { name: 'Grid', kind: 'source' }],
-  ['solaire', { name: 'Solar', kind: 'source' }],
-  ['tableau', { name: 'Board', kind: 'distribution' }],
-  ['mazout', { name: 'Oil tank', kind: 'source' }],
-  ['eau', { name: 'Water unit', kind: 'machine' }],
-  ['chaudiere', { name: 'Boiler', kind: 'machine' }],
-  ['formeuse', { name: 'Moulder', kind: 'machine' }],
-  ['premousseur', { name: 'Pre-expander', kind: 'machine' }],
-  ['silo', { name: 'Silo', kind: 'storage' }],
-  ['pertes', { name: 'Heat losses', kind: 'sink' }],
+  ['reseau', { name: 'Grid' }],
+  ['solaire', { name: 'Solar' }],
+  ['tableau', { name: 'Board' }],
+  ['mazout', { name: 'Oil tank' }],
+  ['eau', { name: 'Water unit' }],
+  ['chaudiere', { name: 'Boiler' }],
+  ['formeuse', { name: 'Moulder' }],
+  ['premousseur', { name: 'Pre-expander' }],
+  ['silo', { name: 'Silo' }],
+  ['pertes', { name: 'Heat losses' }],
 ])
 
 const res = (code: string, unit: string, category: string, extra: Partial<ResourceInfo> = {}): [string, ResourceInfo] =>
@@ -27,7 +27,7 @@ let n = 0
 const row = (from: string, to: string, resource: string, total: number, extra: Partial<EntityFlowRow> = {}): EntityFlowRow => ({
   flow_code: `f${++n}:${from}>${to}:${resource}`, direction: to === 'chaudiere' ? 'in' : 'out', from_entity: from, from_name: info.get(from)?.name ?? from,
   to_entity: to, to_name: info.get(to)?.name ?? to, resource, unit: resources.get(resource)?.unit ?? '', is_loss: false, total, hours: 24,
-  cost: null, unit_price_avg: null, uncosted_hours: null, ...extra,
+  usage: 'consumption', max_quantity: null, cost: null, unit_price_avg: null, uncosted_hours: null, ...extra,
 })
 
 /** Chaudière : mazout 200 L + élec 40 + 10 kWh (deux origines) + eau 5 m3 -> vapeur 70 + 30 kg ; perte de chaleur 60 kWh. */
@@ -144,20 +144,20 @@ describe('Sankey par machine : parts, euros, sélection', () => {
     expect(m.groups.find((g) => g.resource.code === 'mazout')!.resource.valued).toBe(false)
     expect(buildSankey(base({ rows: boiler.filter((r) => r.resource !== 'elec') })).hasEuro).toBe(false)
   })
-  it('seules les machines, stocks et répartiteurs sont sélectionnables', () => {
+  it('tout équipement connu de l\'arbre est sélectionnable, sauf le centre lui-même', () => {
     const m = buildSankey(base())
     const sel = (name: string) => m.nodes.find((x) => x.name === name)!.selectable
     expect(sel('Moulder')).toBe(true)
     expect(sel('Water unit')).toBe(true)
-    expect(sel('Grid')).toBe(false) // source
-    expect(sel('Heat losses')).toBe(false) // sortie pure
+    expect(sel('Grid')).toBe(true)
+    expect(sel('Heat losses')).toBe(true)
     const board = buildSankey(base({ rows: [row('tableau', 'chaudiere', 'elec', 3), row('chaudiere', 'silo', 'pse', 3)] }))
     expect(board.nodes.find((x) => x.name === 'Board')!.selectable).toBe(true) // répartiteur
     expect(board.nodes.find((x) => x.name === 'Silo')!.selectable).toBe(true) // stock
   })
   it('un voisin inconnu de l’arbre (entité désactivée) s’affiche mais n’est pas cliquable', () => {
     const m = buildSankey(base({ rows: [row('fantome', 'chaudiere', 'elec', 3, { from_name: 'Ghost' })] }))
-    expect(m.nodes.find((x) => x.entity === 'fantome')).toMatchObject({ name: 'Ghost', selectable: false, kind: null })
+    expect(m.nodes.find((x) => x.entity === 'fantome')).toMatchObject({ name: 'Ghost', selectable: false })
   })
   it('ressource inconnue du catalogue : repli lisible, jamais d’erreur', () => {
     const m = buildSankey(base({ rows: [row('reseau', 'chaudiere', 'plasma', 3, { unit: 'u' })] }))
@@ -216,31 +216,32 @@ describe('Sankey par machine : épaisseur estimée', () => {
 const tree: TreeNodeDto = {
   type: 'site', code: 'usine', name: 'Plant', children: [
     { type: 'zone', code: 'energie', name: 'Energy', children: [
-      { type: 'entity', code: 'reseau', name: 'Grid', kind: 'source' },
-      { type: 'entity', code: 'tableau', name: 'Board', kind: 'distribution' },
+      { type: 'entity', code: 'reseau', name: 'Grid' },
+      { type: 'entity', code: 'tableau', name: 'Board' },
     ] },
-    { type: 'zone', code: 'exterieur', name: 'Outside', children: [{ type: 'entity', code: 'pertes', name: 'Heat losses', kind: 'sink' }] },
+    { type: 'zone', code: 'exterieur', name: 'Outside', children: [{ type: 'entity', code: 'pertes', name: 'Heat losses' }] },
     { type: 'zone', code: 'production', name: 'Production', children: [
-      { type: 'entity', code: 'formeuse', name: 'Moulder', kind: 'machine' },
-      { type: 'zone', code: 'stock', name: 'Stock', children: [{ type: 'entity', code: 'silo', name: 'Silo', kind: 'storage' }] },
+      { type: 'entity', code: 'formeuse', name: 'Moulder' },
+      { type: 'zone', code: 'stock', name: 'Stock', children: [{ type: 'entity', code: 'silo', name: 'Silo' }] },
     ] },
   ],
 }
 
 describe('liste des machines', () => {
-  it('groupée par zone, sans sources ni sorties pures, zones vides retirées, zones imbriquées aplaties', () => {
+  it('groupée par zone, zones vides retirées, zones imbriquées aplaties', () => {
     const groups = selectableGroups(tree)
     expect(groups.map((g) => [g.label, g.entities.map((e) => e.code)])).toEqual([
-      ['Energy', ['tableau']], ['Production', ['formeuse']], ['Production › Stock', ['silo']],
+      ['Energy', ['reseau', 'tableau']], ['Outside', ['pertes']], ['Production', ['formeuse']], ['Production › Stock', ['silo']],
     ])
   })
-  it('défaut = première machine (sinon première entité) ; une demande inconnue est ignorée', () => {
+  it('défaut = premier équipement de l\'usine ; une demande inconnue est ignorée', () => {
     const groups = selectableGroups(tree)
-    expect(defaultEntity(groups)).toBe('formeuse')
+    expect(defaultEntity(groups)).toBe('reseau')
     expect(defaultEntity([])).toBeNull()
     expect(resolveEntity('silo', 'tableau', groups)).toBe('silo')
-    expect(resolveEntity('reseau', 'tableau', groups)).toBe('tableau') // une source n'est pas sélectionnable
-    expect(resolveEntity(null, 'disparue', groups)).toBe('formeuse')
+    expect(resolveEntity('reseau', 'tableau', groups)).toBe('reseau')
+    expect(resolveEntity('inconnue', 'tableau', groups)).toBe('tableau')
+    expect(resolveEntity(null, 'disparue', groups)).toBe('reseau')
     expect(resolveEntity(undefined, null, [])).toBeNull()
   })
 })

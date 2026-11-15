@@ -10,7 +10,6 @@ import {
   Network, Package, PackageCheck, PlugZap, Popcorn, Recycle, Snowflake, Stamp, Sun, ThermometerSun, Trash2, Truck, Warehouse, Waves,
   Wind, Wrench, Zap, type LucideIcon,
 } from 'lucide-react'
-import type { EntityKind } from '../api/types'
 import { translate, type TKey } from '../i18n/core'
 
 export const ICONS: Record<string, LucideIcon> = {
@@ -28,9 +27,9 @@ export const ICONS: Record<string, LucideIcon> = {
   'arrow-up-from-line': ArrowUpFromLine, boxes: Boxes, box: Box,
 }
 
-const KIND_ICON: Record<EntityKind | 'group', string> = {
-  machine: 'cog', source: 'arrow-up-from-line', sink: 'arrow-down-to-line', distribution: 'network', storage: 'container', group: 'layers',
-}
+/** Un nœud est soit une entité (une icône générique unique, personnalisable), soit une zone repliée. */
+export type NodeKind = 'entity' | 'group'
+const KIND_ICON: Record<NodeKind, string> = { entity: 'cog', group: 'layers' }
 const CATEGORY_ICON: Record<string, string> = { energy: 'zap', water: 'droplet', utility: 'wind', material: 'boxes' }
 
 /** Libellé (traduit) de chaque groupe de ressources = catégorie de la configuration. */
@@ -51,4 +50,4 @@ export function iconFor(name: string | null | undefined, fallback: string): Luci
 }
 export const resourceIcon = (r: { icon?: string | null; category: string }): LucideIcon =>
   iconFor(r.icon, CATEGORY_ICON[r.category] ?? 'boxes')
-export const entityIcon = (kind: EntityKind | 'group', icon?: string | null): LucideIcon => iconFor(icon, KIND_ICON[kind])
+export const entityIcon = (kind: NodeKind, icon?: string | null): LucideIcon => iconFor(icon, KIND_ICON[kind])

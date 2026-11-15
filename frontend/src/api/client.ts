@@ -80,8 +80,23 @@ export function bumpSessionEpoch(): number {
 }
 
 // ----------------------------------------------------------------------------- requêtes
+/**
+ * Projet (usine) affiché : ajouté à chaque appel de données (`?project=<code>`) ; null = projet par défaut (pas de paramètre).
+ * Les comptes, la santé du serveur et la liste des projets sont communs à tous les projets : jamais de paramètre pour eux.
+ */
+let currentProject: string | null = null
+export function setCurrentProject(code: string | null): void {
+  currentProject = code
+}
+export function getCurrentProject(): string | null {
+  return currentProject
+}
+const GLOBAL_PATHS = ['/auth', '/health', '/projects', '/admin/users', '/admin/roles']
+const isGlobalPath = (path: string) => GLOBAL_PATHS.some((p) => path === p || path.startsWith(`${p}/`))
+
 export function apiUrl(path: string, params: Params = {}): string {
   const qs = new URLSearchParams()
+  if (currentProject && !isGlobalPath(path)) qs.set('project', currentProject)
   for (const [k, v] of Object.entries(params)) {
     if (v !== undefined && v !== null && v !== '') qs.set(k, String(v))
   }
@@ -148,4 +163,12 @@ export function postJson<T = void>(path: string, body?: unknown): Promise<T> {
 
 export function patchJson<T>(path: string, body: unknown): Promise<T> {
   return request<T>('PATCH', path, { body })
+}
+
+export function putJson<T>(path: string, body: unknown): Promise<T> {
+  return request<T>('PUT', path, { body })
+}
+
+export function deleteJson<T = void>(path: string): Promise<T> {
+  return request<T>('DELETE', path)
 }

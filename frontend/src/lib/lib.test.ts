@@ -5,7 +5,7 @@ import { fmtMoney, fmtNumber, fmtQty, fmtUnitPrice } from './format'
 import { ICONS, entityIcon, groupLabel, resourceIcon } from './icons'
 import { readFileSync } from 'node:fs'
 import { addDays, daysBetween, fmtBucket, fmtDayLong, fmtHourRange, localDate, startOfLocalDay, zonedParts, zonedToEpoch } from './time'
-import { buildItems, buildResourceItems, checkState, filterItems, setVisible, sortItems } from './tree'
+import { buildItems, buildResourceItems, checkState, filterItems, setVisible, zonesFirst } from './tree'
 
 const TZ = 'Europe/Brussels'
 
@@ -99,16 +99,16 @@ describe('formats', () => {
 const tree: TreeNodeDto = {
   type: 'site', code: 's', name: 'Usine', children: [
     { type: 'zone', code: 'z1', name: 'Production', children: [
-      { type: 'entity', code: 'formeuse', name: 'Formeuse', kind: 'machine' },
-      { type: 'entity', code: 'premousseur', name: 'Prémousseur', kind: 'machine' },
+      { type: 'entity', code: 'formeuse', name: 'Formeuse' },
+      { type: 'entity', code: 'premousseur', name: 'Prémousseur' },
     ] },
     { type: 'zone', code: 'z2', name: 'Vide', children: [] },
-    { type: 'entity', code: 'seule', name: 'Machine seule', kind: 'machine' },
+    { type: 'entity', code: 'seule', name: 'Machine seule' },
   ],
 }
 
 describe("arbre de filtre", () => {
-  const root = sortItems(buildItems(tree))
+  const root = zonesFirst(buildItems(tree))
   const zone = root.children.find((c) => c.label === 'Production')!
   it('ignore les zones vides et liste toutes les entités', () => {
     expect(root.children.map((c) => c.label)).toEqual(['Production', 'Machine seule'])
@@ -171,13 +171,14 @@ describe('groupes de ressources', () => {
 })
 
 describe('pictogrammes', () => {
-  it('choisit le pictogramme demandé, sinon celui de la catégorie ou du type', () => {
+  it('choisit le pictogramme demandé, sinon celui de la catégorie, sinon l\'icône générique', () => {
     expect(resourceIcon({ icon: 'fuel', category: 'energy' })).toBe(ICONS.fuel)
     expect(resourceIcon({ category: 'water' })).toBe(ICONS.droplet)
     expect(resourceIcon({ icon: 'inconnu', category: 'energy' })).toBe(ICONS.zap)
-    expect(entityIcon('machine', 'flame')).toBe(ICONS.flame)
-    expect(entityIcon('storage')).toBe(ICONS.container)
-    expect(entityIcon('sink', null)).toBe(ICONS['arrow-down-to-line'])
+    expect(entityIcon('entity', 'flame')).toBe(ICONS.flame)
+    expect(entityIcon('entity')).toBe(ICONS.cog)
+    expect(entityIcon('entity', null)).toBe(ICONS.cog)
+    expect(entityIcon('group')).toBe(ICONS.layers)
   })
   it("tous les pictogrammes du fichier de l'usine démo existent dans le catalogue", () => {
     const yaml = readFileSync(new URL('../../../config/usine_demo.yaml', import.meta.url), 'utf8')
@@ -206,5 +207,28 @@ describe('euros', () => {
     expect(fmtMoney(24.0884)).toBe('€24.09')
     expect(fmtMoney(347.2)).toBe('€347')
     expect(fmtUnitPrice(0.28, 'EUR', 'kWh')).toBe('€0.28/kWh')
+  })
+})
+
+describe("ordre d'affichage choisi", () => {
+  inLang('fr')
+  it("les groupes suivent le rang donné par le serveur, les ressources l'ordre reçu", () => {
+    const rows = [
+      { ...RESOURCES[4], group_position: 0 }, { ...RESOURCES[2], group_position: 1 },
+      { ...RESOURCES[1], group_position: 2 }, { ...RESOURCES[0], group_position: 2 },
+    ]
+    const root = buildResourceItems(rows)
+    expect(root.children.map((g) => g.label)).toEqual(['Matières', 'Eau', 'Énergie'])
+    expect(root.children[2].children.map((r) => r.id)).toEqual(['mazout', 'elec'])      // pas d'ordre alphabétique
+  })
+  it("les machines gardent l'ordre du serveur, les zones passent avant", () => {
+    const root = zonesFirst(buildItems({
+      type: 'site', code: 's', name: 'U', children: [
+        { type: 'entity', code: 'b', name: 'B' }, { type: 'entity', code: 'a', name: 'A' },
+        { type: 'zone', code: 'z2', name: 'Z2', children: [{ type: 'entity', code: 'y', name: 'Y' }] },
+        { type: 'zone', code: 'z1', name: 'Z1', children: [{ type: 'entity', code: 'x', name: 'X' }] },
+      ],
+    }))
+    expect(root.children.map((c) => c.id)).toEqual(['zone:z2', 'zone:z1', 'b', 'a'])
   })
 })

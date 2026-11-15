@@ -17,7 +17,7 @@ from psycopg.rows import tuple_row
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .. import config_edit as ce
-from ..config import I18N_LANGS, RESOURCE_CATEGORIES, ConfigError, parse_config
+from ..config import DEFAULT_GROUP_ORDER, I18N_LANGS, RESOURCE_CATEGORIES, ConfigError, default_flow_code, parse_config
 from ..loader import LoaderError, apply_config
 from .auth_deps import ApiError, require_permission
 from .util import get_conn
@@ -69,8 +69,27 @@ class ConfigEditor:
                 "reactivated": {k: summary[k]["reactivated"] for k in ("entities", "flows")}, "_cfg": cfg}
 
 
+def project_editor(app, project: dict) -> ConfigEditor | None:
+    """Éditeur du fichier d'un projet (dossier des projets, voir projects.py) ; None si le dossier ou le fichier manque."""
+    folder = getattr(app.state, "projects_dir", None)
+    if folder is None or not project.get("config_file") or not (folder / project["config_file"]).is_file():
+        return None
+    path = (folder / project["config_file"]).resolve()
+    return app.state.editors.setdefault(path, ConfigEditor(path))
+
+
 def editor_of(request: Request) -> ConfigEditor | None:
-    return getattr(request.app.state, "editor", None)
+    """Éditeur du projet de la requête : le fichier d'usine (`--config`) pour le projet par défaut, le fichier du projet sinon.
+    `request.state.project` est posé par get_conn : la route doit dépendre de la connexion."""
+    project = getattr(request.state, "project", None)
+    if project is None or project["is_default"]:
+        return getattr(request.app.state, "editor", None)
+    return project_editor(request.app, project)
+
+
+def is_default_project(request: Request) -> bool:
+    project = getattr(request.state, "project", None)
+    return project is None or project["is_default"]
 
 
 EDIT_CODES = {404: "not_found", 409: "edit_conflict", 422: "edit_invalid"}
@@ -94,7 +113,7 @@ def _apply(request: Request, conn, mutate: Callable[[str], str]) -> dict:
         raise ApiError(409, "edit_conflict", str(exc)) from None
     cfg = result.pop("_cfg")
     live = getattr(request.app.state, "live", None)
-    if live is not None:                         # la simulation en continu suit la nouvelle configuration
+    if live is not None and is_default_project(request):   # la simulation en continu (projet par défaut seulement) suit la nouvelle configuration
         live.reload_config(cfg)
     return result
 
@@ -148,6 +167,7 @@ class ResourceCreate(ResourceIn):
 
 class ZoneIn(_Named):
     parent: str | None = Field(None, description="code de la zone parente (vide = zone de premier niveau)")
+    boundary: Literal["in", "out"] | None = Field(None, description="frontière de l'usine : in = extérieur d'où l'on reçoit, out = extérieur où l'on envoie ; vide = zone intérieure")
     description: str | None = Field(None, max_length=500)
 
 
@@ -159,27 +179,30 @@ class FlowIn(_In):
     code: str | None = Field(None, description="flux existant à garder tel quel ; vide = nouveau flux")
     direction: Literal["in", "out"] | None = Field(None, description="in = entrée de l'entité, out = sortie")
     resource: str | None = None
-    other: str | None = Field(None, description="entité à l'autre bout du flux")
+    other: str | None = Field(None, description="entité à l'autre bout du flux ; sur un flux existant, la remplace (le flux garde son historique)")
+    loss: bool | None = Field(None, description="sortie seulement : perte ; sur un flux existant, absent = inchangé")
+    description: str | None = Field(None, max_length=500)
+    usage: Literal["consumption", "transit", "storage"] | None = Field(
+        None, description="entrée seulement : consommation (défaut), transit ou stockage ; sur un flux existant, remplace son usage")
+    max: float | None = Field(None, gt=0, description="consommation maximale par heure, ou capacité du stock (unité de la ressource)")
+    no_max: bool = Field(False, description="flux existant seulement : retire le maximum")
+
+
+class FlowCreate(_In):
+    from_entity: str = Field(description="équipement d'origine")
+    to_entity: str = Field(description="équipement de destination")
+    resource: str
     loss: bool = False
     description: str | None = Field(None, max_length=500)
+    usage: Literal["consumption", "transit", "storage"] | None = Field(None, description="comment la destination utilise le flux (défaut : consommation)")
+    max: float | None = Field(None, gt=0, description="consommation maximale par heure, ou capacité du stock")
 
 
 class EntityIn(_Named):
-    kind: Literal["source", "machine", "distribution", "storage", "sink"]
-    type: str | None = Field(None, pattern=r"^[a-z0-9_]*$", max_length=60, description="type libre (compresseur...)")
     zone: str | None = None
     icon: str | None = Field(None, pattern=ICON)
-    description: str | None = Field(None, max_length=500)
-    attributes: dict[str, str | int | float | bool] = Field(default_factory=dict)
-    flows: list[FlowIn] | None = Field(None, description="liste COMPLÈTE des flux de l'entité ; absent = inchangés")
-
-    @field_validator("attributes")
-    @classmethod
-    def _attributes(cls, v):
-        bad = [k for k in v if not ce.CODE_RE.match(k)]
-        if bad:
-            raise ValueError(f"nom de caractéristique invalide : {', '.join(bad)} (minuscules sans accents, chiffres et _)")
-        return v
+    description: str | None = Field(None, max_length=5000, description="documentation de l'équipement, en mini-Markdown (une seule langue)")
+    flows: list[FlowIn] | None = Field(None, description="liste COMPLÈTE des flux de l'équipement ; absent = inchangés")
 
 
 class EntityCreate(EntityIn):
@@ -196,14 +219,15 @@ def _flows(body: EntityIn) -> list[dict] | None:
 
 # ----------------------------------------------------------------------------- routes
 @router.get("/config/editable", summary="Contenu modifiable du fichier d'usine (ressources, zones, entités, flux)")
-def editable(request: Request):
+def editable(request: Request, conn=Depends(get_conn)):
     editor = editor_of(request)
     if editor is None:
         return {"enabled": False, "file": None, "reason": "no_config_file"}
     data = ce.load(editor.read())
     pick = lambda section: [x for x in data.get(section) or [] if isinstance(x, dict)]
     flows = [{"code": ce.flow_code(f), "from": f.get("from"), "to": f.get("to"), "resource": f.get("resource"),
-              "loss": bool(f.get("loss")), "description": f.get("description")} for f in pick("flows")]
+              "loss": bool(f.get("loss")), "description": f.get("description"),
+              "usage": f.get("usage") or "consumption", "max": f.get("max")} for f in pick("flows")]
     return {"enabled": True, "file": editor.path.name, "reason": None, "resources": pick("resources"),
             "zones": pick("zones"), "entities": pick("entities"), "flows": flows}
 
@@ -228,12 +252,43 @@ def update_zone(code: str, body: ZoneIn, request: Request, conn=Depends(get_conn
     return {"code": code, **_apply(request, conn, lambda t: ce.upsert_zone(t, code, _fields(body), False))}
 
 
-@router.post("/entities", status_code=201, summary="Ajouter une machine, source, stock, sortie... avec ses flux")
+@router.post("/entities", status_code=201, summary="Ajouter un équipement (chaudière, réseau, stock, sortie...) avec ses flux")
 def create_entity(body: EntityCreate, request: Request, conn=Depends(get_conn)):
     return {"code": body.code,
             **_apply(request, conn, lambda t: ce.upsert_entity(t, body.code, _fields(body), _flows(body), True))}
 
 
-@router.patch("/entities/{code}", summary="Modifier une entité et ses flux (un flux retiré est désactivé, son historique reste)")
+@router.post("/flows", status_code=201, summary="Ajouter un flux seul entre deux équipements")
+def create_flow(body: FlowCreate, request: Request, conn=Depends(get_conn)):
+    code = default_flow_code({"from": body.from_entity, "to": body.to_entity, "resource": body.resource})
+    return {"code": code, **_apply(request, conn, lambda t: ce.add_flow(
+        t, body.from_entity, body.to_entity, body.resource, body.loss, body.usage, body.max, body.description))}
+
+
+@router.patch("/entities/{code}", summary="Modifier un équipement et ses flux (un flux retiré est désactivé, son historique reste)")
 def update_entity(code: str, body: EntityIn, request: Request, conn=Depends(get_conn)):
     return {"code": code, **_apply(request, conn, lambda t: ce.upsert_entity(t, code, _fields(body), _flows(body), False))}
+
+
+class OrderIn(_In):
+    kind: Literal["resources", "groups", "zones", "entities"] = Field(description="ce qu'on ordonne")
+    parent: str | None = Field(None, description="resources : groupe (catégorie) ; zones : zone parente (absent = racine) ; entities : zone")
+    codes: list[str] = Field(min_length=1, max_length=1000, description="codes des éléments VOISINS, dans le nouvel ordre")
+
+
+@router.put("/order", summary="Changer l'ordre d'affichage de ressources, groupes, zones ou équipements voisins (réécrit l'ordre dans le fichier)")
+def set_order(body: OrderIn, request: Request, conn=Depends(get_conn)):
+    if body.kind == "groups":
+        if len(set(body.codes)) != len(body.codes) or any(c not in RESOURCE_CATEGORIES for c in body.codes):
+            raise ApiError(422, "edit_invalid", f"groups: expected distinct groups among {', '.join(sorted(RESOURCE_CATEGORIES))}")
+        order = body.codes + [g for g in DEFAULT_GROUP_ORDER if g not in body.codes]
+        return _apply(request, conn, lambda t: ce.set_groups(t, order))
+    if body.kind == "resources":
+        if not body.parent:
+            raise ApiError(422, "edit_invalid", "resources: `parent` (the group) is required")
+        siblings = lambda item: (item.get("category") or "utility") == body.parent
+    elif body.kind == "zones":
+        siblings = lambda item: (item.get("parent") or None) == (body.parent or None)
+    else:
+        siblings = lambda item: (item.get("zone") or None) == (body.parent or None)
+    return _apply(request, conn, lambda t: ce.reorder_items(t, body.kind, body.codes, siblings))

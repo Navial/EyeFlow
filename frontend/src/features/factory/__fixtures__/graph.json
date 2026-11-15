@@ -1,1 +1,1304 @@
-{"at":"2026-10-23T10:00:00+02:00","timezone":"Europe/Brussels","currency":"EUR","level":"flows","resources":[{"code":"air","name":"Air comprimé","unit":"m3","category":"utility","color":"#27AE60","icon":"wind","valuation":null},{"code":"chaleur","name":"Chaleur perdue","unit":"kWh","category":"energy","color":"#E74C3C","icon":"thermometer-sun","valuation":null},{"code":"eau_brute","name":"Eau brute (ville ou pluie)","unit":"m3","category":"water","color":"#1F618D","icon":"droplet","valuation":null},{"code":"eau_douce","name":"Eau adoucie","unit":"m3","category":"water","color":"#3498DB","icon":"droplets","valuation":null},{"code":"eau_osmosee","name":"Eau osmosée","unit":"m3","category":"water","color":"#00BCD4","icon":"glass-water","valuation":null},{"code":"eau_sale","name":"Eau sale (rejets)","unit":"m3","category":"water","color":"#7D6608","icon":"droplet-off","valuation":null},{"code":"elec","name":"Électricité","unit":"kWh","category":"energy","color":"#F5A623","icon":"zap","valuation":"tariff"},{"code":"mazout","name":"Mazout","unit":"L","category":"energy","color":"#6D4C41","icon":"fuel","valuation":null},{"code":"polystyrene","name":"Polystyrène (billes brutes)","unit":"kg","category":"material","color":"#90A4AE","icon":"grip","valuation":null},{"code":"polystyrene_preexpanse","name":"Polystyrène pré-expansé","unit":"kg","category":"material","color":"#F06292","icon":"popcorn","valuation":null},{"code":"produit_fini","name":"Pièces moulées (produit fini)","unit":"kg","category":"material","color":"#C0CA33","icon":"package","valuation":null},{"code":"vapeur","name":"Vapeur","unit":"kg","category":"energy","color":"#8E44AD","icon":"cloud-fog","valuation":null}],"zones":[{"code":"energie","name":"Énergie","parent_code":"usine"},{"code":"exterieur","name":"Extérieur (fournisseurs, environnement)","parent_code":null},{"code":"production","name":"Production","parent_code":"usine"},{"code":"usine","name":"Usine démo","parent_code":null},{"code":"utilites","name":"Utilités","parent_code":"usine"}],"nodes":[{"code":"adoucisseur","name":"Adoucisseur","kind":"machine","type":"adoucisseur","zone":"utilites","display":{"icon":"flask-conical"},"attributes":{},"storage":null},{"code":"chaudiere","name":"Chaudière","kind":"machine","type":"chaudiere","zone":"utilites","display":{"icon":"flame"},"attributes":{"combustible":"mazout","puissance_kw":400},"storage":null},{"code":"citerne_mazout","name":"Citerne mazout","kind":"source","type":"combustible","zone":"energie","display":{"icon":"barrel"},"attributes":{},"storage":null},{"code":"compresseur","name":"Compresseur","kind":"machine","type":"compresseur","zone":"utilites","display":{"icon":"gauge"},"attributes":{"puissance_kw":37},"storage":null},{"code":"dechets_matiere","name":"Déchets de matière","kind":"sink","type":"perte","zone":"exterieur","display":{"icon":"trash-2"},"attributes":{},"storage":null},{"code":"eau_pluie","name":"Eau de pluie","kind":"source","type":"eau","zone":"exterieur","display":{"icon":"cloud-rain"},"attributes":{},"storage":null},{"code":"eau_ville","name":"Eau de ville","kind":"source","type":"eau","zone":"exterieur","display":{"icon":"building-2"},"attributes":{},"storage":null},{"code":"egout","name":"Égout (eau sale)","kind":"sink","type":"rejet","zone":"exterieur","display":{"icon":"waves"},"attributes":{},"storage":null},{"code":"expedition","name":"Expédition","kind":"sink","type":"livraison","zone":"exterieur","display":{"icon":"package-check"},"attributes":{},"storage":null},{"code":"formeuse","name":"Formeuse","kind":"machine","type":"formeuse","zone":"production","display":{"icon":"stamp"},"attributes":{},"storage":null},{"code":"fournisseur_pse","name":"Fournisseur de polystyrène","kind":"source","type":"matiere_premiere","zone":"exterieur","display":{"icon":"truck"},"attributes":{},"storage":null},{"code":"fuites_air","name":"Fuites d'air comprimé","kind":"sink","type":"perte","zone":"exterieur","display":{"icon":"wind"},"attributes":{},"storage":null},{"code":"osmoseur","name":"Osmoseur","kind":"machine","type":"osmoseur","zone":"utilites","display":{"icon":"filter"},"attributes":{},"storage":null},{"code":"panneau_solaire","name":"Panneaux solaires","kind":"source","type":"photovoltaique","zone":"energie","display":{"icon":"sun"},"attributes":{"puissance_crete_kwc":99},"storage":null},{"code":"pertes_chaleur","name":"Pertes de chaleur","kind":"sink","type":"perte","zone":"exterieur","display":{"icon":"thermometer-sun"},"attributes":{},"storage":null},{"code":"premousseur","name":"Prémousseur","kind":"machine","type":"premousseur","zone":"production","display":{"icon":"expand"},"attributes":{},"storage":null},{"code":"radiateur","name":"Radiateur","kind":"machine","type":"echangeur","zone":"production","display":{"icon":"heater"},"attributes":{},"storage":null},{"code":"reseau_elec","name":"Réseau électrique","kind":"source","type":"reseau_electrique","zone":"exterieur","display":{"icon":"plug-zap"},"attributes":{},"storage":null},{"code":"silo_pse","name":"Silos de stockage","kind":"storage","type":"silo","zone":"production","display":{"icon":"cylinder"},"attributes":{"capacity":8000,"initial_level":3000},"storage":[{"resource":"polystyrene_preexpanse","level":3239.2808999999993,"capacity":8000.0}]},{"code":"tableau_elec","name":"Tableau électrique général","kind":"distribution","type":"tableau_electrique","zone":"energie","display":{"icon":"circuit-board"},"attributes":{},"storage":null}],"edges":[{"code":"adoucisseur>egout:eau_sale","name":null,"from_entity":"adoucisseur","to_entity":"egout","resource":"eau_sale","unit":"m3","color":"#7D6608","is_loss":true,"mode":"measured","quantity":0.0394,"quality":0,"unit_price":null,"price_period":null,"cost":null},{"code":"adoucisseur>osmoseur:eau_douce","name":null,"from_entity":"adoucisseur","to_entity":"osmoseur","resource":"eau_douce","unit":"m3","color":"#3498DB","is_loss":false,"mode":"measured","quantity":0.6341,"quality":0,"unit_price":null,"price_period":null,"cost":null},{"code":"adoucisseur>radiateur:eau_douce","name":null,"from_entity":"adoucisseur","to_entity":"radiateur","resource":"eau_douce","unit":"m3","color":"#3498DB","is_loss":false,"mode":"measured","quantity":0.0933,"quality":0,"unit_price":null,"price_period":null,"cost":null},{"code":"chaudiere>formeuse:vapeur","name":null,"from_entity":"chaudiere","to_entity":"formeuse","resource":"vapeur","unit":"kg","color":"#8E44AD","is_loss":false,"mode":"measured","quantity":349.3259,"quality":0,"unit_price":null,"price_period":null,"cost":null},{"code":"chaudiere>pertes_chaleur:chaleur","name":null,"from_entity":"chaudiere","to_entity":"pertes_chaleur","resource":"chaleur","unit":"kWh","color":"#E74C3C","is_loss":true,"mode":"computed","quantity":132.4325,"quality":0,"unit_price":null,"price_period":null,"cost":null},{"code":"chaudiere>premousseur:vapeur","name":null,"from_entity":"chaudiere","to_entity":"premousseur","resource":"vapeur","unit":"kg","color":"#8E44AD","is_loss":false,"mode":"measured","quantity":93.4453,"quality":0,"unit_price":null,"price_period":null,"cost":null},{"code":"citerne_mazout>chaudiere:mazout","name":null,"from_entity":"citerne_mazout","to_entity":"chaudiere","resource":"mazout","unit":"L","color":"#6D4C41","is_loss":false,"mode":"measured","quantity":41.005,"quality":0,"unit_price":null,"price_period":null,"cost":null},{"code":"compresseur>formeuse:air","name":null,"from_entity":"compresseur","to_entity":"formeuse","resource":"air","unit":"m3","color":"#27AE60","is_loss":false,"mode":"measured","quantity":148.6954,"quality":0,"unit_price":null,"price_period":null,"cost":null},{"code":"compresseur>fuites_air:air","name":null,"from_entity":"compresseur","to_entity":"fuites_air","resource":"air","unit":"m3","color":"#27AE60","is_loss":true,"mode":"computed","quantity":37.1146,"quality":0,"unit_price":null,"price_period":null,"cost":null},{"code":"compresseur>pertes_chaleur:chaleur","name":null,"from_entity":"compresseur","to_entity":"pertes_chaleur","resource":"chaleur","unit":"kWh","color":"#E74C3C","is_loss":true,"mode":"computed","quantity":29.034,"quality":0,"unit_price":null,"price_period":null,"cost":null},{"code":"compresseur>premousseur:air","name":null,"from_entity":"compresseur","to_entity":"premousseur","resource":"air","unit":"m3","color":"#27AE60","is_loss":false,"mode":"measured","quantity":62.7394,"quality":0,"unit_price":null,"price_period":null,"cost":null},{"code":"eau_pluie>adoucisseur:eau_brute","name":null,"from_entity":"eau_pluie","to_entity":"adoucisseur","resource":"eau_brute","unit":"m3","color":"#1F618D","is_loss":false,"mode":"measured","quantity":0.0,"quality":0,"unit_price":null,"price_period":null,"cost":null},{"code":"eau_ville>adoucisseur:eau_brute","name":null,"from_entity":"eau_ville","to_entity":"adoucisseur","resource":"eau_brute","unit":"m3","color":"#1F618D","is_loss":false,"mode":"measured","quantity":0.7669,"quality":0,"unit_price":null,"price_period":null,"cost":null},{"code":"formeuse>dechets_matiere:polystyrene_preexpanse","name":null,"from_entity":"formeuse","to_entity":"dechets_matiere","resource":"polystyrene_preexpanse","unit":"kg","color":"#F06292","is_loss":true,"mode":"computed","quantity":4.6745,"quality":0,"unit_price":null,"price_period":null,"cost":null},{"code":"formeuse>expedition:produit_fini","name":null,"from_entity":"formeuse","to_entity":"expedition","resource":"produit_fini","unit":"kg","color":"#C0CA33","is_loss":false,"mode":"measured","quantity":157.5832,"quality":0,"unit_price":null,"price_period":null,"cost":null},{"code":"formeuse>pertes_chaleur:chaleur","name":null,"from_entity":"formeuse","to_entity":"pertes_chaleur","resource":"chaleur","unit":"kWh","color":"#E74C3C","is_loss":true,"mode":"computed","quantity":74.892,"quality":0,"unit_price":null,"price_period":null,"cost":null},{"code":"formeuse>radiateur:eau_douce","name":null,"from_entity":"formeuse","to_entity":"radiateur","resource":"eau_douce","unit":"m3","color":"#3498DB","is_loss":false,"mode":"measured","quantity":2.492,"quality":0,"unit_price":null,"price_period":null,"cost":null},{"code":"fournisseur_pse>premousseur:polystyrene","name":null,"from_entity":"fournisseur_pse","to_entity":"premousseur","resource":"polystyrene","unit":"kg","color":"#90A4AE","is_loss":false,"mode":"measured","quantity":211.2758,"quality":0,"unit_price":null,"price_period":null,"cost":null},{"code":"injection_pv","name":null,"from_entity":"panneau_solaire","to_entity":"reseau_elec","resource":"elec","unit":"kWh","color":"#F5A623","is_loss":false,"mode":"measured","quantity":0.0,"quality":0,"unit_price":0.06,"price_period":"unique","cost":-0.0},{"code":"osmoseur>chaudiere:eau_osmosee","name":null,"from_entity":"osmoseur","to_entity":"chaudiere","resource":"eau_osmosee","unit":"m3","color":"#00BCD4","is_loss":false,"mode":"measured","quantity":0.4649,"quality":0,"unit_price":null,"price_period":null,"cost":null},{"code":"osmoseur>egout:eau_sale","name":null,"from_entity":"osmoseur","to_entity":"egout","resource":"eau_sale","unit":"m3","color":"#7D6608","is_loss":true,"mode":"measured","quantity":0.1692,"quality":0,"unit_price":null,"price_period":null,"cost":null},{"code":"panneau_solaire>tableau_elec:elec","name":null,"from_entity":"panneau_solaire","to_entity":"tableau_elec","resource":"elec","unit":"kWh","color":"#F5A623","is_loss":false,"mode":"measured","quantity":13.8919,"quality":0,"unit_price":0.0,"price_period":"unique","cost":0.0},{"code":"premousseur>dechets_matiere:polystyrene","name":null,"from_entity":"premousseur","to_entity":"dechets_matiere","resource":"polystyrene","unit":"kg","color":"#90A4AE","is_loss":true,"mode":"computed","quantity":3.1691,"quality":0,"unit_price":null,"price_period":null,"cost":null},{"code":"premousseur>pertes_chaleur:chaleur","name":null,"from_entity":"premousseur","to_entity":"pertes_chaleur","resource":"chaleur","unit":"kWh","color":"#E74C3C","is_loss":true,"mode":"computed","quantity":23.3802,"quality":0,"unit_price":null,"price_period":null,"cost":null},{"code":"premousseur>silo_pse:polystyrene_preexpanse","name":null,"from_entity":"premousseur","to_entity":"silo_pse","resource":"polystyrene_preexpanse","unit":"kg","color":"#F06292","is_loss":false,"mode":"measured","quantity":208.1066,"quality":0,"unit_price":null,"price_period":null,"cost":null},{"code":"radiateur>formeuse:eau_douce","name":null,"from_entity":"radiateur","to_entity":"formeuse","resource":"eau_douce","unit":"m3","color":"#3498DB","is_loss":false,"mode":"measured","quantity":2.5854,"quality":0,"unit_price":null,"price_period":null,"cost":null},{"code":"reseau_elec>tableau_elec:elec","name":null,"from_entity":"reseau_elec","to_entity":"tableau_elec","resource":"elec","unit":"kWh","color":"#F5A623","is_loss":false,"mode":"measured","quantity":75.5189,"quality":0,"unit_price":0.28,"price_period":"HP","cost":21.145292},{"code":"silo_pse>formeuse:polystyrene_preexpanse","name":null,"from_entity":"silo_pse","to_entity":"formeuse","resource":"polystyrene_preexpanse","unit":"kg","color":"#F06292","is_loss":false,"mode":"measured","quantity":162.2577,"quality":0,"unit_price":null,"price_period":null,"cost":null},{"code":"tableau_elec>chaudiere:elec","name":null,"from_entity":"tableau_elec","to_entity":"chaudiere","resource":"elec","unit":"kWh","color":"#F5A623","is_loss":false,"mode":"measured","quantity":4.5499,"quality":0,"unit_price":0.28,"price_period":"HP","cost":1.273972},{"code":"tableau_elec>compresseur:elec","name":null,"from_entity":"tableau_elec","to_entity":"compresseur","resource":"elec","unit":"kWh","color":"#F5A623","is_loss":false,"mode":"measured","quantity":32.26,"quality":0,"unit_price":0.28,"price_period":"HP","cost":9.0328},{"code":"tableau_elec>formeuse:elec","name":null,"from_entity":"tableau_elec","to_entity":"formeuse","resource":"elec","unit":"kWh","color":"#F5A623","is_loss":false,"mode":"measured","quantity":40.2704,"quality":0,"unit_price":0.28,"price_period":"HP","cost":11.275712000000002},{"code":"tableau_elec>osmoseur:elec","name":null,"from_entity":"tableau_elec","to_entity":"osmoseur","resource":"elec","unit":"kWh","color":"#F5A623","is_loss":false,"mode":"measured","quantity":0.7241,"quality":0,"unit_price":0.28,"price_period":"HP","cost":0.202748},{"code":"tableau_elec>premousseur:elec","name":null,"from_entity":"tableau_elec","to_entity":"premousseur","resource":"elec","unit":"kWh","color":"#F5A623","is_loss":false,"mode":"measured","quantity":11.6064,"quality":0,"unit_price":0.28,"price_period":"HP","cost":3.2497920000000007}]}
+{
+ "at": "2026-10-23T10:00:00+02:00",
+ "timezone": "Europe/Brussels",
+ "currency": "EUR",
+ "level": "flows",
+ "resources": [
+  {
+   "code": "air",
+   "name": "Compressed air",
+   "unit": "m3",
+   "category": "utility",
+   "color": "#27AE60",
+   "icon": "wind",
+   "valuation": null,
+   "names": {
+    "en": "Compressed air",
+    "fr": "Air comprimé",
+    "it": "Aria compressa"
+   }
+  },
+  {
+   "code": "chaleur",
+   "name": "Waste heat",
+   "unit": "kWh",
+   "category": "energy",
+   "color": "#E74C3C",
+   "icon": "thermometer-sun",
+   "valuation": null,
+   "names": {
+    "en": "Waste heat",
+    "fr": "Chaleur perdue",
+    "it": "Calore di scarto"
+   }
+  },
+  {
+   "code": "eau_brute",
+   "name": "Raw water (mains or rain)",
+   "unit": "m3",
+   "category": "water",
+   "color": "#1F618D",
+   "icon": "droplet",
+   "valuation": null,
+   "names": {
+    "en": "Raw water (mains or rain)",
+    "fr": "Eau brute (ville ou pluie)",
+    "it": "Acqua grezza (rete idrica o piovana)"
+   }
+  },
+  {
+   "code": "eau_douce",
+   "name": "Softened water",
+   "unit": "m3",
+   "category": "water",
+   "color": "#3498DB",
+   "icon": "droplets",
+   "valuation": null,
+   "names": {
+    "en": "Softened water",
+    "fr": "Eau adoucie",
+    "it": "Acqua addolcita"
+   }
+  },
+  {
+   "code": "eau_osmosee",
+   "name": "Reverse-osmosis water",
+   "unit": "m3",
+   "category": "water",
+   "color": "#00BCD4",
+   "icon": "glass-water",
+   "valuation": null,
+   "names": {
+    "en": "Reverse-osmosis water",
+    "fr": "Eau osmosée",
+    "it": "Acqua osmotizzata"
+   }
+  },
+  {
+   "code": "eau_sale",
+   "name": "Wastewater (discharge)",
+   "unit": "m3",
+   "category": "water",
+   "color": "#7D6608",
+   "icon": "droplet-off",
+   "valuation": null,
+   "names": {
+    "en": "Wastewater (discharge)",
+    "fr": "Eau sale (rejets)",
+    "it": "Acque reflue (scarichi)"
+   }
+  },
+  {
+   "code": "elec",
+   "name": "Electricity",
+   "unit": "kWh",
+   "category": "energy",
+   "color": "#F5A623",
+   "icon": "zap",
+   "valuation": "tariff",
+   "names": {
+    "en": "Electricity",
+    "fr": "Électricité",
+    "it": "Elettricità"
+   }
+  },
+  {
+   "code": "mazout",
+   "name": "Heating oil",
+   "unit": "L",
+   "category": "energy",
+   "color": "#6D4C41",
+   "icon": "fuel",
+   "valuation": "tariff",
+   "names": {
+    "en": "Heating oil",
+    "fr": "Mazout",
+    "it": "Olio combustibile"
+   }
+  },
+  {
+   "code": "polystyrene",
+   "name": "Polystyrene (raw beads)",
+   "unit": "kg",
+   "category": "material",
+   "color": "#90A4AE",
+   "icon": "grip",
+   "valuation": null,
+   "names": {
+    "en": "Polystyrene (raw beads)",
+    "fr": "Polystyrène (billes brutes)",
+    "it": "Polistirene (perle grezze)"
+   }
+  },
+  {
+   "code": "polystyrene_preexpanse",
+   "name": "Pre-expanded polystyrene",
+   "unit": "kg",
+   "category": "material",
+   "color": "#F06292",
+   "icon": "popcorn",
+   "valuation": null,
+   "names": {
+    "en": "Pre-expanded polystyrene",
+    "fr": "Polystyrène pré-expansé",
+    "it": "Polistirene preespanso"
+   }
+  },
+  {
+   "code": "produit_fini",
+   "name": "Moulded parts (finished product)",
+   "unit": "kg",
+   "category": "material",
+   "color": "#C0CA33",
+   "icon": "package",
+   "valuation": null,
+   "names": {
+    "en": "Moulded parts (finished product)",
+    "fr": "Pièces moulées (produit fini)",
+    "it": "Pezzi stampati (prodotto finito)"
+   }
+  },
+  {
+   "code": "vapeur",
+   "name": "Steam",
+   "unit": "kg",
+   "category": "energy",
+   "color": "#8E44AD",
+   "icon": "cloud-fog",
+   "valuation": null,
+   "names": {
+    "en": "Steam",
+    "fr": "Vapeur",
+    "it": "Vapore"
+   }
+  }
+ ],
+ "zones": [
+  {
+   "code": "energie",
+   "name": "Energy",
+   "parent_code": "usine",
+   "boundary": null,
+   "names": {
+    "en": "Energy",
+    "fr": "Énergie",
+    "it": "Energia"
+   }
+  },
+  {
+   "code": "exterieur_in",
+   "name": "Outside: Input",
+   "parent_code": null,
+   "boundary": "in",
+   "names": {
+    "en": "Outside: Input",
+    "fr": "Extérieur : Input",
+    "it": "Esterno: Input"
+   }
+  },
+  {
+   "code": "exterieur_out",
+   "name": "Outside: Output",
+   "parent_code": null,
+   "boundary": "out",
+   "names": {
+    "en": "Outside: Output",
+    "fr": "Extérieur : Output",
+    "it": "Esterno: Output"
+   }
+  },
+  {
+   "code": "production",
+   "name": "Production",
+   "parent_code": "usine",
+   "boundary": null,
+   "names": {
+    "en": "Production",
+    "fr": "Production",
+    "it": "Produzione"
+   }
+  },
+  {
+   "code": "usine",
+   "name": "Demo plant",
+   "parent_code": null,
+   "boundary": null,
+   "names": {
+    "en": "Demo plant",
+    "fr": "Usine démo",
+    "it": "Stabilimento demo"
+   }
+  },
+  {
+   "code": "utilites",
+   "name": "Utilities",
+   "parent_code": "usine",
+   "boundary": null,
+   "names": {
+    "en": "Utilities",
+    "fr": "Utilités",
+    "it": "Servizi ausiliari"
+   }
+  }
+ ],
+ "nodes": [
+  {
+   "code": "adoucisseur",
+   "name": "Water softener",
+   "zone": "utilites",
+   "display": {
+    "icon": "flask-conical"
+   },
+   "storage": null,
+   "names": {
+    "en": "Water softener",
+    "fr": "Adoucisseur",
+    "it": "Addolcitore"
+   }
+  },
+  {
+   "code": "chaudiere",
+   "name": "Boiler",
+   "zone": "utilites",
+   "display": {
+    "icon": "flame"
+   },
+   "storage": null,
+   "names": {
+    "en": "Boiler",
+    "fr": "Chaudière",
+    "it": "Caldaia"
+   }
+  },
+  {
+   "code": "citerne_mazout",
+   "name": "Heating oil tank",
+   "zone": "energie",
+   "display": {
+    "icon": "barrel"
+   },
+   "storage": [
+    {
+     "resource": "mazout",
+     "level": 5198.977,
+     "capacity": 10000.0,
+     "measured": true
+    }
+   ],
+   "names": {
+    "en": "Heating oil tank",
+    "fr": "Citerne mazout",
+    "it": "Cisterna olio combustibile"
+   }
+  },
+  {
+   "code": "compresseur",
+   "name": "Compressor",
+   "zone": "utilites",
+   "display": {
+    "icon": "gauge"
+   },
+   "storage": null,
+   "names": {
+    "en": "Compressor",
+    "fr": "Compresseur",
+    "it": "Compressore"
+   }
+  },
+  {
+   "code": "dechets_matiere",
+   "name": "Material waste",
+   "zone": "exterieur_out",
+   "display": {
+    "icon": "trash-2"
+   },
+   "storage": null,
+   "names": {
+    "en": "Material waste",
+    "fr": "Déchets de matière",
+    "it": "Scarti di materiale"
+   }
+  },
+  {
+   "code": "eau_pluie",
+   "name": "Rainwater",
+   "zone": "exterieur_in",
+   "display": {
+    "icon": "cloud-rain"
+   },
+   "storage": null,
+   "names": {
+    "en": "Rainwater",
+    "fr": "Eau de pluie",
+    "it": "Acqua piovana"
+   }
+  },
+  {
+   "code": "eau_ville",
+   "name": "Mains water",
+   "zone": "exterieur_in",
+   "display": {
+    "icon": "building-2"
+   },
+   "storage": null,
+   "names": {
+    "en": "Mains water",
+    "fr": "Eau de ville",
+    "it": "Acqua di rete"
+   }
+  },
+  {
+   "code": "egout",
+   "name": "Sewer (wastewater)",
+   "zone": "exterieur_out",
+   "display": {
+    "icon": "waves"
+   },
+   "storage": null,
+   "names": {
+    "en": "Sewer (wastewater)",
+    "fr": "Égout (eau sale)",
+    "it": "Fognatura (acque reflue)"
+   }
+  },
+  {
+   "code": "expedition",
+   "name": "Shipping",
+   "zone": "exterieur_out",
+   "display": {
+    "icon": "package-check"
+   },
+   "storage": null,
+   "names": {
+    "en": "Shipping",
+    "fr": "Expédition",
+    "it": "Spedizione"
+   }
+  },
+  {
+   "code": "formeuse",
+   "name": "Moulding machine",
+   "zone": "production",
+   "display": {
+    "icon": "stamp"
+   },
+   "storage": null,
+   "names": {
+    "en": "Moulding machine",
+    "fr": "Formeuse",
+    "it": "Stampatrice"
+   }
+  },
+  {
+   "code": "fournisseur_mazout",
+   "name": "Heating oil supplier",
+   "zone": "exterieur_in",
+   "display": {
+    "icon": "truck"
+   },
+   "storage": null,
+   "names": {
+    "en": "Heating oil supplier",
+    "fr": "Fournisseur de mazout",
+    "it": "Fornitore di olio combustibile"
+   }
+  },
+  {
+   "code": "fournisseur_pse",
+   "name": "Polystyrene supplier",
+   "zone": "exterieur_in",
+   "display": {
+    "icon": "truck"
+   },
+   "storage": null,
+   "names": {
+    "en": "Polystyrene supplier",
+    "fr": "Fournisseur de polystyrène",
+    "it": "Fornitore di polistirene"
+   }
+  },
+  {
+   "code": "fuites_air",
+   "name": "Compressed-air leaks",
+   "zone": "exterieur_out",
+   "display": {
+    "icon": "wind"
+   },
+   "storage": null,
+   "names": {
+    "en": "Compressed-air leaks",
+    "fr": "Fuites d'air comprimé",
+    "it": "Perdite di aria compressa"
+   }
+  },
+  {
+   "code": "osmoseur",
+   "name": "Reverse-osmosis unit",
+   "zone": "utilites",
+   "display": {
+    "icon": "filter"
+   },
+   "storage": null,
+   "names": {
+    "en": "Reverse-osmosis unit",
+    "fr": "Osmoseur",
+    "it": "Unità a osmosi inversa"
+   }
+  },
+  {
+   "code": "panneau_solaire",
+   "name": "Solar panels",
+   "zone": "energie",
+   "display": {
+    "icon": "sun"
+   },
+   "storage": null,
+   "names": {
+    "en": "Solar panels",
+    "fr": "Panneaux solaires",
+    "it": "Pannelli solari"
+   }
+  },
+  {
+   "code": "pertes_chaleur",
+   "name": "Heat losses",
+   "zone": "exterieur_out",
+   "display": {
+    "icon": "thermometer-sun"
+   },
+   "storage": null,
+   "names": {
+    "en": "Heat losses",
+    "fr": "Pertes de chaleur",
+    "it": "Perdite di calore"
+   }
+  },
+  {
+   "code": "premousseur",
+   "name": "Pre-expander",
+   "zone": "production",
+   "display": {
+    "icon": "expand"
+   },
+   "storage": null,
+   "names": {
+    "en": "Pre-expander",
+    "fr": "Prémousseur",
+    "it": "Preespansore"
+   }
+  },
+  {
+   "code": "radiateur",
+   "name": "Radiator",
+   "zone": "production",
+   "display": {
+    "icon": "heater"
+   },
+   "storage": null,
+   "names": {
+    "en": "Radiator",
+    "fr": "Radiateur",
+    "it": "Radiatore"
+   }
+  },
+  {
+   "code": "reseau_elec",
+   "name": "Electrical grid",
+   "zone": "exterieur_in",
+   "display": {
+    "icon": "plug-zap"
+   },
+   "storage": null,
+   "names": {
+    "en": "Electrical grid",
+    "fr": "Réseau électrique",
+    "it": "Rete elettrica"
+   }
+  },
+  {
+   "code": "silo_pse",
+   "name": "Storage silos",
+   "zone": "production",
+   "display": {
+    "icon": "cylinder"
+   },
+   "storage": [
+    {
+     "resource": "polystyrene_preexpanse",
+     "level": 4466.209099999999,
+     "capacity": 8000.0,
+     "measured": false
+    }
+   ],
+   "names": {
+    "en": "Storage silos",
+    "fr": "Silos de stockage",
+    "it": "Silos di stoccaggio"
+   }
+  },
+  {
+   "code": "tableau_elec",
+   "name": "Main switchboard",
+   "zone": "energie",
+   "display": {
+    "icon": "circuit-board"
+   },
+   "storage": null,
+   "names": {
+    "en": "Main switchboard",
+    "fr": "Tableau électrique général",
+    "it": "Quadro elettrico generale"
+   }
+  }
+ ],
+ "edges": [
+  {
+   "code": "adoucisseur>egout:eau_sale",
+   "name": null,
+   "from_entity": "adoucisseur",
+   "to_entity": "egout",
+   "resource": "eau_sale",
+   "unit": "m3",
+   "color": "#7D6608",
+   "is_loss": true,
+   "mode": "measured",
+   "quantity": 0.0394,
+   "quality": 0,
+   "unit_price": null,
+   "price_period": null,
+   "cost": null,
+   "gain": null,
+   "names": null,
+   "description": "Regeneration",
+   "descriptions": {
+    "en": "Regeneration",
+    "fr": "Régénération",
+    "it": "Rigenerazione"
+   }
+  },
+  {
+   "code": "adoucisseur>osmoseur:eau_douce",
+   "name": null,
+   "from_entity": "adoucisseur",
+   "to_entity": "osmoseur",
+   "resource": "eau_douce",
+   "unit": "m3",
+   "color": "#3498DB",
+   "is_loss": false,
+   "mode": "measured",
+   "quantity": 0.6341,
+   "quality": 0,
+   "unit_price": null,
+   "price_period": null,
+   "cost": null,
+   "gain": null,
+   "names": null,
+   "description": null,
+   "descriptions": null
+  },
+  {
+   "code": "adoucisseur>radiateur:eau_douce",
+   "name": null,
+   "from_entity": "adoucisseur",
+   "to_entity": "radiateur",
+   "resource": "eau_douce",
+   "unit": "m3",
+   "color": "#3498DB",
+   "is_loss": false,
+   "mode": "measured",
+   "quantity": 0.0933,
+   "quality": 0,
+   "unit_price": null,
+   "price_period": null,
+   "cost": null,
+   "gain": null,
+   "names": null,
+   "description": null,
+   "descriptions": null
+  },
+  {
+   "code": "chaudiere>formeuse:vapeur",
+   "name": null,
+   "from_entity": "chaudiere",
+   "to_entity": "formeuse",
+   "resource": "vapeur",
+   "unit": "kg",
+   "color": "#8E44AD",
+   "is_loss": false,
+   "mode": "measured",
+   "quantity": 349.3259,
+   "quality": 0,
+   "unit_price": null,
+   "price_period": null,
+   "cost": null,
+   "gain": null,
+   "names": null,
+   "description": null,
+   "descriptions": null
+  },
+  {
+   "code": "chaudiere>pertes_chaleur:chaleur",
+   "name": null,
+   "from_entity": "chaudiere",
+   "to_entity": "pertes_chaleur",
+   "resource": "chaleur",
+   "unit": "kWh",
+   "color": "#E74C3C",
+   "is_loss": true,
+   "mode": "computed",
+   "quantity": 132.4325,
+   "quality": 0,
+   "unit_price": null,
+   "price_period": null,
+   "cost": null,
+   "gain": null,
+   "names": null,
+   "description": null,
+   "descriptions": null
+  },
+  {
+   "code": "chaudiere>premousseur:vapeur",
+   "name": null,
+   "from_entity": "chaudiere",
+   "to_entity": "premousseur",
+   "resource": "vapeur",
+   "unit": "kg",
+   "color": "#8E44AD",
+   "is_loss": false,
+   "mode": "measured",
+   "quantity": 93.4453,
+   "quality": 0,
+   "unit_price": null,
+   "price_period": null,
+   "cost": null,
+   "gain": null,
+   "names": null,
+   "description": null,
+   "descriptions": null
+  },
+  {
+   "code": "citerne_mazout>chaudiere:mazout",
+   "name": null,
+   "from_entity": "citerne_mazout",
+   "to_entity": "chaudiere",
+   "resource": "mazout",
+   "unit": "L",
+   "color": "#6D4C41",
+   "is_loss": false,
+   "mode": "measured",
+   "quantity": 41.005,
+   "quality": 0,
+   "unit_price": 0.912739,
+   "price_period": "unique",
+   "cost": 37.426862695000004,
+   "gain": null,
+   "names": null,
+   "description": null,
+   "descriptions": null
+  },
+  {
+   "code": "compresseur>formeuse:air",
+   "name": null,
+   "from_entity": "compresseur",
+   "to_entity": "formeuse",
+   "resource": "air",
+   "unit": "m3",
+   "color": "#27AE60",
+   "is_loss": false,
+   "mode": "measured",
+   "quantity": 148.6954,
+   "quality": 0,
+   "unit_price": null,
+   "price_period": null,
+   "cost": null,
+   "gain": null,
+   "names": null,
+   "description": null,
+   "descriptions": null
+  },
+  {
+   "code": "compresseur>fuites_air:air",
+   "name": null,
+   "from_entity": "compresseur",
+   "to_entity": "fuites_air",
+   "resource": "air",
+   "unit": "m3",
+   "color": "#27AE60",
+   "is_loss": true,
+   "mode": "computed",
+   "quantity": 37.1146,
+   "quality": 0,
+   "unit_price": null,
+   "price_period": null,
+   "cost": null,
+   "gain": null,
+   "names": null,
+   "description": "Leaky network (normal operation)",
+   "descriptions": {
+    "en": "Leaky network (normal operation)",
+    "fr": "Réseau non étanche (fonctionnement normal)",
+    "it": "Rete non a tenuta (funzionamento normale)"
+   }
+  },
+  {
+   "code": "compresseur>pertes_chaleur:chaleur",
+   "name": null,
+   "from_entity": "compresseur",
+   "to_entity": "pertes_chaleur",
+   "resource": "chaleur",
+   "unit": "kWh",
+   "color": "#E74C3C",
+   "is_loss": true,
+   "mode": "computed",
+   "quantity": 29.034,
+   "quality": 0,
+   "unit_price": null,
+   "price_period": null,
+   "cost": null,
+   "gain": null,
+   "names": null,
+   "description": null,
+   "descriptions": null
+  },
+  {
+   "code": "compresseur>premousseur:air",
+   "name": null,
+   "from_entity": "compresseur",
+   "to_entity": "premousseur",
+   "resource": "air",
+   "unit": "m3",
+   "color": "#27AE60",
+   "is_loss": false,
+   "mode": "measured",
+   "quantity": 62.7394,
+   "quality": 0,
+   "unit_price": null,
+   "price_period": null,
+   "cost": null,
+   "gain": null,
+   "names": null,
+   "description": null,
+   "descriptions": null
+  },
+  {
+   "code": "eau_pluie>adoucisseur:eau_brute",
+   "name": null,
+   "from_entity": "eau_pluie",
+   "to_entity": "adoucisseur",
+   "resource": "eau_brute",
+   "unit": "m3",
+   "color": "#1F618D",
+   "is_loss": false,
+   "mode": "measured",
+   "quantity": 0.0,
+   "quality": 0,
+   "unit_price": null,
+   "price_period": null,
+   "cost": null,
+   "gain": null,
+   "names": null,
+   "description": null,
+   "descriptions": null
+  },
+  {
+   "code": "eau_ville>adoucisseur:eau_brute",
+   "name": null,
+   "from_entity": "eau_ville",
+   "to_entity": "adoucisseur",
+   "resource": "eau_brute",
+   "unit": "m3",
+   "color": "#1F618D",
+   "is_loss": false,
+   "mode": "measured",
+   "quantity": 0.7669,
+   "quality": 0,
+   "unit_price": null,
+   "price_period": null,
+   "cost": null,
+   "gain": null,
+   "names": null,
+   "description": null,
+   "descriptions": null
+  },
+  {
+   "code": "formeuse>dechets_matiere:polystyrene_preexpanse",
+   "name": null,
+   "from_entity": "formeuse",
+   "to_entity": "dechets_matiere",
+   "resource": "polystyrene_preexpanse",
+   "unit": "kg",
+   "color": "#F06292",
+   "is_loss": true,
+   "mode": "computed",
+   "quantity": 4.6745,
+   "quality": 0,
+   "unit_price": null,
+   "price_period": null,
+   "cost": null,
+   "gain": null,
+   "names": null,
+   "description": "Moulding rejects",
+   "descriptions": {
+    "en": "Moulding rejects",
+    "fr": "Rebuts de moulage",
+    "it": "Scarti di stampaggio"
+   }
+  },
+  {
+   "code": "formeuse>expedition:produit_fini",
+   "name": null,
+   "from_entity": "formeuse",
+   "to_entity": "expedition",
+   "resource": "produit_fini",
+   "unit": "kg",
+   "color": "#C0CA33",
+   "is_loss": false,
+   "mode": "measured",
+   "quantity": 157.5832,
+   "quality": 0,
+   "unit_price": null,
+   "price_period": null,
+   "cost": null,
+   "gain": null,
+   "names": null,
+   "description": "Moulded parts",
+   "descriptions": {
+    "en": "Moulded parts",
+    "fr": "Pièces moulées",
+    "it": "Pezzi stampati"
+   }
+  },
+  {
+   "code": "formeuse>pertes_chaleur:chaleur",
+   "name": null,
+   "from_entity": "formeuse",
+   "to_entity": "pertes_chaleur",
+   "resource": "chaleur",
+   "unit": "kWh",
+   "color": "#E74C3C",
+   "is_loss": true,
+   "mode": "computed",
+   "quantity": 74.892,
+   "quality": 0,
+   "unit_price": null,
+   "price_period": null,
+   "cost": null,
+   "gain": null,
+   "names": null,
+   "description": null,
+   "descriptions": null
+  },
+  {
+   "code": "formeuse>radiateur:eau_douce",
+   "name": null,
+   "from_entity": "formeuse",
+   "to_entity": "radiateur",
+   "resource": "eau_douce",
+   "unit": "m3",
+   "color": "#3498DB",
+   "is_loss": false,
+   "mode": "measured",
+   "quantity": 2.492,
+   "quality": 0,
+   "unit_price": null,
+   "price_period": null,
+   "cost": null,
+   "gain": null,
+   "names": null,
+   "description": "Return",
+   "descriptions": {
+    "en": "Return",
+    "fr": "Retour",
+    "it": "Ritorno"
+   }
+  },
+  {
+   "code": "fournisseur_mazout>citerne_mazout:mazout",
+   "name": null,
+   "from_entity": "fournisseur_mazout",
+   "to_entity": "citerne_mazout",
+   "resource": "mazout",
+   "unit": "L",
+   "color": "#6D4C41",
+   "is_loss": false,
+   "mode": "computed",
+   "quantity": 0.0,
+   "quality": null,
+   "unit_price": null,
+   "price_period": null,
+   "cost": null,
+   "gain": null,
+   "names": null,
+   "description": "Fuel deliveries (deduced from the tank level)",
+   "descriptions": {
+    "en": "Fuel deliveries (deduced from the tank level)",
+    "fr": "Livraisons de mazout (déduites du niveau de la citerne)",
+    "it": "Consegne di olio combustibile (dedotte dal livello della cisterna)"
+   }
+  },
+  {
+   "code": "fournisseur_pse>premousseur:polystyrene",
+   "name": null,
+   "from_entity": "fournisseur_pse",
+   "to_entity": "premousseur",
+   "resource": "polystyrene",
+   "unit": "kg",
+   "color": "#90A4AE",
+   "is_loss": false,
+   "mode": "measured",
+   "quantity": 211.2758,
+   "quality": 0,
+   "unit_price": null,
+   "price_period": null,
+   "cost": null,
+   "gain": null,
+   "names": null,
+   "description": "Raw beads",
+   "descriptions": {
+    "en": "Raw beads",
+    "fr": "Billes brutes",
+    "it": "Perle grezze"
+   }
+  },
+  {
+   "code": "injection_pv",
+   "name": null,
+   "from_entity": "panneau_solaire",
+   "to_entity": "reseau_elec",
+   "resource": "elec",
+   "unit": "kWh",
+   "color": "#F5A623",
+   "is_loss": false,
+   "mode": "measured",
+   "quantity": 0.0,
+   "quality": 0,
+   "unit_price": 0.06,
+   "price_period": "unique",
+   "cost": -0.0,
+   "gain": 0.0,
+   "names": null,
+   "description": "Solar surplus fed into the grid",
+   "descriptions": {
+    "en": "Solar surplus fed into the grid",
+    "fr": "Injection du surplus solaire sur le réseau",
+    "it": "Immissione del surplus solare in rete"
+   }
+  },
+  {
+   "code": "osmoseur>chaudiere:eau_osmosee",
+   "name": null,
+   "from_entity": "osmoseur",
+   "to_entity": "chaudiere",
+   "resource": "eau_osmosee",
+   "unit": "m3",
+   "color": "#00BCD4",
+   "is_loss": false,
+   "mode": "measured",
+   "quantity": 0.4649,
+   "quality": 0,
+   "unit_price": null,
+   "price_period": null,
+   "cost": null,
+   "gain": null,
+   "names": null,
+   "description": null,
+   "descriptions": null
+  },
+  {
+   "code": "osmoseur>egout:eau_sale",
+   "name": null,
+   "from_entity": "osmoseur",
+   "to_entity": "egout",
+   "resource": "eau_sale",
+   "unit": "m3",
+   "color": "#7D6608",
+   "is_loss": true,
+   "mode": "measured",
+   "quantity": 0.1692,
+   "quality": 0,
+   "unit_price": null,
+   "price_period": null,
+   "cost": null,
+   "gain": null,
+   "names": null,
+   "description": "Concentrate discharge",
+   "descriptions": {
+    "en": "Concentrate discharge",
+    "fr": "Rejet du concentrat",
+    "it": "Scarico del concentrato"
+   }
+  },
+  {
+   "code": "panneau_solaire>tableau_elec:elec",
+   "name": null,
+   "from_entity": "panneau_solaire",
+   "to_entity": "tableau_elec",
+   "resource": "elec",
+   "unit": "kWh",
+   "color": "#F5A623",
+   "is_loss": false,
+   "mode": "measured",
+   "quantity": 13.8919,
+   "quality": 0,
+   "unit_price": 0.0,
+   "price_period": "unique",
+   "cost": 0.0,
+   "gain": 3.8897320000000004,
+   "names": null,
+   "description": "Solar self-consumption",
+   "descriptions": {
+    "en": "Solar self-consumption",
+    "fr": "Autoconsommation solaire",
+    "it": "Autoconsumo solare"
+   }
+  },
+  {
+   "code": "premousseur>dechets_matiere:polystyrene",
+   "name": null,
+   "from_entity": "premousseur",
+   "to_entity": "dechets_matiere",
+   "resource": "polystyrene",
+   "unit": "kg",
+   "color": "#90A4AE",
+   "is_loss": true,
+   "mode": "computed",
+   "quantity": 3.1691,
+   "quality": 0,
+   "unit_price": null,
+   "price_period": null,
+   "cost": null,
+   "gain": null,
+   "names": null,
+   "description": "Dust and discarded beads",
+   "descriptions": {
+    "en": "Dust and discarded beads",
+    "fr": "Poussières et billes écartées",
+    "it": "Polveri e perle scartate"
+   }
+  },
+  {
+   "code": "premousseur>pertes_chaleur:chaleur",
+   "name": null,
+   "from_entity": "premousseur",
+   "to_entity": "pertes_chaleur",
+   "resource": "chaleur",
+   "unit": "kWh",
+   "color": "#E74C3C",
+   "is_loss": true,
+   "mode": "computed",
+   "quantity": 23.3802,
+   "quality": 0,
+   "unit_price": null,
+   "price_period": null,
+   "cost": null,
+   "gain": null,
+   "names": null,
+   "description": null,
+   "descriptions": null
+  },
+  {
+   "code": "premousseur>silo_pse:polystyrene_preexpanse",
+   "name": null,
+   "from_entity": "premousseur",
+   "to_entity": "silo_pse",
+   "resource": "polystyrene_preexpanse",
+   "unit": "kg",
+   "color": "#F06292",
+   "is_loss": false,
+   "mode": "measured",
+   "quantity": 208.1066,
+   "quality": 0,
+   "unit_price": null,
+   "price_period": null,
+   "cost": null,
+   "gain": null,
+   "names": null,
+   "description": "Pre-expanded beads sent to storage",
+   "descriptions": {
+    "en": "Pre-expanded beads sent to storage",
+    "fr": "Billes pré-expansées stockées",
+    "it": "Perle preespanse inviate allo stoccaggio"
+   }
+  },
+  {
+   "code": "radiateur>formeuse:eau_douce",
+   "name": null,
+   "from_entity": "radiateur",
+   "to_entity": "formeuse",
+   "resource": "eau_douce",
+   "unit": "m3",
+   "color": "#3498DB",
+   "is_loss": false,
+   "mode": "measured",
+   "quantity": 2.5854,
+   "quality": 0,
+   "unit_price": null,
+   "price_period": null,
+   "cost": null,
+   "gain": null,
+   "names": null,
+   "description": "Supply",
+   "descriptions": {
+    "en": "Supply",
+    "fr": "Aller",
+    "it": "Mandata"
+   }
+  },
+  {
+   "code": "reseau_elec>tableau_elec:elec",
+   "name": null,
+   "from_entity": "reseau_elec",
+   "to_entity": "tableau_elec",
+   "resource": "elec",
+   "unit": "kWh",
+   "color": "#F5A623",
+   "is_loss": false,
+   "mode": "measured",
+   "quantity": 75.5189,
+   "quality": 0,
+   "unit_price": 0.28,
+   "price_period": "HP",
+   "cost": 21.145292,
+   "gain": 0.0,
+   "names": null,
+   "description": "Draw from the grid",
+   "descriptions": {
+    "en": "Draw from the grid",
+    "fr": "Soutirage sur le réseau",
+    "it": "Prelievo dalla rete"
+   }
+  },
+  {
+   "code": "silo_pse>formeuse:polystyrene_preexpanse",
+   "name": null,
+   "from_entity": "silo_pse",
+   "to_entity": "formeuse",
+   "resource": "polystyrene_preexpanse",
+   "unit": "kg",
+   "color": "#F06292",
+   "is_loss": false,
+   "mode": "measured",
+   "quantity": 162.2577,
+   "quality": 0,
+   "unit_price": null,
+   "price_period": null,
+   "cost": null,
+   "gain": null,
+   "names": null,
+   "description": "Feeding the moulding machines (the stock decouples the two machines)",
+   "descriptions": {
+    "en": "Feeding the moulding machines (the stock decouples the two machines)",
+    "fr": "Alimentation des formeuses (le stock découple les deux machines)",
+    "it": "Alimentazione delle stampatrici (lo stock rende indipendenti le due macchine)"
+   }
+  },
+  {
+   "code": "tableau_elec>chaudiere:elec",
+   "name": null,
+   "from_entity": "tableau_elec",
+   "to_entity": "chaudiere",
+   "resource": "elec",
+   "unit": "kWh",
+   "color": "#F5A623",
+   "is_loss": false,
+   "mode": "measured",
+   "quantity": 4.5499,
+   "quality": 0,
+   "unit_price": 0.28,
+   "price_period": "HP",
+   "cost": 1.273972,
+   "gain": null,
+   "names": null,
+   "description": "Burner, pumps",
+   "descriptions": {
+    "en": "Burner, pumps",
+    "fr": "Brûleur, pompes",
+    "it": "Bruciatore, pompe"
+   }
+  },
+  {
+   "code": "tableau_elec>compresseur:elec",
+   "name": null,
+   "from_entity": "tableau_elec",
+   "to_entity": "compresseur",
+   "resource": "elec",
+   "unit": "kWh",
+   "color": "#F5A623",
+   "is_loss": false,
+   "mode": "measured",
+   "quantity": 32.26,
+   "quality": 0,
+   "unit_price": 0.28,
+   "price_period": "HP",
+   "cost": 9.0328,
+   "gain": null,
+   "names": null,
+   "description": null,
+   "descriptions": null
+  },
+  {
+   "code": "tableau_elec>formeuse:elec",
+   "name": null,
+   "from_entity": "tableau_elec",
+   "to_entity": "formeuse",
+   "resource": "elec",
+   "unit": "kWh",
+   "color": "#F5A623",
+   "is_loss": false,
+   "mode": "measured",
+   "quantity": 40.2704,
+   "quality": 0,
+   "unit_price": 0.28,
+   "price_period": "HP",
+   "cost": 11.275712000000002,
+   "gain": null,
+   "names": null,
+   "description": null,
+   "descriptions": null
+  },
+  {
+   "code": "tableau_elec>osmoseur:elec",
+   "name": null,
+   "from_entity": "tableau_elec",
+   "to_entity": "osmoseur",
+   "resource": "elec",
+   "unit": "kWh",
+   "color": "#F5A623",
+   "is_loss": false,
+   "mode": "measured",
+   "quantity": 0.7241,
+   "quality": 0,
+   "unit_price": 0.28,
+   "price_period": "HP",
+   "cost": 0.202748,
+   "gain": null,
+   "names": null,
+   "description": "High-pressure pump",
+   "descriptions": {
+    "en": "High-pressure pump",
+    "fr": "Pompe haute pression",
+    "it": "Pompa ad alta pressione"
+   }
+  },
+  {
+   "code": "tableau_elec>premousseur:elec",
+   "name": null,
+   "from_entity": "tableau_elec",
+   "to_entity": "premousseur",
+   "resource": "elec",
+   "unit": "kWh",
+   "color": "#F5A623",
+   "is_loss": false,
+   "mode": "measured",
+   "quantity": 11.6064,
+   "quality": 0,
+   "unit_price": 0.28,
+   "price_period": "HP",
+   "cost": 3.2497920000000007,
+   "gain": null,
+   "names": null,
+   "description": null,
+   "descriptions": null
+  }
+ ]
+}

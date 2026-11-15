@@ -1,12 +1,12 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { Direction } from '../features/factory/layout'
 import { useIsCompact, useIsPortrait } from '../lib/useMedia'
-import { KEY, LEGACY_KEY, parseStored, resolveDirection, resolveSchematic, type LayersViewMode, type Stored } from './storage'
+import { loadScoped, parseStored, resolveDirection, resolveSchematic, saveScoped, type LayersViewMode, type Stored } from './storage'
 
 /** Filtres partagés par toutes les vues (le format mémorisé et ses valeurs par défaut sont dans `storage.ts`). */
-function load(): Stored {
+function load(scope: string | null): Stored {
   try {
-    return parseStored(localStorage.getItem(KEY), localStorage.getItem(LEGACY_KEY))
+    return loadScoped(localStorage, scope)
   } catch {
     /* stockage indisponible : valeurs par défaut */
     return parseStored(null, null)
@@ -44,8 +44,9 @@ export interface FiltersApi {
 
 const Ctx = createContext<FiltersApi | null>(null)
 
-export function FiltersProvider({ children }: { children: ReactNode }) {
-  const [stored, setStored] = useState<Stored>(load)
+/** `scope` : code du projet affiché (null = projet par défaut) ; ses éléments masqués sont mémorisés à part. */
+export function FiltersProvider({ children, scope = null }: { children: ReactNode; scope?: string | null }) {
+  const [stored, setStored] = useState<Stored>(() => load(scope))
   const [at, setAt] = useState<number | null>(null)
   const compact = useIsCompact()
   // Un schéma vertical n'a de sens que sur un écran haut : téléphone tenu en travers = flux de gauche à droite.
@@ -54,11 +55,11 @@ export function FiltersProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     try {
-      localStorage.setItem(KEY, JSON.stringify(stored))
+      saveScoped(localStorage, scope, stored)
     } catch {
       /* ignoré */
     }
-  }, [stored])
+  }, [stored, scope])
 
   const hiddenEntities = useMemo(() => new Set(stored.hiddenEntities), [stored.hiddenEntities])
   const hiddenResources = useMemo(() => new Set(stored.hiddenResources), [stored.hiddenResources])

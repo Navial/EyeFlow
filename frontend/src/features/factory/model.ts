@@ -2,8 +2,7 @@
  * Modèle du diagramme : structure (zones, machines), agrégation des flux quand une zone est repliée,
  * pastilles de quantités par nœud. Fonctions pures, testées sans navigateur.
  */
-import type { GraphEdge, GraphNode, GraphZone } from '../../api/types'
-import { translate } from '../../i18n/core'
+import type { GraphEdge, GraphNode, GraphResponse, GraphZone, ZoneBoundary } from '../../api/types'
 
 export const NODE_W = 178
 export const CHIP_ROW_H = 20
@@ -34,12 +33,9 @@ export interface Structure {
 export const entityNodeId = (code: string) => `e:${code}`
 export const groupNodeId = (id: string) => `g:${id}`
 
-const shortName = (name: string) => name.replace(/\s*\(.*\)\s*$/, '')
-
 /**
- * Une zone qui contient à la fois des sources et des sorties (ici « Extérieur ») est scindée en deux groupes,
- * « Input » et « Output » : sinon sa boîte s'étirerait d'un bout à l'autre du schéma. Les libellés sont écrits dans la
- * langue courante : la structure doit être recalculée quand elle change (la clé `structureKey` de FactoryView en tient compte).
+ * Structure du schéma : une zone = un groupe (les zones frontière « Extérieur : Input / Output » sont des zones comme les autres),
+ * les zones vides disparaissent. Les libellés sont ceux de la configuration, dans la langue courante.
  */
 export function buildStructure(nodes: GraphNode[], zones: GraphZone[]): Structure {
   const zoneCodes = new Set(zones.map((z) => z.code))
@@ -52,21 +48,12 @@ export function buildStructure(nodes: GraphNode[], zones: GraphZone[]): Structur
       direct.set(n.zone, list)
     } else rootEntities.push(n.code)
   }
-  const hasChildZone = new Set(zones.filter((z) => z.parent_code).map((z) => z.parent_code as string))
 
   const groups = new Map<string, GroupInfo>()
   const add = (id: string, label: string, parent: string | null, zone: string, ents: GraphNode[]) =>
     groups.set(id, { id, label, parent, zone, children: [], entities: ents.map((e) => e.code), all: [] })
 
-  for (const z of zones) {
-    const ents = direct.get(z.code) ?? []
-    const sources = ents.filter((e) => e.kind === 'source')
-    const sinks = ents.filter((e) => e.kind === 'sink')
-    if (!hasChildZone.has(z.code) && sources.length > 0 && sinks.length > 0) {
-      add(`${z.code}#in`, translate('zone.split.in', { zone: shortName(z.name) }), z.parent_code, z.code, sources)
-      add(`${z.code}#out`, translate('zone.split.out', { zone: shortName(z.name) }), z.parent_code, z.code, ents.filter((e) => e.kind !== 'source'))
-    } else add(z.code, z.name, z.parent_code, z.code, ents)
-  }
+  for (const z of zones) add(z.code, z.name, z.parent_code, z.code, direct.get(z.code) ?? [])
 
   for (const g of groups.values()) {
     if (g.parent && groups.has(g.parent)) groups.get(g.parent)!.children.push(g.id)
@@ -202,23 +189,50 @@ export function chipsByNode(edges: DisplayEdge[]): Map<string, Chip[]> {
 /** En dessous d'un demi-centime, un montant est considéré comme nul. */
 export const MONEY_EPS = 0.005
 
+/** Rôles DÉDUITS de la configuration (rien n'est déclaré sur l'équipement) : voir `nodeRoles`. */
+export interface NodeRoles {
+  /** Zone frontière de l'équipement (la sienne ou celle d'une zone parente) : 'in' = extérieur d'où l'on reçoit, 'out' = où l'on envoie. */
+  boundary: (entity: string) => ZoneBoundary | null
+  /** Équipement dans la zone frontière « in » : le réseau, un fournisseur. */
+  isIn: (entity: string) => boolean
+  /** Origine d'énergie ou de matière : dans la zone « in » ou qui ne reçoit rien (panneaux solaires). */
+  isOrigin: (entity: string) => boolean
+  /** Équipement qui stocke (au moins un Input en stockage). */
+  isStock: (entity: string) => boolean
+}
+
+export function nodeRoles(graph: Pick<GraphResponse, 'nodes' | 'zones' | 'edges'>): NodeRoles {
+  const zones = new Map(graph.zones.map((z) => [z.code, z]))
+  const zoneBoundary = (code: string | null): ZoneBoundary | null => {
+    for (let z = code ? zones.get(code) : undefined, i = 0; z && i < 20; z = z.parent_code ? zones.get(z.parent_code) : undefined, i++) {
+      if (z.boundary) return z.boundary
+    }
+    return null
+  }
+  const boundary = new Map(graph.nodes.map((n) => [n.code, zoneBoundary(n.zone)]))
+  const hasInput = new Set(graph.edges.map((e) => e.to_entity))
+  const stock = new Set(graph.nodes.filter((n) => (n.storage?.length ?? 0) > 0).map((n) => n.code))
+  const isIn = (e: string) => boundary.get(e) === 'in'
+  return { boundary: (e) => boundary.get(e) ?? null, isIn, isOrigin: (e) => isIn(e) || !hasInput.has(e), isStock: (e) => stock.has(e) }
+}
+
 /**
  * Argent gagné par un nœud à cette heure (affiché en vert) :
  *   gain    = plus-value d'une source par rapport à un achat au réseau (solaire : achat évité + revenu de l'injection) ;
  *   revenue = ce que le nœud paie à l'usine (réseau : rachat du surplus injecté), c'est-à-dire ses entrées au coût négatif.
  * Null quand il n'y a rien à montrer.
  */
-export function nodeMoney(chips: Chip[], kind: string): { gain: number | null; revenue: number | null } {
+export function nodeMoney(chips: Chip[], origin: boolean): { gain: number | null; revenue: number | null } {
   const out = chips.filter((c) => c.dir === 'out' && c.gain !== null)
-  const gain = kind === 'source' && out.length ? out.reduce((s, c) => s + (c.gain ?? 0), 0) : null
+  const gain = origin && out.length ? out.reduce((s, c) => s + (c.gain ?? 0), 0) : null
   const paid = chips.filter((c) => c.dir === 'in' && c.valued && c.cost !== null && c.cost < 0)
   const revenue = paid.length ? -paid.reduce((s, c) => s + (c.cost ?? 0), 0) : null
   return { gain: gain !== null && gain > MONEY_EPS ? gain : null, revenue: revenue !== null && revenue > MONEY_EPS ? revenue : null }
 }
 
 /** Hauteur d'un nœud : titre (sur 1 ou 2 lignes), type, pastilles par rangées de deux, jauge éventuelle. */
-export function nodeHeight(chipCount: number, hasGauge: boolean, label = ''): number {
-  const nameExtra = label.length > 19 ? 15 : 0
+export function nodeHeight(chipCount: number, hasGauge: boolean, label = '', nameLimit = 19): number {
+  const nameExtra = label.length > nameLimit ? 15 : 0
   return 58 + nameExtra + Math.max(1, Math.ceil(chipCount / 2)) * CHIP_ROW_H + (hasGauge ? 16 : 0)
 }
 
@@ -242,9 +256,9 @@ type PricedEdge = Pick<GraphEdge, 'resource' | 'from_entity' | 'to_entity' | 'qu
  * Un flux de quantité nulle coûte 0 même sans tarif (pas de livraison de mazout cette heure-là : 0 €, pas « — »).
  * Null s'il n'y a aucun flux chiffrable (ressource sans tarif ce jour-là).
  */
-export function hourBill(edges: readonly PricedEdge[], kindOf: (entity: string) => string | undefined): number | null {
+export function hourBill(edges: readonly PricedEdge[], roles: Pick<NodeRoles, 'isIn'>): number | null {
   const costs = edges
-    .filter((e) => kindOf(e.from_entity) === 'source')
+    .filter((e) => roles.isIn(e.from_entity) || roles.isIn(e.to_entity))
     .map((e) => e.cost ?? (e.quantity === 0 ? 0 : null))
     .filter((c): c is number => c !== null)
   return costs.length ? costs.reduce((a, c) => a + c, 0) : null
@@ -254,10 +268,10 @@ export function hourBill(edges: readonly PricedEdge[], kindOf: (entity: string) 
  * Prix à afficher pour une ressource : le plus gros achat de l'heure (flux d'une source vers autre chose qu'une source). Sans achat
  * cette heure-là (la citerne de mazout n'est livrée que de temps en temps), le prix de ce que le stock fournit : son prix moyen.
  */
-export function stripPrice(edges: readonly PricedEdge[], kindOf: (entity: string) => string | undefined): { price: number | null; period: string | null } {
-  const biggest = (from: string, notTo?: string) => edges
-    .filter((e) => kindOf(e.from_entity) === from && (notTo === undefined || kindOf(e.to_entity) !== notTo) && (e.unit_price ?? 0) > 0)
+export function stripPrice(edges: readonly PricedEdge[], roles: Pick<NodeRoles, 'isIn' | 'isStock'>): { price: number | null; period: string | null } {
+  const biggest = (from: (e: string) => boolean, notTo?: (e: string) => boolean) => edges
+    .filter((e) => from(e.from_entity) && (notTo === undefined || !notTo(e.to_entity)) && (e.unit_price ?? 0) > 0)
     .sort((a, b) => (b.quantity ?? 0) - (a.quantity ?? 0))[0]
-  const edge = biggest('source', 'source') ?? biggest('storage')
+  const edge = biggest(roles.isIn, roles.isIn) ?? biggest(roles.isStock)
   return { price: edge?.unit_price ?? null, period: edge?.price_period ?? null }
 }

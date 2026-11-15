@@ -15,8 +15,11 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import yaml
 
 SUPPORTED_VERSION = 1
-ENTITY_KINDS = {"source", "machine", "distribution", "storage", "sink"}
+FLOW_USAGES = {"consumption", "transit", "storage"}
+ZONE_BOUNDARIES = {"in", "out"}
+REMOVED_ENTITY_KEYS = ("kind", "type", "attributes")      # retirés le 11 nov. 2026 (NOTES_G.md)
 RESOURCE_CATEGORIES = {"energy", "water", "utility", "material"}
+DEFAULT_GROUP_ORDER = ("energy", "utility", "water", "material")     # ordre des groupes quand le fichier n'en dit rien (clé `groups`)
 FLOW_MODES = {"measured", "estimated", "computed"}
 SENSOR_PROTOCOLS = {"simulated", "manual", "modbus", "mqtt", "mbus", "api", "pulse", "other"}
 SENSOR_STATUSES = {"planned", "installed", "simulated", "faulty", "removed"}
@@ -24,7 +27,7 @@ ALL_DAYS = [1, 2, 3, 4, 5, 6, 7]
 COLOR_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
 ICON_RE = re.compile(r"^[a-z0-9-]+$")
 RESOURCE_VALUATIONS = {"tariff"}
-SCENARIO_RE = re.compile(r"^[a-z0-9_]+$")
+RESERVED_TARIFF_PREFIXES = ("app_", "plein_", "achat_")      # codes des tarifs créés dans l'application ou dérivés des pleins
 # Langues de l'interface. Un `name` (et la `description` d'un flux) est un texte OU un dictionnaire {en:, fr:, it:}.
 I18N_LANGS = ("en", "fr", "it")
 
@@ -96,6 +99,12 @@ def default_flow_code(flow: dict) -> str:
     return f"{flow['from']}>{flow['to']}:{flow['resource']}"
 
 
+def group_order(cfg: dict) -> list[str]:
+    """Ordre d'affichage des groupes de ressources : ceux de `groups` d'abord, puis les autres dans l'ordre par défaut."""
+    given = list(cfg.get("groups") or [])
+    return given + [g for g in DEFAULT_GROUP_ORDER if g not in given]
+
+
 def read_config(path) -> dict:
     """Lit, normalise et valide le fichier. Lève ConfigError s'il est invalide.
 
@@ -125,6 +134,7 @@ def parse_config(raw: bytes) -> dict:
 def normalize(data: dict) -> dict:
     """Applique les valeurs par défaut (listes vides, code des flux, jours des tarifs...)."""
     cfg = dict(data)
+    cfg["groups"] = list(cfg.get("groups") or [])
     for key in ("resources", "price_series", "zones", "entities", "flows", "conversions", "tariffs"):
         cfg[key] = list(cfg.get(key) or [])
     site = dict(cfg.get("site") or {})
@@ -139,15 +149,20 @@ def normalize(data: dict) -> dict:
             if not f.get("code") and all(k in f for k in ("from", "to", "resource")):
                 f["code"] = default_flow_code(f)
             f.setdefault("loss", False)
+            f.setdefault("usage", "consumption")
             f.setdefault("mode", "measured")
         flows.append(f)
     cfg["flows"] = flows
 
     tariffs = []
+    cfg["_ignored_scenario_tariffs"] = []
     for t in cfg["tariffs"]:
         if isinstance(t, dict):
             t = dict(t)
-            t.setdefault("scenario", "actual")
+            if t.get("scenario") not in (None, "actual"):             # comparaison de contrats retirée : tarif ignoré (avertissement à la validation)
+                cfg["_ignored_scenario_tariffs"].append(str(t.get("code")))
+                continue
+            t.pop("scenario", None)
             t.setdefault("multiplier", 1)
             t.setdefault("adder", 0)
             periods = []
@@ -206,6 +221,12 @@ def validate(cfg: dict):
     if not isinstance(interval, int) or isinstance(interval, bool) or interval <= 0:
         err("site.sampling_interval_minutes : entier positif attendu")
 
+    # --- groupes de ressources (ordre d'affichage)
+    if not all(isinstance(g, str) for g in cfg["groups"]) or any(g not in RESOURCE_CATEGORIES for g in cfg["groups"]):
+        err(f"groups : liste de groupes attendue parmi {', '.join(sorted(RESOURCE_CATEGORIES))}")
+    elif len(set(cfg["groups"])) != len(cfg["groups"]):
+        err("groups : un groupe est cité deux fois")
+
     # --- ressources
     resources = _index(cfg["resources"], "resources", errors)
     for code, r in resources.items():
@@ -242,6 +263,8 @@ def validate(cfg: dict):
         parent = z.get("parent")
         if parent is not None and parent not in zones:
             err(f"zone '{code}' : parent inconnu '{parent}'")
+        if z.get("boundary") is not None and z["boundary"] not in ZONE_BOUNDARIES:
+            err(f"zone '{code}' : boundary '{z['boundary']}' invalide (attendu : in, out, ou absent)")
     for code in zones:
         seen, current = set(), code
         while current is not None and current in zones:
@@ -256,14 +279,14 @@ def validate(cfg: dict):
     for code, e in entities.items():
         _check_i18n(e.get("name"), f"entité '{code}'", "name", errors, required=True)
         _check_text(e.get("description"), f"entité '{code}'", "description", errors)
-        if e.get("kind") not in ENTITY_KINDS:
-            err(f"entité '{code}' : kind '{e.get('kind')}' invalide "
-                f"(attendu : {', '.join(sorted(ENTITY_KINDS))})")
+        for key in REMOVED_ENTITY_KEYS:
+            if key in e:
+                err(f"entité '{code}' : `{key}` n'existe plus (plus de rôle, de type ni de caractéristiques : "
+                    f"la nature d'un équipement se lit dans ses flux, voir `usage` et `max` des flux)")
         if e.get("zone") is not None and e["zone"] not in zones:
             err(f"entité '{code}' : zone inconnue '{e['zone']}'")
-        for key in ("attributes", "display"):
-            if key in e and not isinstance(e[key], dict):
-                err(f"entité '{code}' : `{key}` doit être un dictionnaire")
+        if "display" in e and not isinstance(e["display"], dict):
+            err(f"entité '{code}' : `display` doit être un dictionnaire")
         icon = (e.get("display") or {}).get("icon") if isinstance(e.get("display"), dict) else None
         if icon is not None and not ICON_RE.match(str(icon)):
             err(f"entité '{code}' : display.icon invalide '{icon}' (minuscules, chiffres et tirets, ex. 'boiler')")
@@ -285,11 +308,13 @@ def validate(cfg: dict):
             err(f"flux '{code}' : origine et destination identiques")
         if not isinstance(f.get("loss"), bool):
             err(f"flux '{code}' : `loss` doit valoir true ou false")
-        elif f["loss"] and dst in entities and entities[dst].get("kind") != "sink":
-            err(f"flux '{code}' : un flux de perte doit aller vers une entité de kind 'sink' "
-                f"('{dst}' est de kind '{entities[dst].get('kind')}')")
-        if src in entities and entities[src].get("kind") == "sink":
-            err(f"flux '{code}' : '{src}' est une sortie du système (sink), elle ne peut pas être une origine")
+        if f.get("usage") not in FLOW_USAGES:
+            err(f"flux '{code}' : usage '{f.get('usage')}' invalide (attendu : {', '.join(sorted(FLOW_USAGES))})")
+        if f.get("max") is not None:
+            if not _is_number(f["max"]) or f["max"] <= 0:
+                err(f"flux '{code}' : `max` doit être un nombre positif (consommation maximale par heure, ou capacité du stock)")
+            elif f.get("usage") == "transit":
+                err(f"flux '{code}' : `max` n'a pas de sens pour un flux en transit")
         if f.get("mode") not in FLOW_MODES:
             err(f"flux '{code}' : mode '{f.get('mode')}' invalide (attendu : {', '.join(sorted(FLOW_MODES))})")
         sensor = f.get("sensor")
@@ -306,6 +331,14 @@ def validate(cfg: dict):
                     err(f"capteur '{sensor['code']}' : statut '{sensor.get('status')}' invalide")
                 if "connection" in sensor and not isinstance(sensor["connection"], dict):
                     err(f"capteur '{sensor['code']}' : `connection` doit être un dictionnaire")
+    capacity_given = {}
+    for code, f in flows.items():
+        if f.get("usage") == "storage" and f.get("max") is not None:
+            key = (f.get("to"), f.get("resource"))
+            if key in capacity_given:
+                err(f"flux '{code}' : la capacité du stock '{key[0]}' ({key[1]}) est déjà donnée par '{capacity_given[key]}' : "
+                    f"plusieurs entrées « stockage » d'une même ressource alimentent le même stock, la capacité n'est donnée qu'une fois")
+            capacity_given[key] = code
     for code in entities:
         if code not in touched:
             warnings.append(f"entité '{code}' : reliée à aucun flux")
@@ -351,8 +384,8 @@ def validate(cfg: dict):
             err(f"{where} : flux inconnu '{t['flow']}'")
         if not isinstance(t.get("is_revenue", False), bool):
             err(f"{where} : `is_revenue` doit valoir true ou false")
-        if not isinstance(t.get("scenario"), str) or not SCENARIO_RE.match(t["scenario"]):
-            err(f"{where} : `scenario` invalide '{t.get('scenario')}' (minuscules, chiffres et _ ; défaut 'actual')")
+        if str(code).startswith(RESERVED_TARIFF_PREFIXES):
+            err(f"{where} : le code ne peut pas commencer par {' / '.join(RESERVED_TARIFF_PREFIXES)} (réservé aux prix saisis dans l'application)")
         if t.get("series"):
             if t["series"] not in series:
                 err(f"{where} : série de prix inconnue '{t['series']}'")
@@ -374,7 +407,7 @@ def validate(cfg: dict):
         if valid_from and valid_to and valid_to <= valid_from:
             err(f"{where} : `valid_to` doit être postérieure à `valid_from`")
         if valid_from:
-            scope = (t.get("scenario"), t.get("resource"), t.get("entity"), t.get("flow"))
+            scope = (t.get("resource"), t.get("entity"), t.get("flow"), bool(t.get("is_revenue")))
             scopes.setdefault(scope, []).append((valid_from, valid_to, code))
 
         periods = t.get("periods") or []
@@ -413,17 +446,14 @@ def validate(cfg: dict):
             elif len(covered) != 168:
                 err(f"{where} : les plages ne couvrent que {len(covered)} des 168 heures de la semaine")
 
-    priced = {t.get("resource") for t in tariffs.values() if t.get("scenario") == "actual"}
-    for code, r in resources.items():
-        if r.get("valuation") == "tariff" and code not in priced:
-            warnings.append(f"ressource '{code}' : valuation = tariff mais aucun tarif réel (scénario actual) : "
-                            "aucune valeur en euros ne sera affichée")
-
-    for (scenario, resource, entity, flow), items in scopes.items():
+    if cfg.get("_ignored_scenario_tariffs"):
+        warnings.append("tarifs de scénario ignorés (la comparaison de contrats n'existe plus ; supprimez-les du fichier) : "
+                        + ", ".join(cfg["_ignored_scenario_tariffs"]))
+    for (resource, entity, flow, _revenue), items in scopes.items():
         items.sort(key=lambda x: x[0])
         for (f1, t1, c1), (f2, _, c2) in zip(items, items[1:]):
             if t1 is None or f2 < t1:
                 warnings.append(f"tarifs '{c1}' et '{c2}' : périodes de validité qui se chevauchent "
-                                f"(même portée : {scenario}/{resource}/{entity or flow or 'défaut'})")
+                                f"(même portée : {resource}/{entity or flow or 'défaut'})")
 
     return errors, warnings

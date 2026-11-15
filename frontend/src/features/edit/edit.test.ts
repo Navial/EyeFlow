@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { codeFromName, displayName, nameFields, namePayload, parseAttrValue, uniqueCode } from './codes'
+import { codeFromName, displayName, nameFields, namePayload, parseQuantity, uniqueCode } from './codes'
 
 describe('noms traduits', () => {
   it('un texte simple remplit le champ anglais ; un dictionnaire, chaque langue', () => {
@@ -36,11 +36,11 @@ describe('codes de configuration', () => {
   })
 
   it('lit les nombres à la française', () => {
-    expect(parseAttrValue('8 000')).toBe(8000)
-    expect(parseAttrValue('1,5')).toBe(1.5)
-    expect(parseAttrValue('-3')).toBe(-3)
-    expect(parseAttrValue(' mazout ')).toBe('mazout')
-    expect(parseAttrValue('1,5 kW')).toBe('1,5 kW')
-    expect(parseAttrValue('true')).toBe(true)
+    expect(parseQuantity('8 000')).toBe(8000)
+    expect(parseQuantity('1,5')).toBe(1.5)
+    expect(parseQuantity('-3')).toBe(-3)
+    expect(parseQuantity(' mazout ')).toBeNaN()
+    expect(parseQuantity('1,5 kW')).toBeNaN()
+    expect(parseQuantity('')).toBeNaN()
   })
 })

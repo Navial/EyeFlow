@@ -4,7 +4,7 @@ Ce module ne dépend ni de la simulation ni de l'API : il lit les relevés de ni
 sortie (`measurement`), exactement comme il le fera avec de vrais capteurs.
 
 1. DÉTECTION (`detect_refills`). Pour chaque heure : livré = (niveau fin - niveau début) + sortie mesurée pendant l'heure
-   - autres entrées mesurées. Au-dessus du seuil (`attributes.refill_min`, 3 % de la capacité par défaut, au-delà du bruit
+   - autres entrées mesurées. Au-dessus du seuil (3 % de la capacité du stock, voir `refill_min`, au-delà du bruit
    du capteur), c'est un remplissage ; des heures consécutives forment un seul remplissage. Il est créé « à chiffrer »
    (`pending`) et la quantité livrée est écrite comme mesure du flux d'entrée du stock (celui dont `mode: computed`).
    La détection n'a lieu que pour un stock qui a un tel flux d'entrée : c'est ce qui dit « ici, une hausse de niveau est
@@ -13,7 +13,7 @@ sortie (`measurement`), exactement comme il le fera avec de vrais capteurs.
 2. PRIX (`price_refill`, `rebuild_fill_tariffs`). Le prix saisi (par litre) n'est stocké que dans `storage_refill`. Les
    coûts, eux, restent CALCULÉS par les vues existantes : on en dérive deux tarifs ordinaires, jamais édités à la main.
    * `plein_<id>`  portée entité (le stock) : prix MOYEN PONDÉRÉ du stock juste après ce plein, valable jusqu'au plein
-     suivant. Il valorise ce que le stock fournit aux machines (la chaudière) : méthode du coût moyen pondéré.
+     suivant. Il valorise ce que le stock fournit aux équipements (la chaudière) : méthode du coût moyen pondéré.
    * `achat_<id>`  portée flux (la livraison) : le prix payé, pour la facture du site (l'argent sort au moment du plein).
    Un plein non chiffré n'a pas de tarif (coût vide, comme toute heure sans tarif) ; il ne change pas le prix moyen.
 
@@ -68,17 +68,21 @@ def refill_flow_id(conn, entity: str, resource: str) -> int | None:
     return row["flow_id"] if row else None
 
 
-def refill_min(attributes: dict | None) -> float:
-    attributes = attributes or {}
-    if attributes.get("refill_min") is not None:
-        return float(attributes["refill_min"])
-    capacity = attributes.get("capacity")
+def capacity_of(conn, entity: str, resource: str) -> float | None:
+    """Capacité du stock : le `max_quantity` de son entrée d'usage « stockage » pour cette ressource (None = non donnée)."""
+    row = _one(conn, """SELECT max(max_quantity) AS capacity FROM flow
+                        WHERE to_entity = %s AND resource_code = %s AND usage = 'storage' AND active""", (entity, resource))
+    return row["capacity"] if row else None
+
+
+def refill_min(capacity: float | None) -> float:
+    """Hausse minimale du niveau, en une heure, pour parler de plein : 3 % de la capacité (valeur fixe en code)."""
     return float(capacity) * DEFAULT_REFILL_MIN_FRACTION if capacity else FALLBACK_REFILL_MIN
 
 
 def tracked_stocks(conn) -> list[dict]:
-    """Stocks qui ont des relevés de niveau ET un flux de livraison : [{entity, resource, attributes}]."""
-    rows = _q(conn, """SELECT DISTINCT r.entity_code AS entity, r.resource_code AS resource, e.attributes
+    """Stocks qui ont des relevés de niveau ET un flux de livraison : [{entity, resource}]."""
+    rows = _q(conn, """SELECT DISTINCT r.entity_code AS entity, r.resource_code AS resource
                        FROM storage_reading r JOIN entity e ON e.code = r.entity_code WHERE e.active ORDER BY 1, 2""")
     return [r for r in rows if refill_flow_id(conn, r["entity"], r["resource"]) is not None]
 
@@ -106,8 +110,7 @@ def detect_refills(conn, entity: str, resource: str, since: dt.datetime | None =
     flow_id = refill_flow_id(conn, entity, resource)
     if flow_id is None:
         return []
-    ent = _one(conn, "SELECT attributes FROM entity WHERE code = %s", (entity,))
-    threshold = refill_min(ent["attributes"] if ent else None)
+    threshold = refill_min(capacity_of(conn, entity, resource))
     lower = None if since is None else since - HOUR
     rows = _q(conn, """SELECT ts, level FROM storage_reading WHERE entity_code = %s AND resource_code = %s
                        AND (%s::timestamptz IS NULL OR ts >= %s) ORDER BY ts""", (entity, resource, lower, lower))
@@ -154,8 +157,8 @@ def detect_refills(conn, entity: str, resource: str, since: dt.datetime | None =
 def _baseline_price(conn, entity: str, resource: str, ts) -> float | None:
     """Prix en vigueur avant tout plein chiffré : tarif d'entité « normal » (écrit dans le fichier d'usine), moyenne de ses plages."""
     row = _one(conn, """SELECT avg(p.unit_price)::float AS price FROM tariff t JOIN tariff_period p USING (tariff_id)
-                        WHERE t.entity_code = %s AND t.resource_code = %s AND t.scenario = 'actual'
-                          AND t.code NOT LIKE 'plein\\_%%' AND t.valid_from <= %s AND (t.valid_to IS NULL OR t.valid_to > %s)
+                        WHERE t.entity_code = %s AND t.resource_code = %s 
+                          AND t.origin <> 'delivery' AND t.valid_from <= %s AND (t.valid_to IS NULL OR t.valid_to > %s)
                         GROUP BY t.tariff_id, t.valid_from ORDER BY t.valid_from DESC LIMIT 1""", (entity, resource, ts, ts))
     return row["price"] if row else None
 
@@ -187,8 +190,8 @@ def rebuild_fill_tariffs(conn, entity: str, resource: str) -> int:
         ):
             if code.startswith("achat_") and flow_id is None:
                 continue
-            row = _one(conn, """INSERT INTO tariff (code, resource_code, entity_code, flow_id, scenario, valid_from, valid_to, description)
-                                VALUES (%s, %s, %s, %s, 'actual', %s, %s, %s) RETURNING tariff_id""",
+            row = _one(conn, """INSERT INTO tariff (code, resource_code, entity_code, flow_id, valid_from, valid_to, description, rhythm, origin)
+                                VALUES (%s, %s, %s, %s, %s, %s, %s, 'delivery', 'delivery') RETURNING tariff_id""",
                        (code, resource, entity_code, fid, r["ts"], valid_to, text))
             _x(conn, """INSERT INTO tariff_period (tariff_id, period_name, start_hour, end_hour, unit_price)
                         VALUES (%s, 'unique', 0, 24, %s)""", (row["tariff_id"], round(unit, 6)))

@@ -93,11 +93,10 @@ def dismiss(refill_id: int, user=Depends(require_permission("finance.edit")),
 
 @router.get("/storage/{code}/consistency", summary="Niveau relevé contre sortie mesurée (cohérence des deux capteurs)")
 def consistency(code: str, period: Period = Depends(period_params), conn=Depends(get_conn)):
-    entity = conn.execute("SELECT kind FROM entity WHERE code = %s", (code,)).fetchone()
-    if entity is None:
+    if conn.execute("SELECT 1 FROM entity WHERE code = %s", (code,)).fetchone() is None:
         raise HTTPException(404, f"entité inconnue : {code}")
-    if entity["kind"] != "storage":
-        raise HTTPException(422, f"'{code}' n'est pas un stock (kind = {entity['kind']})")
+    if not conn.execute("SELECT 1 FROM flow WHERE to_entity = %s AND usage = 'storage' AND active", (code,)).fetchone():
+        raise HTTPException(422, f"'{code}' n'est pas un stock (aucune entrée d'usage « stockage »)")
     resources = [r["resource_code"] for r in conn.execute(
         "SELECT DISTINCT resource_code FROM storage_reading WHERE entity_code = %s", (code,)).fetchall()]
     if not resources:

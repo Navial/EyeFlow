@@ -47,7 +47,7 @@ fourni, sinon le texte donné. Champs : `site`, `resources`, `zones`, `tree` (si
 3. Pluriel : deux clés `xxx.one` et `xxx.other` (les deux obligatoires), appel `t('xxx', { n })`. Ne jamais terminer une clé ordinaire par
    `.one/.other/.zero/.two/.few/.many` (le type la prendrait pour un pluriel).
 4. Les `{marqueurs}` doivent être identiques dans les trois langues (test de parité).
-5. Clés construites à l'exécution : seulement des familles existantes (`attr.*`, `tariff.period.*`, `kind.*`, `group.*`...) via
+5. Clés construites à l'exécution : seulement des familles existantes (`tariff.period.*`, `group.*`...) via
    `translateOptional` ; le test « clés utilisées » les connaît par préfixe (voir `i18n.test.ts`).
 6. Vocabulaire : « Input » et « Output » (clés `io.input` / `io.output`) sont les mêmes mots dans les trois langues (test dédié).
 
@@ -72,8 +72,7 @@ automatiquement (ajouter `nl` dans `DICTS` du test).
 `lib/format.ts` et `lib/time.ts` suivent la langue : en-GB (24 h), fr-BE, it-IT. Milliers séparés dès 1 000 dans les trois langues
 (`useGrouping: 'always'` : sans cela l'italien donne « 1404 » ou « 1.404 » selon le moteur JavaScript, Node et Chromium diffèrent).
 Espace insécable avant les unités. Heures : « 14:00 » (en, it), « 14 h » (fr). Les libellés de période tarifaire (`tariff.period.*`),
-de type d'élément (`kind.*`), de catégorie de ressource (`group.*`), les caractéristiques de configuration (`attr.*`, repli lisible
-« puissance kw » -> « Puissance kw » pour une clé inconnue) sont des clés de dictionnaire.
+de catégorie de ressource (`group.*`) sont des clés de dictionnaire.
 
 ## 6. Décisions et limites
 - Messages d'erreur du serveur : non traduits (consigne). Le front affiche un message traduit par code HTTP (`error.*`, 0 = serveur

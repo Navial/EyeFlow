@@ -14,10 +14,12 @@ COPY db db
 COPY config config
 COPY deploy/api-entrypoint.sh /usr/local/bin/api-entrypoint.sh
 
-# Utilisateur sans droits : le fichier d'usine (config/) doit rester modifiable depuis l'interface.
+# Utilisateur sans droits : le fichier d'usine (config/) doit rester modifiable depuis l'interface. /app/projects : fichiers des autres usines
+# (projets créés depuis l'interface), monté sur un volume par le compose pour survivre aux reconstructions.
 RUN chmod +x /usr/local/bin/api-entrypoint.sh \
  && useradd --system --home /app --shell /usr/sbin/nologin flowmon \
- && chown -R flowmon:flowmon /app/config
+ && mkdir -p /app/projects \
+ && chown -R flowmon:flowmon /app/config /app/projects
 USER flowmon
 
 EXPOSE 8000

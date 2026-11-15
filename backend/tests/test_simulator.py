@@ -193,8 +193,8 @@ def test_silo_receives_each_day_what_the_formeuses_take(run):
 
 
 def test_silo_level_stays_between_empty_and_capacity(cfg, sim):
-    silo = next(e for e in cfg["entities"] if e["code"] == "silo_pse")
-    capacity, level = silo["attributes"]["capacity"], silo["attributes"]["initial_level"]
+    capacity = next(f["max"] for f in cfg["flows"] if f["to"] == "silo_pse" and f["usage"] == "storage")
+    level = initial = capacity / 2                                      # niveau de départ fixe : la moitié de la capacité
     start = dt.datetime(2026, 10, 18, 23, tzinfo=UTC)                  # lundi 19 octobre 00:00 local
     timestamps, series = generate(cfg, sim, start, start + dt.timedelta(days=14))
     key = {(f["from"], f["to"], f["resource"]): f["code"] for f in cfg["flows"]}
@@ -206,7 +206,7 @@ def test_silo_level_stays_between_empty_and_capacity(cfg, sim):
         levels.append(level)
     assert min(levels) >= 0 and max(levels) <= capacity
     assert max(levels) - min(levels) > 100                              # le silo se remplit et se vide vraiment
-    assert abs(levels[-1] - silo["attributes"]["initial_level"]) < 50   # pas de dérive : retour au niveau de départ
+    assert abs(levels[-1] - initial) < 50   # pas de dérive : retour au niveau de départ
 
 
 def test_polystyrene_mass_balances(run):

@@ -78,7 +78,7 @@ describe('dictionnaires', () => {
     }
   })
   it('l’anglais et l’italien ne contiennent pas de français', () => {
-    const french = /Électricité|Reçoit|Reçu|Fournit|Fourni|Ressources|Pertes|Données|Heure|Revenir|Zones et machines|Chargement|Aucun|Fermer|Détail/
+    const french = /Électricité|Reçoit|Reçu|Fournit|Fourni|Ressources|Pertes|Données|Heure|Revenir|Zones et équipements|Chargement|Aucun|Fermer|Détail/
     for (const lang of ['en', 'it'] as const) {
       const hits = Object.entries(DICTS[lang]).filter(([, v]) => french.test(v)).map(([k]) => k)
       expect(hits, lang).toEqual([])

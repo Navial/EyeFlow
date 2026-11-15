@@ -8,7 +8,10 @@ import type { NameMap } from '../i18n/core'
 
 export type { NameMap }
 
-export type EntityKind = 'source' | 'machine' | 'distribution' | 'storage' | 'sink'
+/** Frontière de l'usine : 'in' = extérieur d'où l'on reçoit, 'out' = extérieur où l'on envoie ; absent = zone intérieure. */
+export type ZoneBoundary = 'in' | 'out'
+/** Comment l'équipement de destination utilise un flux (son Input) : consommé, en transit, ou stocké. */
+export type FlowUsage = 'consumption' | 'transit' | 'storage'
 
 export interface Resource {
   code: string
@@ -22,6 +25,8 @@ export interface Resource {
   icon?: string | null
   /** 'tariff' = valeur en euros affichée au tarif en vigueur ; absent = pas d'euros. */
   valuation?: string | null
+  /** Rang du groupe (catégorie) dans l'ordre d'affichage choisi (voir PUT /order). */
+  group_position?: number
 }
 
 export interface SiteInfo {
@@ -63,13 +68,11 @@ export interface TreeNodeDto {
   code: string
   name: string
   names?: NameMap
-  kind?: EntityKind
-  entity_type?: string
   icon?: string | null
   children?: TreeNodeDto[]
 }
 
-export interface GraphZone { code: string; name: string; names?: NameMap; parent_code: string | null }
+export interface GraphZone { code: string; name: string; names?: NameMap; parent_code: string | null; boundary?: ZoneBoundary | null }
 
 /** `measured` : niveau relevé par un capteur de niveau (citerne) ; faux = niveau calculé (entrées - sorties). */
 export interface StorageLevel { resource: string; level: number | null; capacity: number | null; measured?: boolean }
@@ -78,11 +81,10 @@ export interface GraphNode {
   code: string
   name: string
   names?: NameMap
-  kind: EntityKind
-  type: string
   zone: string | null
-  attributes: Record<string, unknown>
   display?: { icon?: string } | null
+  /** Documentation de l'équipement (mini-Markdown). */
+  description?: string | null
   storage: StorageLevel[] | null
 }
 
@@ -115,7 +117,8 @@ export interface GraphEdge {
 }
 
 export interface GraphResponse {
-  at: string
+  /** Heure affichée (ISO) ; null tant que le projet n'a reçu aucune mesure. */
+  at: string | null
   timezone: string
   currency: string
   level: string
@@ -137,6 +140,8 @@ export interface SeriesFlow {
   unit: string
   color: string
   is_loss: boolean
+  /** Comment la destination utilise ce flux. */
+  usage: FlowUsage
   points: SeriesPoint[]
 }
 
@@ -148,7 +153,7 @@ export interface SeriesResponse {
 export interface BalanceLine { resource: string; unit: string; color: string; total: number; hours: number }
 
 export interface BalanceResponse {
-  entity: { code: string; name: string; names?: NameMap; kind: EntityKind }
+  entity: { code: string; name: string; names?: NameMap }
   period: { from: string; to: string }
   hours: number
   inputs: BalanceLine[]
@@ -176,6 +181,9 @@ export interface EntityFlowRow {
   resource: string
   unit: string
   is_loss: boolean
+  usage: FlowUsage
+  /** Consommation max par heure ou capacité de stock, dans l'unité de la ressource. */
+  max_quantity: number | null
   total: number
   /** Nombre d'heures mesurées dans la période. */
   hours: number
@@ -186,9 +194,8 @@ export interface EntityFlowRow {
 }
 
 export interface EntityFlowsResponse {
-  entity: { code: string; name: string; names?: NameMap; kind: EntityKind }
+  entity: { code: string; name: string; names?: NameMap }
   period: { from: string; to: string }
-  scenario: string
   hours: number
   rows: EntityFlowRow[]
 }
@@ -209,20 +216,17 @@ export interface ResourceItem {
   description?: string | null
 }
 
-export interface ZoneItem { code: string; name: ConfigName; parent?: string | null; description?: string | null }
+export interface ZoneItem { code: string; name: ConfigName; parent?: string | null; boundary?: ZoneBoundary | null; description?: string | null }
 
 export interface EntityItem {
   code: string
   name: ConfigName
-  kind: EntityKind
-  type?: string | null
   zone?: string | null
   description?: string | null
   display?: { icon?: string | null } | null
-  attributes?: Record<string, string | number | boolean> | null
 }
 
-export interface FlowItem { code: string; from: string; to: string; resource: string; loss: boolean }
+export interface FlowItem { code: string; from: string; to: string; resource: string; loss: boolean; usage: FlowUsage; max: number | null }
 
 export interface EditableModel {
   enabled: boolean
@@ -239,25 +243,16 @@ export interface SaveResult {
   warnings: string[]
   deactivated: { entities: string[]; flows: string[] }
 }
-/* ------------------------------------------------------------------ écran Coûts (GET /costs/bill, /costs/compare, /costs/by-entity) */
+/* ------------------------------------------------------------------ écran Coûts (GET /costs/bill, /costs/by-entity) */
 
 export interface CostBillRow { t: string | null; resource: string; quantity: number | null; cost: number | null; uncosted_hours: number }
 export interface CostBillResponse {
-  meta: { from: string; to: string; scenario: string; currency: string; net_total: number }
+  meta: { from: string; to: string; currency: string; net_total: number }
   rows: CostBillRow[]
 }
 
-export interface CostCompareRow { t: string | null; scenario: string; resource: string; quantity: number | null; cost: number | null; uncosted_hours: number }
-export interface CostCompareResponse {
-  meta: {
-    from: string; to: string; currency: string; reference: string | null
-    summary: { scenario: string; net_total: number; difference_vs_first: number }[]
-  }
-  rows: CostCompareRow[]
-}
-
 export interface CostEntityRow { entity: string; entity_name: string; entity_names?: NameMap; resource: string; quantity: number | null; cost: number | null }
-export interface CostEntityResponse { meta: { from: string; to: string; scenario: string; currency: string }; rows: CostEntityRow[] }
+export interface CostEntityResponse { meta: { from: string; to: string; currency: string }; rows: CostEntityRow[] }
 
 
 // ----------------------------------------------------------------------------- citerne : pleins à chiffrer, cohérence niveau / débit
@@ -304,3 +299,198 @@ export interface ConsistencyResponse {
   alert_pct?: number
   days?: { date: string; level_drop: number; flow_out: number; difference: number }[]
 }
+
+/** Un projet = une usine. Le projet par défaut est celui d'avant les projets (le fichier d'usine du serveur). */
+export interface Project { code: string; name: string; is_default: boolean }
+
+export interface ProjectCreateBody {
+  name: string
+  /** Projet dont on reprend des éléments ; absent = projet vide. */
+  copy_from?: string
+  copy_resources?: boolean
+  copy_machines?: boolean
+}
+
+/** Documentation : une page a une langue source et au plus une version par langue (en / fr / it). */
+export type DocLang = 'en' | 'fr' | 'it'
+
+export interface DocRow {
+  id: number
+  title: string
+  /** Langue de la version dont `title` est tiré (la langue demandée si elle existe, sinon une autre). */
+  lang: DocLang
+  source_lang: DocLang
+  /** Liste : langues disponibles. Recherche : absent. */
+  langs?: DocLang[]
+  /** Liste : place dans l'arborescence (page parente ; null = racine). Recherche : absents. */
+  parent_id?: number | null
+  position?: number
+  /** Nom stable d'une page livrée avec l'application (sinon null). */
+  slug?: string | null
+  /** Code de l'équipement dont la page est la fiche (sinon null). */
+  entity_code?: string | null
+  updated_at: string
+  /** Recherche seulement : extrait en texte brut et positions [début, fin[ des mots trouvés. */
+  snippet?: { text: string; marks: [number, number][] }
+}
+
+/** Fiche (description) d'un équipement : `page` nul tant que personne n'a écrit de description. `lang` = version montrée (langue source si `fallback`). */
+export interface EquipmentDoc {
+  code: string
+  page: null | { id: number; title: string; body: string; lang: DocLang; rev: number; origin: 'manual' | 'auto'; source_lang: DocLang; fallback: boolean }
+}
+
+export interface DocImage {
+  id: number
+  name: string
+  url: string
+}
+
+export interface DocVersionInfo {
+  lang: DocLang
+  title: string
+  origin: 'manual' | 'auto'
+  rev: number
+  /** Traduction écrite avant la dernière modification de la version source. */
+  stale: boolean
+  updated_at: string
+  updated_by: string | null
+}
+
+export interface DocPage {
+  id: number
+  source_lang: DocLang
+  source_rev: number
+  parent_id: number | null
+  slug: string | null
+  /** Code de l'équipement dont la page est la fiche (sinon null). */
+  entity_code: string | null
+  /** Pages au-dessus de celle-ci (racine d'abord) et sous-pages dans l'ordre, titres dans la langue demandée si elle existe. */
+  breadcrumb: { id: number; title: string }[]
+  children: { id: number; title: string }[]
+  created_at: string
+  updated_at: string
+  versions: DocVersionInfo[]
+  /** Version affichée : la langue demandée, sinon la langue source (`fallback` vrai). */
+  shown: DocVersionInfo & { body: string; fallback: boolean }
+}
+
+// ----------------------------------------------------------------------------- prix (/pricing/*)
+export type PriceRhythm = 'fixed' | 'schedule' | 'market' | 'period' | 'delivery'
+/** Rythmes qu'on peut créer dans l'application (« delivery » est dérivé des pleins détectés). */
+export type WritableRhythm = Exclude<PriceRhythm, 'delivery'>
+export type PriceOrigin = 'file' | 'app' | 'delivery'
+export type PriceStatus = 'estimated' | 'confirmed'
+export type PriceWarning = 'no_current_version' | 'no_price_now' | 'series_stale' | 'estimated' | 'ends'
+
+/** Plage d'une grille horaire : jours ISO 1 (lundi) à 7, heures [début, fin[. */
+export interface PricePeriod { name: string; days: number[]; hours: [number, number]; unit_price: number }
+
+export interface PriceVersion {
+  id: number
+  code: string
+  rhythm: PriceRhythm
+  origin: PriceOrigin
+  status: PriceStatus
+  label: string | null
+  description: string | null
+  valid_from: string
+  valid_to: string | null
+  editable: boolean
+  current: boolean
+  future: boolean
+  periods: PricePeriod[]
+  unit_price: number | null
+  series: { code: string; name: string } | null
+  multiplier: number | null
+  adder: number | null
+  created_by: string | null
+  updated_at: string | null
+}
+
+export interface PriceLine {
+  resource: string
+  entity: string | null
+  flow: string | null
+  is_revenue: boolean
+  derived: boolean
+  rhythm: PriceRhythm
+  now: { unit_price: number; period_name: string | null; price_at: string } | null
+  range: { min: number; max: number } | null
+  current_version: number | null
+  origin: PriceOrigin | null
+  status: PriceStatus | null
+  next: { at: string; reason: 'new_version' | 'ends' | 'next_period'; unit_price: number | null } | null
+  warnings: PriceWarning[]
+  versions_total: number
+  versions: PriceVersion[]
+  entity_name?: string | null
+  entity_names: Record<string, string> | null
+  flow_names: Record<string, string> | null
+}
+
+export interface DeliverableStock { entity: string; entity_name: string; pending: number }
+
+export interface PricedResource {
+  code: string
+  name: string
+  unit: string
+  category: string
+  color: string
+  icon: string
+  valuation: string | null
+  names?: Record<string, string>
+  lines: PriceLine[]
+  priced: boolean
+  deliverable: DeliverableStock[]
+}
+
+export interface PricingOverview { meta: { currency: string; now: string }; resources: PricedResource[] }
+
+export interface PriceScopeEntity { code: string; name: string }
+export interface PriceScopeFlow { code: string; from_entity: string; from_name: string; to_entity: string; to_name: string }
+
+export interface PriceSeries {
+  code: string
+  name: string
+  resource: string
+  description: string | null
+  origin: 'file' | 'app'
+  points: number
+  first_at: string | null
+  last_at: string | null
+  used_by: number
+  last_price: number | null
+  last_origin: string | null
+  stale: boolean
+}
+
+export interface PricingResource {
+  meta: { currency: string; now: string }
+  resource: Omit<PricedResource, 'lines' | 'priced' | 'deliverable'>
+  lines: PriceLine[]
+  scope: { entities: PriceScopeEntity[]; flows: PriceScopeFlow[] }
+  deliverable: DeliverableStock[]
+  series: PriceSeries[]
+}
+
+export interface PriceCurveRow { day: string; avg: number | null; min: number | null; max: number | null; priced_hours: number; hours: number }
+export interface PriceCurveResponse { meta: { from: string; to: string; currency: string }; rows: PriceCurveRow[] }
+export interface SeriesValueRow { day: string; avg: number; min: number; max: number; hours: number; manual: boolean }
+export interface SeriesValuesResponse { meta: { from: string; to: string; currency: string }; rows: SeriesValueRow[] }
+
+/** Corps d'une version de prix (création ; la modification n'envoie pas resource / entity / flow / is_revenue). */
+export interface PriceVersionBody {
+  rhythm: WritableRhythm
+  valid_from: string
+  valid_to?: string | null
+  status: PriceStatus
+  label?: string | null
+  description?: string | null
+  unit_price?: number
+  periods?: PricePeriod[]
+  series?: string
+  multiplier?: number
+  adder?: number
+}
+export interface PriceVersionCreate extends PriceVersionBody { resource: string; entity?: string | null; flow?: string | null; is_revenue: boolean }

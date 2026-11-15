@@ -1,6 +1,6 @@
 /** Arborescences des menus de filtre (usine > zone > machine ; groupe > ressource), cases à cocher à trois états. */
 import type { Resource, TreeNodeDto } from '../api/types'
-import { getLocale, translate } from '../i18n/core'
+import { translate } from '../i18n/core'
 import { GROUP_ORDER, groupLabel } from './icons'
 
 export interface TreeItem {
@@ -22,7 +22,7 @@ export type CheckState = 'checked' | 'unchecked' | 'mixed'
 
 export function buildItems(node: TreeNodeDto): TreeItem {
   if (node.type === 'entity') {
-    return { id: node.code, label: node.name, kind: 'entity', entityKind: node.kind, icon: node.icon, children: [], entities: [node.code] }
+    return { id: node.code, label: node.name, kind: 'entity', icon: node.icon, children: [], entities: [node.code] }
   }
   const children = (node.children ?? []).map(buildItems).filter((c) => c.entities.length > 0)
   const entities = children.flatMap((c) => c.entities)
@@ -33,8 +33,9 @@ export function buildItems(node: TreeNodeDto): TreeItem {
 export function buildResourceItems(resources: Resource[]): TreeItem {
   const byGroup = new Map<string, Resource[]>()
   for (const r of resources) byGroup.set(r.category, [...(byGroup.get(r.category) ?? []), r])
-  const rank = (c: string) => (GROUP_ORDER.includes(c) ? GROUP_ORDER.indexOf(c) : GROUP_ORDER.length)
-  const groups = [...byGroup.entries()].sort(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b)).map(([category, list]): TreeItem => ({
+  // Ordre choisi par les utilisateurs (rang du groupe donné par le serveur) ; à défaut, l'ordre par défaut, les catégories inconnues à la fin.
+  const rank = (c: string, list: Resource[]) => list[0]?.group_position ?? (GROUP_ORDER.includes(c) ? GROUP_ORDER.indexOf(c) : GROUP_ORDER.length)
+  const groups = [...byGroup.entries()].sort(([a, la], [b, lb]) => rank(a, la) - rank(b, lb) || a.localeCompare(b)).map(([category, list]): TreeItem => ({
     id: `group:${category}`, label: groupLabel(category), kind: 'zone', category,
     children: list.map((r): TreeItem => ({
       id: r.code, label: r.name, kind: 'entity', icon: r.icon, color: r.color, category: r.category, children: [], entities: [r.code],
@@ -44,13 +45,10 @@ export function buildResourceItems(resources: Resource[]): TreeItem {
   return { id: 'site:resources', label: translate('filter.resources.all'), kind: 'site', children: groups, entities: resources.map((r) => r.code) }
 }
 
-/** Les zones d'abord, puis les entités ; ordre alphabétique à l'intérieur de chaque groupe. */
-export function sortItems(item: TreeItem): TreeItem {
-  const children = item.children.map(sortItems).sort((a, b) => {
-    if (a.kind !== b.kind) return a.kind === 'zone' ? -1 : 1
-    return a.label.localeCompare(b.label, getLocale())
-  })
-  return { ...item, children }
+/** Les zones d'abord, puis les entités ; à l'intérieur de chaque groupe, l'ordre du serveur (celui choisi par glisser-déposer). */
+export function zonesFirst(item: TreeItem): TreeItem {
+  const children = item.children.map(zonesFirst)
+  return { ...item, children: [...children.filter((c) => c.kind === 'zone'), ...children.filter((c) => c.kind !== 'zone')] }
 }
 
 export function checkState(item: TreeItem, hidden: ReadonlySet<string>): CheckState {

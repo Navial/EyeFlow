@@ -10,17 +10,17 @@ const structure = buildStructure(g.nodes, g.zones)
 const none = new Set<string>()
 
 describe('structure', () => {
-  it('scinde Extérieur en entrées et sorties et garde la hiérarchie usine > zones', () => {
+  it('une zone = un groupe : les zones frontière « Extérieur » sont des zones comme les autres, à côté de l\'usine', () => {
     expect([...structure.groups.keys()].sort()).toEqual(
-      ['energie', 'exterieur#in', 'exterieur#out', 'production', 'usine', 'utilites'])
+      ['energie', 'exterieur_in', 'exterieur_out', 'production', 'usine', 'utilites'])
     expect(structure.groups.get('usine')!.children.sort()).toEqual(['energie', 'production', 'utilites'])
-    expect(structure.groups.get('exterieur#in')!.entities).toContain('reseau_elec')
-    expect(structure.groups.get('exterieur#out')!.entities).toContain('egout')
-    expect(structure.roots.sort()).toEqual(['exterieur#in', 'exterieur#out', 'usine'])
+    expect(structure.groups.get('exterieur_in')!.entities).toContain('reseau_elec')
+    expect(structure.groups.get('exterieur_out')!.entities).toContain('egout')
+    expect(structure.roots.sort()).toEqual(['exterieur_in', 'exterieur_out', 'usine'])
   })
   it('toutes les entités sont dans un groupe', () => {
-    expect(structure.groups.get('usine')!.all.length + structure.groups.get('exterieur#in')!.all.length +
-      structure.groups.get('exterieur#out')!.all.length).toBe(g.nodes.length)
+    expect(structure.groups.get('usine')!.all.length + structure.groups.get('exterieur_in')!.all.length +
+      structure.groups.get('exterieur_out')!.all.length).toBe(g.nodes.length)
   })
 })
 
@@ -111,11 +111,11 @@ describe('placement ELK', () => {
 })
 
 describe('euros', () => {
-  const valued = new Set(['elec'])
+  const valued = new Set(g.resources.filter((r) => r.valuation === 'tariff').map((r) => r.code))
   it("les ressources valorisées portent un coût ; les autres non", () => {
     const agg = aggregateEdges(g.edges, structure, none, () => true, valued)
     expect(agg.filter((e) => e.resource === 'elec').every((e) => e.valued && e.cost !== null)).toBe(true)
-    expect(agg.filter((e) => e.resource !== 'elec').every((e) => !e.valued && e.cost === null)).toBe(true)
+    expect(agg.filter((e) => !valued.has(e.resource)).every((e) => !e.valued && e.cost === null)).toBe(true)
   })
   it('zone repliée : les coûts des flux réunis s\'additionnent', () => {
     const agg = aggregateEdges(g.edges, structure, new Set(['production']), () => true, valued)
@@ -172,50 +172,50 @@ describe('argent gagné (en vert)', () => {
     { ...base, code: 'achat', from_entity: 'reseau', to_entity: 'tableau', quantity: 50, cost: 14, gain: 0 },
   ]
   const nodes = [
-    { code: 'pv', name: 'PV', kind: 'source' as const, type: '', zone: null, attributes: {}, storage: null },
-    { code: 'reseau', name: 'Réseau', kind: 'source' as const, type: '', zone: null, attributes: {}, storage: null },
-    { code: 'tableau', name: 'Tableau', kind: 'distribution' as const, type: '', zone: null, attributes: {}, storage: null },
+    { code: 'pv', name: 'PV', zone: null, storage: null },
+    { code: 'reseau', name: 'Réseau', zone: null, storage: null },
+    { code: 'tableau', name: 'Tableau', zone: null, storage: null },
   ]
   const s = buildStructure(nodes, [])
   const chips = chipsByNode(aggregateEdges(edges, s, new Set(), () => true, new Set(['elec'])))
 
   it('la source solaire gagne l\'achat évité plus le revenu de l\'injection', () => {
-    expect(nodeMoney(chips.get('e:pv')!, 'source').gain).toBeCloseTo(9)
+    expect(nodeMoney(chips.get('e:pv')!, true).gain).toBeCloseTo(9)
   })
   it('le réseau affiche le surplus racheté, sans plus-value propre', () => {
-    const m = nodeMoney(chips.get('e:reseau')!, 'source')
+    const m = nodeMoney(chips.get('e:reseau')!, true)
     expect(m.revenue).toBeCloseTo(0.6)
     expect(m.gain).toBeNull()
   })
   it('rien à montrer pour une machine', () => {
-    expect(nodeMoney(chips.get('e:tableau')!, 'distribution')).toEqual({ gain: null, revenue: null })
+    expect(nodeMoney(chips.get('e:tableau')!, false)).toEqual({ gain: null, revenue: null })
   })
 })
 
 describe('bandeau « argent » : mazout livré de temps en temps', () => {
-  const kinds: Record<string, string> = { reseau: 'source', fournisseur: 'source', citerne: 'storage', chaudiere: 'machine', tableau: 'distribution', solaire: 'source' }
-  const kindOf = (c: string) => kinds[c]
+  // Zone « in » : réseau et fournisseur ; la citerne est un stock.
+  const roles = { isIn: (c: string) => c === 'reseau' || c === 'fournisseur', isStock: (c: string) => c === 'citerne' }
   const e = (from: string, to: string, resource: string, quantity: number | null, cost: number | null, unit_price: number | null) =>
     ({ resource, from_entity: from, to_entity: to, quantity, cost, unit_price, price_period: null })
 
   it('sans livraison cette heure-là : 0 € d\'achat (et non « — »), et le prix est celui du stock', () => {
     const edges = [e('fournisseur', 'citerne', 'mazout', 0, null, null), e('citerne', 'chaudiere', 'mazout', 30, 27, 0.9)]
-    expect(hourBill(edges, kindOf)).toBe(0)
-    expect(stripPrice(edges, kindOf).price).toBe(0.9)
+    expect(hourBill(edges, roles)).toBe(0)
+    expect(stripPrice(edges, roles).price).toBe(0.9)
   })
   it('à l\'heure du plein : l\'achat compte, au prix payé', () => {
     const edges = [e('fournisseur', 'citerne', 'mazout', 4000, 3880, 0.97), e('citerne', 'chaudiere', 'mazout', 30, 28, 0.94)]
-    expect(hourBill(edges, kindOf)).toBe(3880)
-    expect(stripPrice(edges, kindOf).price).toBe(0.97)
+    expect(hourBill(edges, roles)).toBe(3880)
+    expect(stripPrice(edges, roles).price).toBe(0.97)
   })
   it('plein pas encore chiffré : le coût de l\'achat reste inconnu (« — »)', () => {
     const edges = [e('fournisseur', 'citerne', 'mazout', 4000, null, null), e('citerne', 'chaudiere', 'mazout', 30, 27, 0.9)]
-    expect(hourBill(edges, kindOf)).toBeNull()
+    expect(hourBill(edges, roles)).toBeNull()
   })
-  it('l\'électricité ne change pas : achat au réseau moins injection solaire (source vers source), prix du plus gros achat', () => {
+  it('l\'électricité ne change pas : achat au réseau moins injection solaire (flux qui touchent le réseau), prix du plus gros achat', () => {
     const edges = [e('reseau', 'tableau', 'elec', 50, 14, 0.28), e('solaire', 'reseau', 'elec', 10, -0.6, 0.06)]
-    expect(hourBill(edges, kindOf)).toBeCloseTo(13.4)
-    expect(stripPrice(edges, kindOf).price).toBe(0.28)
-    expect(hourBill([], kindOf)).toBeNull()
+    expect(hourBill(edges, roles)).toBeCloseTo(13.4)
+    expect(stripPrice(edges, roles).price).toBe(0.28)
+    expect(hourBill([], roles)).toBeNull()
   })
 })

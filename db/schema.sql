@@ -20,8 +20,9 @@
 --     (vue v_flow_cost) avec le tarif en vigueur à l'heure locale du site.
 --     Un changement de prix ne réécrit donc aucun historique.
 --   * Un échange dans les deux sens (radiateur <-> formeuse) = 2 flux orientés.
---   * Ce qui quitte le système (pertes) va vers une entité de kind 'sink'
---     via un flux is_loss = TRUE.
+--   * Ce qui quitte le système (pertes) est un flux is_loss = TRUE vers une entité de la zone « sortie » (zone.boundary = 'out').
+--   * Il n'y a PAS de « rôle » d'entité (source, machine, stock...) : tout est un équipement, la nature se lit dans les
+--     lignes de flux (flow.usage). Retiré le 11 nov. 2026 (retours Fixolite) ; voir NOTES_G.md.
 --   * Retirer une machine du YAML ne supprime rien : active = FALSE
 --     (l'historique des mesures est conservé).
 -- =====================================================================
@@ -64,8 +65,19 @@ CREATE TABLE resource (
     --   'tariff' : au tarif en vigueur (grille HP/HC ou prix du marché, voir v_flow_cost) ;
     --   NULL     : pas de valeur en euros affichée. (Plus tard : 'orders' = prix saisis par commande / livraison.)
     -- Doit rester identique à db/migrations/001_resource_icon_valuation.sql (base déjà créée).
-    valuation   TEXT CHECK (valuation IN ('tariff'))
+    valuation   TEXT CHECK (valuation IN ('tariff')),
+    -- Ordre d'affichage (menus, légendes) : rang dans le fichier d'usine, réécrit par le glisser-déposer de l'interface.
+    -- Doit rester identique à db/migrations/007_display_order.sql (base déjà créée).
+    position    INTEGER NOT NULL DEFAULT 0
 );
+
+-- Ordre d'affichage des groupes de ressources (resource.category). Les groupes sont une liste fixe ; seul leur ordre se choisit
+-- (clé `groups` du fichier d'usine).
+CREATE TABLE resource_group (
+    code     TEXT PRIMARY KEY CHECK (code IN ('energy', 'water', 'utility', 'material')),
+    position INTEGER NOT NULL DEFAULT 0
+);
+INSERT INTO resource_group (code, position) VALUES ('energy', 0), ('utility', 1), ('water', 2), ('material', 3);
 
 -- Séries de prix horaires (prix du marché). Le prix est exprimé dans la devise du site PAR UNITÉ
 -- de la ressource (ex. €/kWh : un prix de marché en €/MWh est divisé par 1000 à l'import, et les
@@ -75,7 +87,8 @@ CREATE TABLE price_series (
     series_code   TEXT PRIMARY KEY,
     name          TEXT NOT NULL,
     resource_code TEXT NOT NULL REFERENCES resource(code),
-    description   TEXT
+    description   TEXT,
+    origin        TEXT NOT NULL DEFAULT 'file' CHECK (origin IN ('file', 'app'))     -- fichier d'usine ou créée dans l'application
 );
 
 -- Un prix par heure (début d'intervalle, comme les mesures). Un prix peut être négatif (surplus
@@ -94,28 +107,25 @@ CREATE TABLE zone (
     name        TEXT NOT NULL,
     name_i18n   JSONB CHECK (name_i18n IS NULL OR jsonb_typeof(name_i18n) = 'object'),   -- voir site.name_i18n
     parent_code TEXT REFERENCES zone(code),
-    description TEXT
+    description TEXT,
+    -- Frontière de l'usine : 'in' = extérieur d'où l'on reçoit (réseau, fournisseurs ; reçoit aussi l'injection du surplus),
+    -- 'out' = extérieur où l'on envoie (pertes, rejets, expédition). NULL = zone intérieure.
+    -- Doit rester identique à db/migrations/005_no_roles.sql (base déjà créée).
+    boundary    TEXT CHECK (boundary IN ('in', 'out')),
+    position    INTEGER NOT NULL DEFAULT 0              -- ordre d'affichage (voir resource.position)
 );
 
--- Nœud du graphe.
---   source        : produit ou fournit (panneau solaire, réseau, eau de ville, pluie...)
---   machine       : consomme et/ou produit (chaudière, compresseur, formeuse...)
---   distribution  : simple répartiteur sans transformation (tableau électrique)
---   storage       : stock tampon (silo, cuve) : son niveau = entrées - sorties (voir v_storage_level) ;
---                   attributes.capacity et attributes.initial_level (dans l'unité de la ressource)
---   sink          : sortie du système (pertes, égout) ou livraison (expédition)
+-- Nœud du graphe (un « équipement » : réseau, machine, cuve, sortie... sans rôle prédéfini).
 CREATE TABLE entity (
     code        TEXT PRIMARY KEY,
     name        TEXT NOT NULL,
     name_i18n   JSONB CHECK (name_i18n IS NULL OR jsonb_typeof(name_i18n) = 'object'),   -- voir site.name_i18n
-    kind        TEXT NOT NULL CHECK (kind IN ('source', 'machine', 'distribution', 'storage', 'sink')),
-    type        TEXT,                                   -- libellé libre : compresseur, chaudière...
     zone_code   TEXT REFERENCES zone(code),
-    description TEXT,
-    attributes  JSONB NOT NULL DEFAULT '{}',            -- métadonnées libres (puissance, marque...)
+    description TEXT,                                   -- documentation de l'équipement (mini-Markdown, une seule langue)
     display     JSONB NOT NULL DEFAULT '{}',            -- aide au dessin (x, y, icône...)
     active      BOOLEAN NOT NULL DEFAULT TRUE,
-    retired_at  TIMESTAMPTZ
+    retired_at  TIMESTAMPTZ,
+    position    INTEGER NOT NULL DEFAULT 0              -- ordre d'affichage (voir resource.position)
 );
 
 -- Flux orienté entre deux entités, pour UNE ressource (= une flèche du diagramme).
@@ -133,6 +143,14 @@ CREATE TABLE flow (
                      CHECK (measurement_mode IN ('measured', 'estimated', 'computed')),
     description      TEXT,
     description_i18n JSONB CHECK (description_i18n IS NULL OR jsonb_typeof(description_i18n) = 'object'),
+    -- Comment l'entité DE DESTINATION utilise ce flux (son « Input ») :
+    --   consumption : elle le consomme (défaut) ; transit : il traverse sans être consommé (tableau, circuit d'eau) ;
+    --   storage : il alimente un stock (niveau = entrées « stockage » - sorties, voir v_storage_level).
+    -- max_quantity : consommation maximale par heure (consumption) ou capacité du stock (storage), dans l'unité de la
+    -- ressource. Plusieurs entrées « stockage » d'une même ressource alimentent le MÊME stock ; la capacité n'est donnée qu'une fois.
+    -- Doit rester identique à db/migrations/005_no_roles.sql (base déjà créée).
+    usage            TEXT NOT NULL DEFAULT 'consumption' CHECK (usage IN ('consumption', 'transit', 'storage')),
+    max_quantity     DOUBLE PRECISION CHECK (max_quantity > 0),
     active           BOOLEAN NOT NULL DEFAULT TRUE,
     retired_at       TIMESTAMPTZ,
     CHECK (from_entity <> to_entity)
@@ -176,9 +194,13 @@ CREATE TABLE conversion (
 --   * tarif INDEXÉ : series_code renseigné ; prix = prix de la série x series_multiplier + series_adder
 --     (l'ajout couvre marge du fournisseur, réseau et taxes) ; pas de ligne tariff_period.
 --
--- Scénarios : 'actual' donne la facture réelle. Tout autre scénario est un jeu de tarifs
--- alternatif (ex. contrat dynamique) : à portée égale il remplace les tarifs 'actual', et ce
--- qu'il ne redéfinit pas reste celui de 'actual' (voir v_flow_cost_by_scenario).
+-- Un tarif = UNE VERSION d'un prix : à partir de `valid_from` (jusqu'à `valid_to`, vide = en vigueur) pour une ressource, sur
+-- une portée (tout le site, un équipement source, ou un flux). Changer un prix, c'est ajouter une version : l'historique n'est jamais réécrit.
+-- À portée égale la version qui a commencé le plus récemment (et couvre l'heure) l'emporte.
+--   rhythm : fixed (valeur datée) | schedule (grille horaire HP/HC) | market (série de prix + coefficient) |
+--            period (valeur par période, ex. indice mensuel) | delivery (prix de chaque livraison, dérivé des pleins)
+--   origin : file (fichier d'usine) | app (saisi dans l'application) | delivery (dérivé, géré par flowmon/storage.py)
+--   status : estimated (provisoire, en attente de la facture) | confirmed
 CREATE TABLE tariff (
     tariff_id     INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     code          TEXT NOT NULL UNIQUE,
@@ -186,13 +208,18 @@ CREATE TABLE tariff (
     entity_code   TEXT REFERENCES entity(code),
     flow_id       INTEGER REFERENCES flow(flow_id),
     is_revenue    BOOLEAN NOT NULL DEFAULT FALSE,       -- TRUE : le montant est un revenu (coût négatif)
-    scenario      TEXT NOT NULL DEFAULT 'actual',
     series_code   TEXT REFERENCES price_series(series_code),
     series_multiplier NUMERIC(14, 6) NOT NULL DEFAULT 1,
     series_adder      NUMERIC(14, 6) NOT NULL DEFAULT 0,
     valid_from    TIMESTAMPTZ NOT NULL,
     valid_to      TIMESTAMPTZ,                          -- NULL = en vigueur
     description   TEXT,
+    label         TEXT,                                 -- nom lisible (« Contrat Engie 2026 »)
+    rhythm        TEXT NOT NULL DEFAULT 'fixed' CHECK (rhythm IN ('fixed', 'schedule', 'market', 'period', 'delivery')),
+    origin        TEXT NOT NULL DEFAULT 'file' CHECK (origin IN ('file', 'app', 'delivery')),
+    status        TEXT NOT NULL DEFAULT 'confirmed' CHECK (status IN ('estimated', 'confirmed')),
+    created_by    INTEGER REFERENCES app_user(id) ON DELETE SET NULL,
+    updated_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
     CHECK (entity_code IS NULL OR flow_id IS NULL),
     CHECK (valid_to IS NULL OR valid_to > valid_from)
 );
@@ -225,7 +252,6 @@ CREATE INDEX ON flow (from_entity);
 CREATE INDEX ON flow (to_entity);
 CREATE INDEX ON flow (resource_code);
 CREATE INDEX ON tariff (resource_code, valid_from);
-CREATE INDEX ON tariff (scenario);
 CREATE INDEX ON sensor (flow_id);
 
 
@@ -234,7 +260,7 @@ CREATE INDEX ON sensor (flow_id);
 -- =====================================================================
 
 -- Format « long » : une ligne par flux et par intervalle. Ajouter une ressource
--- ou une machine ne modifie jamais ce schéma.
+-- ou un équipement ne modifie jamais ce schéma.
 CREATE TABLE measurement (
     ts       TIMESTAMPTZ      NOT NULL,                 -- début de l'intervalle
     flow_id  INTEGER          NOT NULL REFERENCES flow(flow_id),
@@ -299,10 +325,10 @@ SELECT add_continuous_aggregate_policy('measurement_daily',
 -- C'est la source du diagramme (nœuds = entity, flèches = cette vue).
 CREATE VIEW v_flow_graph AS
 SELECT f.flow_id, f.code AS flow_code, f.name AS flow_name,
-       f.from_entity, fe.name AS from_name, fe.kind AS from_kind, fe.zone_code AS from_zone,
-       f.to_entity,   te.name AS to_name,   te.kind AS to_kind,   te.zone_code AS to_zone,
+       f.from_entity, fe.name AS from_name, fe.zone_code AS from_zone,
+       f.to_entity,   te.name AS to_name,   te.zone_code AS to_zone,
        f.resource_code, r.name AS resource_name, r.unit, r.color,
-       f.is_loss, f.measurement_mode
+       f.is_loss, f.measurement_mode, f.usage, f.max_quantity
 FROM flow f
 JOIN entity   fe ON fe.code = f.from_entity
 JOIN entity   te ON te.code = f.to_entity
@@ -321,21 +347,20 @@ CROSS JOIN LATERAL (
     LIMIT 1
 ) m;
 
--- Coût (ou revenu, en négatif) de chaque mesure, pour chaque SCÉNARIO de tarifs, au prix en
+-- Coût (ou revenu, en négatif) de chaque mesure, au prix en
 -- vigueur à l'heure locale. cost = NULL quand aucun tarif ne s'applique (ressources internes :
 -- air, vapeur... tant qu'on ne propage pas les coûts) ou quand le prix horaire d'un tarif
 -- indexé manque. Filtrer par ts avant d'agréger : la vue calcule à la demande.
 -- Choix du tarif, par ordre de priorité : portée la plus précise (flux > entité source >
--- ressource), puis tarif du scénario demandé avant celui de 'actual', puis le plus récent.
-CREATE VIEW v_flow_cost_by_scenario AS
-SELECT sc.scenario, m.ts, m.flow_id, f.code AS flow_code,
+-- ressource), puis la version qui a commencé le plus récemment.
+CREATE VIEW v_flow_cost AS
+SELECT m.ts, m.flow_id, f.code AS flow_code,
        f.from_entity, f.to_entity, f.resource_code, f.is_loss,
        m.quantity, p.unit_price, p.period_name, p.tariff_code,
        m.quantity * p.unit_price * CASE WHEN p.is_revenue THEN -1 ELSE 1 END AS cost
 FROM measurement m
 JOIN flow f ON f.flow_id = m.flow_id
 CROSS JOIN site s
-CROSS JOIN (SELECT 'actual'::text AS scenario UNION SELECT scenario FROM tariff) sc
 CROSS JOIN LATERAL (SELECT m.ts AT TIME ZONE s.timezone AS local_ts) lt
 LEFT JOIN LATERAL (
     SELECT t.code AS tariff_code, t.is_revenue,
@@ -353,7 +378,6 @@ LEFT JOIN LATERAL (
            ON ph.series_code = t.series_code
           AND ph.ts = date_trunc('hour', m.ts AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'
     WHERE t.resource_code = f.resource_code
-      AND t.scenario IN ('actual', sc.scenario)
       AND (   t.flow_id = f.flow_id
            OR (t.flow_id IS NULL AND t.entity_code = f.from_entity)
            OR (t.flow_id IS NULL AND t.entity_code IS NULL))
@@ -363,41 +387,31 @@ LEFT JOIN LATERAL (
     ORDER BY CASE WHEN t.flow_id     IS NOT NULL THEN 3
                   WHEN t.entity_code IS NOT NULL THEN 2
                   ELSE 1 END DESC,
-             (t.scenario = sc.scenario) DESC,
              t.valid_from DESC
     LIMIT 1
 ) p ON TRUE;
 
--- Coût réel : le scénario 'actual'.
-CREATE VIEW v_flow_cost AS
-SELECT ts, flow_id, flow_code, from_entity, to_entity, resource_code, is_loss,
-       quantity, unit_price, period_name, tariff_code, cost
-FROM v_flow_cost_by_scenario
-WHERE scenario = 'actual';
-
--- Coût de ce que consomme chaque machine, par heure et par ressource.
--- Attention : valorise la consommation (vue « machine »). Ne pas l'additionner
+-- Coût de ce que consomme chaque équipement, par heure et par ressource.
+-- Attention : valorise la consommation (vue « équipement »). Ne pas l'additionner
 -- à v_site_bill, qui représente la facture réelle (même énergie, vue « achat »).
 CREATE VIEW v_entity_input_cost AS
 SELECT c.ts, c.to_entity AS entity_code, c.resource_code,
        SUM(c.quantity) AS quantity, SUM(c.cost) AS cost
 FROM v_flow_cost c
-JOIN entity e ON e.code = c.to_entity AND e.kind = 'machine'
+JOIN flow f   ON f.flow_id = c.flow_id AND f.usage = 'consumption' AND NOT f.is_loss
+JOIN entity e ON e.code = c.to_entity
+LEFT JOIN zone z ON z.code = e.zone_code
+WHERE z.boundary IS NULL
 GROUP BY c.ts, c.to_entity, c.resource_code;
 
--- Facture réelle du site : flux sortant des sources (achats, injection en revenu).
+-- Facture réelle du site : flux échangés avec une zone frontière « in » (achats ; injection du surplus en revenu).
 -- Somme de cost = dépense nette sur la période filtrée.
 CREATE VIEW v_site_bill AS
 SELECT c.ts, c.flow_code, c.from_entity, c.resource_code, c.quantity, c.unit_price, c.cost
 FROM v_flow_cost c
-JOIN entity e ON e.code = c.from_entity AND e.kind = 'source';
-
--- Même facture pour chaque scénario : comparer deux contrats sur la même consommation.
---   SELECT scenario, round(sum(cost)) FROM v_site_bill_by_scenario WHERE ts >= ... GROUP BY 1;
-CREATE VIEW v_site_bill_by_scenario AS
-SELECT c.scenario, c.ts, c.flow_code, c.from_entity, c.resource_code, c.quantity, c.unit_price, c.cost
-FROM v_flow_cost_by_scenario c
-JOIN entity e ON e.code = c.from_entity AND e.kind = 'source';
+JOIN entity fe ON fe.code = c.from_entity LEFT JOIN zone fz ON fz.code = fe.zone_code
+JOIN entity te ON te.code = c.to_entity   LEFT JOIN zone tz ON tz.code = te.zone_code
+WHERE fz.boundary = 'in' OR tz.boundary = 'in';
 
 -- Totaux et moyennes par flux, par semaine / mois / année (calendrier local).
 --   avg_daily_quantity  : quantité moyenne par jour (jours avec données)
@@ -443,25 +457,33 @@ JOIN (SELECT day_start, from_entity AS entity_code, resource_code, SUM(total_qua
  AND o.day_start = i.day_start;
 
 -- Niveau de chaque stock (silo, cuve) : niveau initial + cumul des (entrées - sorties).
--- Le niveau initial est attributes.initial_level (0 par défaut), compté à la première mesure en
+-- Un stock = (entité, ressource) qui a au moins une entrée d'usage « stockage » ; sa capacité est le max_quantity de cette entrée.
+-- Le niveau initial est fixé en dur à la moitié de la capacité (0 sans capacité), compté à la première mesure en
 -- base. Sans capteur de niveau, ce cumul peut dériver avec le temps : recaler au besoin.
 CREATE VIEW v_storage_level AS
-WITH net AS (
-    SELECT m.ts, e.code AS entity_code, f.resource_code,
-           SUM(CASE WHEN f.to_entity = e.code THEN m.quantity ELSE -m.quantity END) AS net_change
-    FROM entity e
-    JOIN flow f ON f.to_entity = e.code OR f.from_entity = e.code
+WITH stock AS (
+    SELECT to_entity AS entity_code, resource_code, max(max_quantity) AS capacity
+    FROM flow WHERE active AND usage = 'storage' GROUP BY 1, 2
+), net AS (
+    SELECT m.ts, s.entity_code, s.resource_code,
+           SUM(CASE WHEN f.to_entity = s.entity_code THEN m.quantity ELSE -m.quantity END) AS net_change
+    FROM stock s
+    JOIN flow f ON f.resource_code = s.resource_code
+               AND ((f.to_entity = s.entity_code AND f.usage = 'storage') OR f.from_entity = s.entity_code)
     JOIN measurement m ON m.flow_id = f.flow_id
-    WHERE e.kind = 'storage'
-    GROUP BY m.ts, e.code, f.resource_code
+    GROUP BY m.ts, s.entity_code, s.resource_code
 )
 SELECT n.ts, n.entity_code, n.resource_code, n.net_change,
-       COALESCE((e.attributes->>'initial_level')::double precision, 0)
+       COALESCE(0.5 * s.capacity, 0)
          + SUM(n.net_change) OVER (PARTITION BY n.entity_code, n.resource_code ORDER BY n.ts) AS level,
-       (e.attributes->>'capacity')::double precision AS capacity
+       s.capacity
 FROM net n
-JOIN entity e ON e.code = n.entity_code;
+JOIN stock s ON s.entity_code = n.entity_code AND s.resource_code = n.resource_code;
 
+-- [[GLOBAL:BEGIN]]  (tables communes à tous les projets : elles restent dans le schéma `public` ; voir flowmon/projects.py)
+-- Extensions de la recherche (documentation) : communes à la base, installées dans `public` (db/migrations/008_wiki_extensions.sql).
+CREATE EXTENSION IF NOT EXISTS unaccent SCHEMA public;
+CREATE EXTENSION IF NOT EXISTS pg_trgm SCHEMA public;
 -- =====================================================================
 -- SECTION 5 — COMPTES ET AUTHENTIFICATION (identique à db/migrations/002_auth.sql)
 -- =====================================================================
@@ -509,6 +531,36 @@ CREATE TABLE IF NOT EXISTS app_session (
 CREATE INDEX IF NOT EXISTS app_session_user_idx    ON app_session (user_id);
 CREATE INDEX IF NOT EXISTS app_session_expires_idx ON app_session (expires_at);
 
+-- Projets (usines) : un projet = un schéma PostgreSQL qui contient toutes les tables de configuration et de mesures.
+-- Le projet par défaut (is_default) est le schéma `public` (les tables d'avant les projets). Identique à db/migrations/006_projects.sql.
+CREATE TABLE IF NOT EXISTS project (
+    code        TEXT        PRIMARY KEY CHECK (code ~ '^[a-z][a-z0-9_]{0,29}$'),
+    name        TEXT        NOT NULL,
+    schema_name TEXT        NOT NULL UNIQUE CHECK (schema_name = 'public' OR schema_name ~ '^p_[a-z][a-z0-9_]{0,29}$'),
+    config_file TEXT,
+    is_default  BOOLEAN     NOT NULL DEFAULT FALSE,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    created_by  INTEGER     REFERENCES app_user(id) ON DELETE SET NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS project_one_default ON project (is_default) WHERE is_default;
+-- Images de la documentation (migration 010) : communes à tous les projets (même adresse partout).
+CREATE TABLE IF NOT EXISTS wiki_image (
+    id           INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    name         TEXT        NOT NULL,
+    content_type TEXT        NOT NULL CHECK (content_type IN ('image/png', 'image/jpeg', 'image/gif', 'image/webp')),
+    data         BYTEA       NOT NULL,
+    sha256       TEXT        NOT NULL UNIQUE,
+    created_by   INTEGER     REFERENCES app_user(id) ON DELETE SET NULL,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- [[GLOBAL:END]]
+
+-- Migrations déjà appliquées à CE schéma (utile aux schémas de projet ; le schéma `public` rejoue tout, les scripts étant idempotents).
+CREATE TABLE IF NOT EXISTS schema_migration (
+    name       TEXT        PRIMARY KEY,
+    applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 
 -- =====================================================================
 -- SECTION 6 — NIVEAUX RELEVÉS ET REMPLISSAGES (identique à db/migrations/004_storage_refills.sql)
@@ -551,3 +603,61 @@ CREATE TABLE IF NOT EXISTS storage_refill (
     CHECK ((status = 'priced') = (unit_price IS NOT NULL))
 );
 CREATE INDEX IF NOT EXISTS storage_refill_status_idx ON storage_refill (status, ts);
+
+-- =====================================================================
+-- SECTION 7 — DOCUMENTATION (mini-wiki ; identique à db/migrations/009_wiki.sql). Propre à chaque projet.
+-- Une page a UNE langue source (celle où elle a été écrite) et, au plus, une version par langue (en / fr / it).
+--   wiki_page.source_rev : compteur de modifications de la version source. Une traduction retient `based_on` = le source_rev
+--                          qu'elle traduit : based_on < source_rev = « à mettre à jour » (calculé, jamais stocké).
+--   wiki_translation.body : Markdown. origin = manual (écrit ou relu par une personne) | auto (traduction automatique).
+--   rev : compteur de la version, pour refuser une écriture faite sur un texte déjà modifié par quelqu'un d'autre.
+--   tsv : index plein texte, rempli par le déclencheur (configuration de langue : french / english / italian, accents ignorés).
+-- =====================================================================
+CREATE OR REPLACE FUNCTION wiki_cfg(lang TEXT) RETURNS regconfig LANGUAGE sql IMMUTABLE AS $$
+    SELECT CASE lang WHEN 'fr' THEN 'french'::regconfig WHEN 'it' THEN 'italian'::regconfig ELSE 'english'::regconfig END
+$$;
+
+CREATE TABLE IF NOT EXISTS wiki_page (
+    id          INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    source_lang TEXT        NOT NULL CHECK (source_lang IN ('en', 'fr', 'it')),
+    source_rev  INTEGER     NOT NULL DEFAULT 1,
+    created_by  INTEGER     REFERENCES app_user(id) ON DELETE SET NULL,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- Arborescence (migration 011) : page parente, ordre parmi les pages sœurs, nom stable des pages livrées avec l'application.
+ALTER TABLE wiki_page ADD COLUMN IF NOT EXISTS parent_id INTEGER REFERENCES wiki_page(id) ON DELETE SET NULL;
+ALTER TABLE wiki_page ADD COLUMN IF NOT EXISTS position INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE wiki_page ADD COLUMN IF NOT EXISTS slug TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS wiki_page_slug_idx ON wiki_page (slug) WHERE slug IS NOT NULL;
+-- Fiche d'un équipement (migration 012) : code de l'équipement dont la page est la description (au plus une page par équipement).
+ALTER TABLE wiki_page ADD COLUMN IF NOT EXISTS entity_code TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS wiki_page_entity_idx ON wiki_page (entity_code) WHERE entity_code IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS wiki_translation (
+    page_id    INTEGER     NOT NULL REFERENCES wiki_page(id) ON DELETE CASCADE,
+    lang       TEXT        NOT NULL CHECK (lang IN ('en', 'fr', 'it')),
+    title      TEXT        NOT NULL CHECK (length(btrim(title)) > 0),
+    body       TEXT        NOT NULL DEFAULT '',
+    origin     TEXT        NOT NULL DEFAULT 'manual' CHECK (origin IN ('manual', 'auto')),
+    based_on   INTEGER     NOT NULL DEFAULT 1,
+    rev        INTEGER     NOT NULL DEFAULT 1,
+    updated_by INTEGER     REFERENCES app_user(id) ON DELETE SET NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    tsv        tsvector,
+    seed_hash  TEXT,
+    PRIMARY KEY (page_id, lang)
+);
+ALTER TABLE wiki_translation ADD COLUMN IF NOT EXISTS seed_hash TEXT;
+CREATE INDEX IF NOT EXISTS wiki_translation_tsv_idx ON wiki_translation USING gin (tsv);
+
+CREATE OR REPLACE FUNCTION wiki_translation_tsv() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    NEW.tsv := setweight(to_tsvector(wiki_cfg(NEW.lang), unaccent(NEW.title)), 'A')
+            || setweight(to_tsvector(wiki_cfg(NEW.lang), unaccent(NEW.body)), 'B');
+    RETURN NEW;
+END
+$$;
+DROP TRIGGER IF EXISTS wiki_translation_tsv_trg ON wiki_translation;
+CREATE TRIGGER wiki_translation_tsv_trg BEFORE INSERT OR UPDATE OF title, body, lang ON wiki_translation
+    FOR EACH ROW EXECUTE FUNCTION wiki_translation_tsv();

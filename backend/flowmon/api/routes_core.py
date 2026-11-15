@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from ..live import DEFAULT_MARGIN, last_simulated_hour, live_status, utc_now
 from .auth_deps import costs_visible, hide_costs
+from .routes_edit import editor_of, is_default_project
 from .i18n import NO_ZONE_NAME, NO_ZONE_NAMES, Names, get_names
 from .util import HOUR, data_end, get_conn, get_site, local_iso
 
@@ -14,7 +15,7 @@ router = APIRouter(tags=["Socle"])
 def latest_complete_hour(conn):
     """Dernière heure où TOUS les flux actifs mesurés ont une mesure ; à défaut, la dernière heure mesurée.
 
-    Un flux encore sans aucune mesure récente (machine ajoutée depuis l'interface, capteur pas encore posé) ne compte pas.
+    Un flux encore sans aucune mesure récente (équipement ajouté depuis l'interface, capteur pas encore posé) ne compte pas.
     Les mesures déduites (origin 'computed' : livraison de la citerne, qui n'existe qu'aux heures de plein) ne comptent pas non plus :
     sinon « l'instant présent » resterait bloqué sur le dernier plein."""
     last = conn.execute("SELECT max(ts) AS ts FROM measurement WHERE origin <> 'computed'").fetchone()["ts"]
@@ -54,33 +55,36 @@ def site(request: Request, conn=Depends(get_conn), site=Depends(get_site), names
         "config_load": None if load is None else {"id": load["id"], "loaded_at": local_iso(load["loaded_at"], tz), "sha": load["sha"]},
         # État de la simulation en continu, lu en base : tous les workers répondent la même chose (voir live.live_status).
         "live": live_status(last_simulated_hour(conn), getattr(request.app.state, "clock", utc_now)(), tz,
-                            enabled=getattr(request.app.state, "live", None) is not None,
+                            enabled=getattr(request.app.state, "live", None) is not None and is_default_project(request),
                             margin=getattr(request.app.state, "live_margin", DEFAULT_MARGIN)),
         # Édition depuis l'interface : possible quand l'API connaît le fichier d'usine (et avec la permission config.edit).
-        "editing": {"enabled": getattr(request.app.state, "editor", None) is not None},
+        "editing": {"enabled": editor_of(request) is not None},
     }
 
 
-@router.get("/resources", summary="Ressources : unité, catégorie (= groupe), couleur, icône, valorisation en euros (légende, cases à cocher)")
+@router.get("/resources", summary="Ressources : unité, catégorie (= groupe), couleur, icône, valorisation en euros (légende, cases à cocher). Dans l'ordre d'affichage choisi ; `group_position` = rang du groupe")
 def resources(conn=Depends(get_conn), names: Names = Depends(get_names), costs: bool = Depends(costs_visible)):
     rows = conn.execute(
-        "SELECT code, name, unit, category, color, description, icon, valuation FROM resource ORDER BY category, code").fetchall()
+        """SELECT r.code, r.name, r.unit, r.category, r.color, r.description, r.icon, r.valuation,
+                  COALESCE(g.position, 99) AS group_position
+           FROM resource r LEFT JOIN resource_group g ON g.code = r.category
+           ORDER BY COALESCE(g.position, 99), r.category, r.position, r.code""").fetchall()
     return hide_costs(costs, names.add(rows, "resource"))
 
 
 @router.get("/zones", summary="Zones (liste à plat avec parent)")
 def zones(conn=Depends(get_conn), names: Names = Depends(get_names)):
-    rows = conn.execute("SELECT code, name, parent_code, description FROM zone ORDER BY code").fetchall()
+    rows = conn.execute("SELECT code, name, parent_code, description, boundary FROM zone ORDER BY position, code").fetchall()
     return names.add(rows, "zone")
 
 
-@router.get("/tree", summary="Arborescence usine > zone > machine, pour le menu déroulant à cases à cocher")
+@router.get("/tree", summary="Arborescence usine > zone > équipement, pour le menu déroulant à cases à cocher")
 def tree(include_inactive: bool = Query(False), conn=Depends(get_conn), site=Depends(get_site),
          names: Names = Depends(get_names)):
-    zones_ = conn.execute("SELECT code, name, parent_code FROM zone ORDER BY code").fetchall()
+    zones_ = conn.execute("SELECT code, name, parent_code FROM zone ORDER BY position, code").fetchall()
     entities = conn.execute(
-        f"""SELECT code, name, kind, type, zone_code, display->>'icon' AS icon
-            FROM entity {'' if include_inactive else 'WHERE active'} ORDER BY code""").fetchall()
+        f"""SELECT code, name, zone_code, display->>'icon' AS icon
+            FROM entity {'' if include_inactive else 'WHERE active'} ORDER BY position, code""").fetchall()
     nodes = {z["code"]: {"type": "zone", "code": z["code"], "name": z["name"], "names": names.of("zone", z["code"]),
                          "children": []} for z in zones_}
     root = {"type": "site", "code": site["code"], "name": site["name"], "names": names.of("site", site["code"]), "children": []}
@@ -89,7 +93,7 @@ def tree(include_inactive: bool = Query(False), conn=Depends(get_conn), site=Dep
     orphans = []
     for e in entities:
         leaf = {"type": "entity", "code": e["code"], "name": e["name"], "names": names.of("entity", e["code"]),
-                "kind": e["kind"], "entity_type": e["type"], "icon": e["icon"]}
+                "icon": e["icon"]}
         (nodes[e["zone_code"]]["children"] if e["zone_code"] in nodes else orphans).append(leaf)
     if orphans:
         root["children"].append({"type": "zone", "code": "_none", "name": NO_ZONE_NAME, "names": NO_ZONE_NAMES,
@@ -97,34 +101,31 @@ def tree(include_inactive: bool = Query(False), conn=Depends(get_conn), site=Dep
     return root
 
 
-@router.get("/entities", summary="Entités (machines, sources, stockages, pertes...)")
-def entities(kind: str | None = None, zone: str | None = Query(None, description="zone et sous-zones"),
+@router.get("/entities", summary="Équipements (chaudières, réseau, stockages, sorties...)")
+def entities(zone: str | None = Query(None, description="zone et sous-zones"),
              include_inactive: bool = False, conn=Depends(get_conn), names: Names = Depends(get_names)):
     where, params = [], {}
     if not include_inactive:
         where.append("e.active")
-    if kind:
-        where.append("e.kind = %(kind)s")
-        params["kind"] = kind
     if zone:
         from .util import zone_codes
         where.append("e.zone_code = ANY(%(zones)s)")
         params["zones"] = zone_codes(conn, zone)
-    sql = ("SELECT e.code, e.name, e.kind, e.type, e.zone_code, e.active, e.description, e.attributes, e.display "
-           "FROM entity e " + ("WHERE " + " AND ".join(where) if where else "") + " ORDER BY e.code")
+    sql = ("SELECT e.code, e.name, e.zone_code, e.active, e.description, e.display "
+           "FROM entity e " + ("WHERE " + " AND ".join(where) if where else "") + " ORDER BY e.position, e.code")
     return names.add(conn.execute(sql, params).fetchall(), "entity")
 
 
-@router.get("/entities/{code}", summary="Fiche d'une entité : flux entrants et sortants, rendements nominaux, capteurs")
+@router.get("/entities/{code}", summary="Fiche d'un équipement : flux entrants et sortants (avec leur usage), rendements nominaux, capteurs")
 def entity(code: str, conn=Depends(get_conn), names: Names = Depends(get_names)):
-    e = conn.execute("""SELECT e.code, e.name, e.kind, e.type, e.zone_code, z.name AS zone_name, e.description,
-                               e.attributes, e.display, e.active, e.retired_at
+    e = conn.execute("""SELECT e.code, e.name, e.zone_code, z.name AS zone_name, e.description,
+                               e.display, e.active, e.retired_at
                         FROM entity e LEFT JOIN zone z ON z.code = e.zone_code WHERE e.code = %s""", (code,)).fetchone()
     if e is None:
         raise HTTPException(404, f"entité inconnue : '{code}'")
     flows = conn.execute(
         """SELECT flow_code AS code, flow_name AS name, from_entity, from_name, to_entity, to_name, resource_code,
-                  resource_name, unit, color, is_loss, measurement_mode
+                  resource_name, unit, color, is_loss, measurement_mode, usage, max_quantity
            FROM v_flow_graph WHERE from_entity = %(c)s OR to_entity = %(c)s ORDER BY flow_code""", {"c": code}).fetchall()
     names.add(flows, "flow")
     names.add(flows, "entity", "from_entity", "from_names")

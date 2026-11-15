@@ -4,19 +4,19 @@ import { getLang, setCurrentLang, type Lang } from '../../i18n'
 import { assignSlots, buildLayers, type EntityInfo } from './buildLayers'
 
 const info = new Map<string, EntityInfo>([
-  ['reseau', { name: 'Réseau', kind: 'source' }],
-  ['tableau', { name: 'Tableau', kind: 'distribution' }],
-  ['m1', { name: 'Machine 1', kind: 'machine' }],
-  ['m2', { name: 'Machine 2', kind: 'machine' }],
-  ['pertes', { name: 'Pertes', kind: 'sink' }],
+  ['reseau', { name: 'Réseau' }],
+  ['tableau', { name: 'Tableau' }],
+  ['m1', { name: 'Machine 1' }],
+  ['m2', { name: 'Machine 2' }],
+  ['pertes', { name: 'Pertes' }],
 ])
 
-const flow = (from: string, to: string, values: number[], is_loss = false): SeriesFlow => ({
-  flow_code: `${from}>${to}`, flow_name: null, from_entity: from, to_entity: to, resource: 'elec', unit: 'kWh', color: '#f5a623', is_loss,
+const flow = (from: string, to: string, values: number[], is_loss = false, usage: SeriesFlow['usage'] = 'consumption'): SeriesFlow => ({
+  flow_code: `${from}>${to}`, flow_name: null, from_entity: from, to_entity: to, resource: 'elec', unit: 'kWh', color: '#f5a623', is_loss, usage,
   points: values.map((v, i) => ({ t: `2026-10-0${i + 1}`, v, hours: 24 })),
 })
 
-const flows = [flow('reseau', 'tableau', [10, 20]), flow('tableau', 'm1', [6, 12]), flow('tableau', 'm2', [4, 8]), flow('m1', 'pertes', [1, 2], true)]
+const flows = [flow('reseau', 'tableau', [10, 20], false, 'transit'), flow('tableau', 'm1', [6, 12]), flow('tableau', 'm2', [4, 8]), flow('m1', 'pertes', [1, 2], true)]
 const base = { hiddenEntities: new Set<string>(), showLosses: true, info, palette: ['#1', '#2', '#3', '#4', '#5', '#6', '#7', '#8'], othersColor: '#999' }
 
 describe('couches', () => {
@@ -55,8 +55,9 @@ describe('couches', () => {
   it('au-delà de 8 entités, les plus petites sont réunies dans « Autres »', () => {
     const many: SeriesFlow[] = []
     const big = new Map(info)
+    big.delete('tableau') // ni production ni consommation : seules les 10 machines comptent
     for (let i = 0; i < 10; i++) {
-      big.set(`x${i}`, { name: `X${i}`, kind: 'machine' })
+      big.set(`x${i}`, { name: `X${i}` })
       many.push(flow('tableau', `x${i}`, [100 - i * 5, 100 - i * 5]))
     }
     const slots = assignSlots(many, big)
@@ -67,7 +68,7 @@ describe('couches', () => {
     expect(m.layers.filter((l) => !l.isOthers)).toHaveLength(7)
   })
   it("précise le sens quand une entité est des deux côtés", () => {
-    const both = [flow('reseau', 'tableau', [10, 10]), flow('tableau', 'reseau', [2, 2])]
+    const both = [flow('reseau', 'tableau', [10, 10], false, 'transit'), flow('tableau', 'reseau', [2, 2])]
     const m = buildLayers(both, { ...base, mode: 'balance' })
     // « Input » / « Output » sont les mêmes mots dans les trois langues.
     expect(m.layers.map((l) => l.name).sort()).toEqual(['Réseau (Input)', 'Réseau (Output)'])
@@ -75,8 +76,9 @@ describe('couches', () => {
   it('« Autres » suit la langue', () => {
     const many: SeriesFlow[] = []
     const big = new Map(info)
+    big.delete('tableau') // ni production ni consommation : seules les 10 machines comptent
     for (let i = 0; i < 10; i++) {
-      big.set(`x${i}`, { name: `X${i}`, kind: 'machine' })
+      big.set(`x${i}`, { name: `X${i}` })
       many.push(flow('tableau', `x${i}`, [100 - i * 5, 100 - i * 5]))
     }
     const others = (lang: Lang) => { setCurrentLang(lang); return buildLayers(many, { ...base, info: big, mode: 'consumption' }).layers.find((l) => l.isOthers)!.name }

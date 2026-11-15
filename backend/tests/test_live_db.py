@@ -153,7 +153,7 @@ def test_silo_level_in_the_database_matches_the_batch_and_returns_to_its_start_e
     now = local(2026, 10, 27, 9, 30)
     simulator, _ = make(cfg, sim, now, days=3)
     simulator.tick(conn)
-    initial = next(e for e in cfg["entities"] if e["code"] == "silo_pse")["attributes"]["initial_level"]
+    initial = next(f["max"] for f in cfg["flows"] if f["to"] == "silo_pse" and f["usage"] == "storage") / 2
     rows = conn.execute("SELECT ts, level FROM v_storage_level WHERE entity_code = 'silo_pse' ORDER BY ts").fetchall()
     assert len(rows) == 82
     by_day = {}

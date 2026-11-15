@@ -1,4 +1,4 @@
-"""Écran 1 (vue d'usine) et écran 2 (détail d'une machine)."""
+"""Écran 1 (vue d'usine) et écran 2 (détail d'un équipement)."""
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -8,9 +8,9 @@ from .i18n import NO_ZONE_NAME, NO_ZONE_NAMES, Names, get_names
 from .queries import ENTITY_FLOWS_COLUMNS, SERIES_COLUMNS, compute_series, entity_flow_rows, series_rows
 from .routes_core import latest_complete_hour
 from .util import (HOUR, Period, bucket_label, bucket_sql, floor_hour, format_param, get_conn, get_site, granularity_param,
-                   local_iso, parse_time, period_params, scenario_param, select_flows, table_response)
+                   local_iso, parse_time, period_params, select_flows, table_response)
 
-router = APIRouter(tags=["Diagramme et machines"])
+router = APIRouter(tags=["Diagramme et équipements"])
 
 
 def _at(conn, site, at: str | None):
@@ -28,7 +28,7 @@ def grid_prices(conn, site, ts) -> dict:
            LEFT JOIN tariff_period tp ON tp.tariff_id = t.tariff_id AND EXTRACT(ISODOW FROM lt.local_ts)::smallint = ANY (tp.days_of_week)
                 AND EXTRACT(HOUR FROM lt.local_ts) >= tp.start_hour AND EXTRACT(HOUR FROM lt.local_ts) < tp.end_hour
            LEFT JOIN price_hourly ph ON ph.series_code = t.series_code AND ph.ts = %(ts)s
-           WHERE t.scenario = 'actual' AND t.entity_code IS NULL AND t.flow_id IS NULL AND NOT t.is_revenue
+           WHERE t.entity_code IS NULL AND t.flow_id IS NULL AND NOT t.is_revenue
              AND %(ts)s >= t.valid_from AND (t.valid_to IS NULL OR %(ts)s < t.valid_to)
              AND (t.series_code IS NOT NULL OR tp.period_id IS NOT NULL)
            ORDER BY t.resource_code, t.valid_from DESC""", {"ts": ts, "tz": site["timezone"]}).fetchall()
@@ -36,19 +36,23 @@ def grid_prices(conn, site, ts) -> dict:
 
 
 def _add_gains(conn, site, ts, edges, valued):
-    """`gain` de chaque flux qui sort d'une source, pour les ressources valorisées : ce qu'il rapporte par rapport à un
-    achat au réseau. Vers une autre source (injection du surplus solaire) = le revenu ; vers l'usine = l'achat évité
+    """`gain` de chaque flux qui sort d'une origine, pour les ressources valorisées : ce qu'il rapporte par rapport à un
+    achat au réseau. Une origine = un équipement de la zone frontière « in » ou qui ne reçoit rien (panneaux solaires, fournisseur).
+    Vers la frontière « in » (injection du surplus solaire) = le revenu ; vers l'usine = l'achat évité
     (quantité x prix réseau) moins son propre coût. Le réseau lui-même rapporte 0. None ailleurs ou sans prix."""
     for e in edges:
         e["gain"] = None
     if not valued or ts is None:
         return
-    kinds = {r["code"]: r["kind"] for r in conn.execute("SELECT code, kind FROM entity").fetchall()}
+    rows = conn.execute("""SELECT e.code, z.boundary, EXISTS (SELECT 1 FROM flow f WHERE f.active AND f.to_entity = e.code) AS has_input
+                           FROM entity e LEFT JOIN zone z ON z.code = e.zone_code""").fetchall()
+    origin = {r["code"]: r["boundary"] == "in" or not r["has_input"] for r in rows}
+    trade = {r["code"] for r in rows if r["boundary"] == "in"}
     grid = grid_prices(conn, site, ts)
     for e in edges:
-        if e["resource"] not in valued or kinds.get(e["from_entity"]) != "source" or e["quantity"] is None or e["cost"] is None:
+        if e["resource"] not in valued or not origin.get(e["from_entity"]) or e["quantity"] is None or e["cost"] is None:
             continue
-        if kinds.get(e["to_entity"]) == "source":
+        if e["to_entity"] in trade:
             e["gain"] = -e["cost"]
         elif e["resource"] in grid:
             e["gain"] = e["quantity"] * grid[e["resource"]] - e["cost"]
@@ -59,13 +63,13 @@ def graph(at: str | None = Query(None, description="heure affichée (AAAA-MM-JJT
           level: str = Query("flows", description="flows = entités et flèches ; zones = zones et flux entre zones"),
           conn=Depends(get_conn), site=Depends(get_site), names: Names = Depends(get_names),
           costs: bool = Depends(costs_visible)):
-    """Renvoie tout le graphe : le filtrage (ressources, zones, machines, pertes) se fait côté navigateur."""
+    """Renvoie tout le graphe : le filtrage (ressources, zones, équipements, pertes) se fait côté navigateur."""
     if level not in ("flows", "zones"):
         raise HTTPException(422, "`level` doit être flows ou zones")
     tz = site["tz"]
     ts = _at(conn, site, at)
     resources = conn.execute("SELECT code, name, unit, category, color, icon, valuation FROM resource ORDER BY code").fetchall()
-    zones = conn.execute("SELECT code, name, parent_code FROM zone ORDER BY code").fetchall()
+    zones = conn.execute("SELECT code, name, parent_code, boundary FROM zone ORDER BY code").fetchall()
     edges = conn.execute(
         """SELECT g.flow_code AS code, g.flow_name AS name, g.from_entity, g.to_entity, g.from_zone, g.to_zone, g.resource_code AS resource,
                   g.unit, g.color, g.is_loss, g.measurement_mode AS mode,
@@ -106,7 +110,7 @@ def graph(at: str | None = Query(None, description="heure affichée (AAAA-MM-JJT
             nodes.append({"code": "_none", "name": NO_ZONE_NAME, "names": NO_ZONE_NAMES, "parent_code": None})
         return hide_costs(costs, {**base, "nodes": nodes, "edges": list(agg.values())})
     nodes = conn.execute(
-        """SELECT e.code, e.name, e.kind, e.type, e.zone_code AS zone, e.display, e.attributes
+        """SELECT e.code, e.name, e.zone_code AS zone, e.display, e.description
            FROM entity e WHERE e.active ORDER BY e.code""").fetchall()
     levels = {(r["entity_code"], r["resource_code"]): r for r in conn.execute(
         "SELECT entity_code, resource_code, level, capacity FROM v_storage_level WHERE ts = %s", (ts,)).fetchall()}
@@ -114,15 +118,12 @@ def graph(at: str | None = Query(None, description="heure affichée (AAAA-MM-JJT
     readings = {(r["entity_code"], r["resource_code"]): r["level"] for r in conn.execute(
         "SELECT entity_code, resource_code, level FROM storage_reading WHERE ts = %s", (ts,)).fetchall()}
     for n in nodes:
-        if n["kind"] != "storage":
-            n["storage"] = None
-            continue
-        capacity = (n["attributes"] or {}).get("capacity")
+        # Un stock = un équipement qui a une entrée d'usage « stockage » (donc des niveaux calculés) ou des relevés de niveau.
         n["storage"] = [{"resource": res,
                          "level": readings[(ent, res)] if (ent, res) in readings else levels[(ent, res)]["level"],
-                         "capacity": levels[(ent, res)]["capacity"] if (ent, res) in levels else capacity,
+                         "capacity": levels[(ent, res)]["capacity"] if (ent, res) in levels else None,
                          "measured": (ent, res) in readings}
-                        for (ent, res) in sorted(set(levels) | set(readings)) if ent == n["code"]]
+                        for (ent, res) in sorted(set(levels) | set(readings)) if ent == n["code"]] or None
     names.add(nodes, "entity")
     for e in edges:
         e.pop("from_zone"), e.pop("to_zone")
@@ -140,14 +141,14 @@ def graph_hours(period: Period = Depends(period_params), conn=Depends(get_conn))
 
 
 def _entity_or_404(conn, code):
-    e = conn.execute("SELECT code, name, kind FROM entity WHERE code = %s", (code,)).fetchone()
+    e = conn.execute("SELECT code, name FROM entity WHERE code = %s", (code,)).fetchone()
     if e is None:
         raise HTTPException(404, f"entité inconnue : '{code}'")
     return e
 
 
-@router.get("/entities/{code}/balance", summary="Bilan d'une machine sur une période : entrées, sorties, pertes, rendement, coût")
-def entity_balance(code: str, period: Period = Depends(period_params), scenario: str = Depends(scenario_param), conn=Depends(get_conn),
+@router.get("/entities/{code}/balance", summary="Bilan d'un équipement sur une période : entrées, sorties, pertes, rendement, coût")
+def entity_balance(code: str, period: Period = Depends(period_params), conn=Depends(get_conn),
                    names: Names = Depends(get_names), show_costs: bool = Depends(costs_visible)):
     e = _entity_or_404(conn, code)
     e["names"] = names.of("entity", code)
@@ -166,7 +167,7 @@ def entity_balance(code: str, period: Period = Depends(period_params), scenario:
     for res in sorted({r["resource"] for r in rows}):
         i, o, l = tot(inputs, res), tot(outputs, res), tot(losses, res)
         unit = next(r["unit"] for r in rows if r["resource"] == res)
-        # absorbé = entrées - sorties utiles - pertes : ce que la machine transforme ou stocke (proche de 0 pour un simple répartiteur)
+        # absorbé = entrées - sorties utiles - pertes : ce que l'équipement transforme ou stocke (proche de 0 pour un simple répartiteur)
         per_resource.append({"resource": res, "unit": unit, "in": i, "out_useful": o, "loss": l,
                              "absorbed": (i - o - l) if i > 0 else None})
     efficiency = []
@@ -178,34 +179,34 @@ def entity_balance(code: str, period: Period = Depends(period_params), scenario:
                            "ratio_vs_nominal": actual / c["nominal_ratio"] if actual is not None else None})
     costs = conn.execute(
         """SELECT resource_code AS resource, sum(quantity) AS quantity, sum(cost) AS cost, count(*) FILTER (WHERE cost IS NULL) AS uncosted
-           FROM v_flow_cost_by_scenario WHERE scenario = %(sc)s AND to_entity = %(c)s AND ts >= %(s)s AND ts < %(e)s
-           GROUP BY 1 ORDER BY 1""", {"sc": scenario, "c": code, "s": period.start, "e": period.end}).fetchall()
+           FROM v_flow_cost WHERE to_entity = %(c)s AND ts >= %(s)s AND ts < %(e)s
+           GROUP BY 1 ORDER BY 1""", {"c": code, "s": period.start, "e": period.end}).fetchall()
     strip = lambda lst: [{k: v for k, v in r.items() if k not in ("is_input", "is_loss")} for r in lst]
-    return hide_costs(show_costs, {"entity": e, "period": period.meta(), "scenario": scenario, "hours": period.hours,
+    return hide_costs(show_costs, {"entity": e, "period": period.meta(), "hours": period.hours,
             "inputs": strip(inputs), "outputs": strip(outputs), "losses": strip(losses),
             "by_resource": per_resource, "efficiency": efficiency,
             "input_costs": costs, "input_cost_total": sum(c["cost"] for c in costs if c["cost"] is not None) if costs else None})
 
 
-@router.get("/entities/{code}/flows", summary="Flux entrants et sortants d'une machine sur la période, avec valeur en euros (vue Sankey)")
-def entity_flows(code: str, period: Period = Depends(period_params), scenario: str = Depends(scenario_param),
+@router.get("/entities/{code}/flows", summary="Flux entrants et sortants d'un équipement sur la période, avec valeur en euros (vue Sankey)")
+def entity_flows(code: str, period: Period = Depends(period_params),
                  fmt: str = Depends(format_param), conn=Depends(get_conn), names: Names = Depends(get_names),
                  costs: bool = Depends(costs_visible)):
     """Une ligne par flux actif qui touche l'entité (`direction` in = arrive, out = sort, pertes comprises `is_loss`), avec la quantité
-    totalisée sur la période et, pour les seules ressources valorisées par tarif (électricité), le coût au tarif du `scenario`
+    totalisée sur la période et, pour les seules ressources valorisées par tarif (électricité), le coût au tarif en vigueur
     (négatif = revenu) et le prix moyen. Un flux sans aucune mesure sur la période est absent."""
     e = _entity_or_404(conn, code)
     e["names"] = names.of("entity", code)
-    rows = hide_costs(costs, entity_flow_rows(conn, code, period, scenario, names))
+    rows = hide_costs(costs, entity_flow_rows(conn, code, period, names))
     if fmt == "csv":
         columns = ENTITY_FLOWS_COLUMNS if costs else [c for c in ENTITY_FLOWS_COLUMNS if c not in COST_KEYS]
         return table_response(rows, columns, fmt, filename=f"{code}_flux")
     if fmt != "json":
         raise HTTPException(422, "`format` doit être json ou csv")
-    return {"entity": e, "period": period.meta(), "scenario": scenario, "hours": period.hours, "rows": rows}
+    return {"entity": e, "period": period.meta(), "hours": period.hours, "rows": rows}
 
 
-@router.get("/entities/{code}/series", summary="Courbes des flux entrants et sortants d'une machine")
+@router.get("/entities/{code}/series", summary="Courbes des flux entrants et sortants d'un équipement")
 def entity_series(code: str, direction: str = "both", resource: str | None = None, include_losses: bool = True, agg: str = "sum",
                   period: Period = Depends(period_params), granularity: str = Depends(granularity_param),
                   fmt: str = Depends(format_param), conn=Depends(get_conn)):
@@ -221,8 +222,8 @@ def entity_series(code: str, direction: str = "both", resource: str | None = Non
 def storage_level(code: str, period: Period = Depends(period_params), granularity: str = Depends(granularity_param),
                   fmt: str = Depends(format_param), conn=Depends(get_conn)):
     e = _entity_or_404(conn, code)
-    if e["kind"] != "storage":
-        raise HTTPException(422, f"'{code}' n'est pas un stock (kind = {e['kind']})")
+    if not conn.execute("SELECT 1 FROM flow WHERE to_entity = %s AND usage = 'storage' AND active", (code,)).fetchone():
+        raise HTTPException(422, f"'{code}' n'est pas un stock (aucune entrée d'usage « stockage »)")
     bucket = bucket_sql(granularity, "ts")
     rows = conn.execute(
         f"""SELECT {bucket} AS b, resource_code AS resource, min(level) AS level_min, max(level) AS level_max,

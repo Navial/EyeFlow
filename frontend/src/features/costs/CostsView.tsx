@@ -1,17 +1,17 @@
-import { useCallback, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { apiUrl } from '../../api/client'
-import { useCostBill, useCostByEntity, useCostCompare, useResources } from '../../api/queries'
+import { useCostBill, useCostByEntity, useResources } from '../../api/queries'
 import type { SiteInfo } from '../../api/types'
 import { useT, type TKey } from '../../i18n'
 import { fmtMoney, fmtNumber, fmtPercent, prettyUnit } from '../../lib/format'
 import { HOUR, addDays, daysBetween, localDate } from '../../lib/time'
 import { useTheme } from '../../state/theme'
 import { OTHERS_COLOR } from '../layers/palette'
+import { Collapsible } from '../../components/Collapsible'
+import { SortableSections } from '../../components/SortableSections'
 import { RefillList } from '../refills/RefillList'
-import { BillChart, CompareChart, MachineChart } from './CostCharts'
-import {
-  compareModel, costGranularity, humanizeScenario, machineCosts, stackByResource, totalsByResource, uncostedHours,
-} from './model'
+import { BillChart, MachineChart } from './CostCharts'
+import { costGranularity, machineCosts, stackByResource, totalsByResource, uncostedHours } from './model'
 
 type Preset = '7d' | '30d' | '90d' | 'month' | 'custom'
 const PRESETS: Preset[] = ['7d', '30d', '90d', 'month', 'custom']
@@ -49,7 +49,6 @@ export function CostsView({ site }: { site: SiteInfo }) {
   const ready = period !== null
   const billQ = useCostBill(from, to, granularity, ready)
   const totalQ = useCostBill(from, to, 'total', ready)
-  const compareQ = useCostCompare(from, to, granularity, ready)
   const entityQ = useCostByEntity(from, to, ready)
 
   const resources = resourcesQ.data ?? []
@@ -64,9 +63,7 @@ export function CostsView({ site }: { site: SiteInfo }) {
   const stack = useMemo(() => stackByResource(billQ.data?.rows ?? [], looks), [billQ.data, looks])
   const totals = useMemo(() => totalsByResource(totalQ.data?.rows ?? []), [totalQ.data])
   const missing = uncostedHours(totalQ.data?.rows ?? [])
-  const compare = useMemo(() => compareModel(compareQ.data), [compareQ.data])
   const machines = useMemo(() => machineCosts(entityQ.data?.rows ?? []), [entityQ.data])
-  const scenarioName = useCallback((code: string) => (code === 'actual' ? t('costs.scenario.actual') : humanizeScenario(code)), [t])
 
   const net = totalQ.data?.meta.net_total ?? stack.net
   const days = period?.days ?? 1
@@ -74,7 +71,7 @@ export function CostsView({ site }: { site: SiteInfo }) {
   const presetLabel = (p: Preset) => (p === 'month' ? t('costs.preset.month') : p === 'custom' ? t('layers.range.custom') : t('layers.range.days', { n: PRESET_DAYS[p] }))
   const csv = (path: string, extra: Record<string, string>) => (ready ? apiUrl(path, { from, to, format: 'csv', ...extra }) : '#')
   const empty = !billQ.isPending && stack.series.length === 0
-  const error = billQ.error ?? compareQ.error ?? entityQ.error
+  const error = billQ.error ?? entityQ.error
   const money = (v: number | null) => fmtMoney(v, currency)
 
   return (
@@ -120,26 +117,24 @@ export function CostsView({ site }: { site: SiteInfo }) {
               <b className="kpi-value">{biggest ? (looks.get(biggest.resource)?.name ?? biggest.resource) : '—'}</b>
               <span className="muted">{biggest?.share != null ? `${money(biggest.cost)} · ${fmtPercent(biggest.share)}` : ''}</span>
             </div>
-            <div className="kpi">
-              <span className="kpi-label">{t('costs.kpi.best')}</span>
-              <b className="kpi-value">{compare.best ? scenarioName(compare.best.scenario) : compare.contracts.length > 1 ? t('costs.kpi.best.none') : '—'}</b>
-              <span className="muted">{compare.best ? t('costs.kpi.best.saving', { amount: money(-compare.best.diff) }) : ''}</span>
-            </div>
           </div>
 
           {missing > 0 && <p className="warn-note" role="status">{t('costs.uncosted', { n: missing })}</p>}
+        </>
+      )}
 
-          <section className="chart-card">
-            <h2 className="card-title">{t('costs.bill.title')}</h2>
+      <SortableSections storageKey="flowmon.costs.order.v1" sections={[
+        // Pleins de citerne : leur prix fait le coût du mazout (les gestionnaires, sans accès à l'Administration, les chiffrent ici)
+        { id: 'refills', label: t('refill.list.title'), node: <RefillList timezone={tz} /> },
+        { id: 'bill', label: t('costs.bill.title'), node: empty ? null : (
+          <Collapsible id="costs-bill" className="chart-card" title={t('costs.bill.title')} summary={money(net)}>
             <p className="muted">{t('costs.bill.help')} {t(PER_KEY[granularity])}</p>
             <BillChart model={stack} granularity={granularity} timezone={tz} currency={currency} theme={resolved} />
-          </section>
-
-          <section className="table-card">
-            <div className="table-head">
-              <h2>{t('costs.resources.title')}</h2>
-              <a className="btn" href={csv('/costs/bill', { granularity, group_by: 'resource' })} download>{t('costs.export')}</a>
-            </div>
+          </Collapsible>) },
+        { id: 'resources', label: t('costs.resources.title'), node: empty ? null : (
+          <Collapsible id="costs-resources" className="table-card" title={t('costs.resources.title')}
+            summary={biggest ? `${looks.get(biggest.resource)?.name ?? biggest.resource}${biggest.share != null ? ` · ${fmtPercent(biggest.share)}` : ''}` : undefined}
+            actions={<a className="btn" href={csv('/costs/bill', { granularity, group_by: 'resource' })} download>{t('costs.export')}</a>}>
             <table>
               <thead><tr><th>{t('costs.col.resource')}</th><th className="num">{t('costs.col.quantity')}</th><th className="num">{t('costs.col.cost')}</th><th className="num">{t('costs.col.share')}</th></tr></thead>
               <tbody>
@@ -154,55 +149,16 @@ export function CostsView({ site }: { site: SiteInfo }) {
               </tbody>
               <tfoot><tr><td colSpan={2}>{t('costs.net')}</td><td className="num">{money(net)}</td><td /></tr></tfoot>
             </table>
-          </section>
-
-          <section className="chart-card">
-            <h2 className="card-title">{t('costs.compare.title')}</h2>
-            <p className="muted">{t('costs.compare.help')}</p>
-            {compare.contracts.length < 2 ? (
-              <p className="muted">{t('costs.compare.single')}</p>
-            ) : (
-              <>
-                <p className="verdict">
-                  {compare.best
-                    ? t('costs.compare.best', { name: scenarioName(compare.best.scenario), amount: money(-compare.best.diff), pct: compare.best.diffRatio === null ? '—' : fmtPercent(Math.abs(compare.best.diffRatio)) })
-                    : t('costs.compare.none')}
-                </p>
-                <table>
-                  <thead><tr><th>{t('costs.compare.col.contract')}</th><th className="num">{t('costs.compare.col.total')}</th><th className="num">{t('costs.compare.col.diff')}</th></tr></thead>
-                  <tbody>
-                    {compare.contracts.map((c) => (
-                      <tr key={c.scenario}>
-                        <td>{scenarioName(c.scenario)}{c.isReference && <span className="tag">{t('costs.compare.reference')}</span>}</td>
-                        <td className="num">{money(c.net)}</td>
-                        <td className={`num${c.diff < -0.005 ? ' is-good' : ''}`}>
-                          {c.isReference ? '—' : `${c.diff > 0 ? '+' : c.diff < 0 ? '−' : ''}${money(Math.abs(c.diff))}${c.diffRatio === null ? '' : ` (${fmtPercent(Math.abs(c.diffRatio))})`}`}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-                <h3 className="card-subtitle">{t('costs.compare.chart')}</h3>
-                <CompareChart model={compare} labelOf={scenarioName} granularity={granularity} timezone={tz} currency={currency} theme={resolved} />
-                <div className="table-head"><span /><a className="btn" href={csv('/costs/compare', { granularity })} download>{t('costs.export')}</a></div>
-              </>
-            )}
-          </section>
-
-          {machines.length > 0 && (
-            <section className="chart-card">
-              <h2 className="card-title">{t('costs.machines.title')}</h2>
-              <p className="muted">{t('costs.machines.help')}</p>
-              <div className="machine-costs" style={{ height: Math.max(220, machines.length * 34 + 70) }}>
-                <MachineChart machines={machines} looks={looks} currency={currency} theme={resolved} />
-              </div>
-              <div className="table-head"><span /><a className="btn" href={csv('/costs/by-entity', {})} download>{t('costs.export')}</a></div>
-            </section>
-          )}
-        </>
-      )}
-      {/* Pleins de citerne : leur prix fait le coût du mazout (les gestionnaires, sans accès à l'Administration, les chiffrent ici) */}
-      <RefillList timezone={tz} titleId="costs-refills-title" />
+          </Collapsible>) },
+        { id: 'machines', label: t('costs.equipment.title'), node: empty || machines.length === 0 ? null : (
+          <Collapsible id="costs-machines" className="chart-card" title={t('costs.equipment.title')} summary={`${machines[0].name} · ${money(machines[0].total)}`}
+            actions={<a className="btn" href={csv('/costs/by-entity', {})} download>{t('costs.export')}</a>}>
+            <p className="muted">{t('costs.equipment.help')}</p>
+            <div className="machine-costs" style={{ height: Math.max(220, machines.length * 34 + 70) }}>
+              <MachineChart machines={machines} looks={looks} currency={currency} theme={resolved} />
+            </div>
+          </Collapsible>) },
+      ]} />
     </div>
   )
 }

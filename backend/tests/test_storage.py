@@ -193,7 +193,7 @@ def test_pricing_a_refill_derives_the_weighted_average_price_of_the_stock(conn, 
     cost = conn.execute("""SELECT v.unit_price::float FROM v_flow_cost v JOIN flow f USING (flow_id)
                            WHERE f.code = 'citerne_mazout>chaudiere:mazout' AND v.ts = %s""", (hour,)).fetchone()
     assert cost[0] == pytest.approx(expected_2, abs=1e-5)
-    bill = conn.execute("""SELECT quantity, cost FROM v_site_bill_by_scenario WHERE scenario = 'actual' AND resource_code = 'mazout'
+    bill = conn.execute("""SELECT quantity, cost FROM v_site_bill WHERE resource_code = 'mazout'
                            AND ts = %s""", (second[1],)).fetchone()
     assert bill[1] == pytest.approx(second[2] * 0.80)
     # corriger le premier prix recalcule toute la chaîne
@@ -216,7 +216,7 @@ def test_an_unpriced_refill_has_no_tariff_and_does_not_move_the_average(conn, cf
                        (f"plein_{rows[1][0]}",)).fetchone()[0]
     expected = (rows[1][4] * 0.95 + rows[1][2] * 0.70) / (rows[1][4] + rows[1][2])
     assert avg == pytest.approx(expected, abs=1e-5)                              # le plein non chiffré n'a pas bougé la moyenne de départ
-    unpriced = conn.execute("""SELECT v.cost FROM v_site_bill_by_scenario v WHERE scenario = 'actual' AND resource_code = 'mazout'
+    unpriced = conn.execute("""SELECT v.cost FROM v_site_bill v WHERE resource_code = 'mazout'
                                AND ts = %s""", (rows[0][1],)).fetchone()
     assert unpriced[0] is None                                                   # coût vide : à chiffrer
 

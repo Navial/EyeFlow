@@ -9,7 +9,7 @@ from flowmon.api.queries import ENTITY_FLOWS_COLUMNS, assemble_entity_flows  # n
 
 def flow(fid, code, src, dst, res, total, unit="kWh", loss=False, hours=24):
     return {"flow_id": fid, "flow_code": code, "from_entity": src, "from_name": src.title(), "to_entity": dst, "to_name": dst.title(),
-            "resource": res, "unit": unit, "is_loss": loss, "total": total, "hours": hours}
+            "resource": res, "unit": unit, "is_loss": loss, "usage": "consumption", "max_quantity": None, "total": total, "hours": hours}
 
 
 NAMES = Names([

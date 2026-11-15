@@ -3,17 +3,18 @@
  *
  * Pour une ressource donnée, chaque flux est lu des deux côtés :
  *  - l'entité d'origine PRODUIT (fournit) ce flux ;
- *  - l'entité de destination le CONSOMME (le reçoit).
- * Les tableaux de distribution et les stocks ne sont que des relais : ils n'ont pas de couche propre, sinon
- * la même énergie serait comptée deux fois (une fois à l'entrée du tableau, une fois à sa sortie).
+ *  - l'entité de destination le CONSOMME (le reçoit), seulement si elle l'utilise en « consommation ».
+ * Un relais (équipement qui reçoit cette ressource en « transit » ou en « stockage » : tableau de distribution, cuve) n'a pas de
+ * couche de production, et ce qu'il reçoit n'est pas une consommation : sinon la même énergie serait comptée deux fois
+ * (une fois à l'entrée du tableau, une fois à sa sortie).
  */
-import type { EntityKind, SeriesFlow } from '../../api/types'
+import type { SeriesFlow } from '../../api/types'
 import { translate } from '../../i18n'
 
 export type Mode = 'balance' | 'consumption' | 'production'
 export type Side = 'prod' | 'cons'
 
-export interface EntityInfo { name: string; kind: EntityKind }
+export interface EntityInfo { name: string }
 
 export interface Layer {
   key: string
@@ -35,17 +36,17 @@ export interface LayerModel {
   totals: { prod: number; cons: number }
 }
 
-const RELAY: ReadonlySet<EntityKind> = new Set(['distribution', 'storage'])
 export const MAX_SLOTS = 8
 
 interface Contribution { entity: string; side: Side; flow: SeriesFlow }
 
 function contributions(flows: SeriesFlow[], info: ReadonlyMap<string, EntityInfo>): Contribution[] {
   const out: Contribution[] = []
+  // Relais d'une ressource : reçoit cette ressource autrement qu'en consommation.
+  const relay = new Set(flows.filter((f) => f.usage !== 'consumption').map((f) => `${f.to_entity}|${f.resource}`))
   for (const flow of flows) {
-    const from = info.get(flow.from_entity), to = info.get(flow.to_entity)
-    if (from && !RELAY.has(from.kind)) out.push({ entity: flow.from_entity, side: 'prod', flow })
-    if (to && !RELAY.has(to.kind)) out.push({ entity: flow.to_entity, side: 'cons', flow })
+    if (info.has(flow.from_entity) && !relay.has(`${flow.from_entity}|${flow.resource}`)) out.push({ entity: flow.from_entity, side: 'prod', flow })
+    if (info.has(flow.to_entity) && flow.usage === 'consumption') out.push({ entity: flow.to_entity, side: 'cons', flow })
   }
   return out
 }

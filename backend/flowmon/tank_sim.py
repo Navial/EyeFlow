@@ -92,7 +92,7 @@ def advance_tanks(conn, cfg: dict, sim: dict, *, reset_from: dt.datetime | None 
 
     * `reset_from` : efface d'abord relevés, remplissages et mesures de livraison à partir de cet instant (rejeu de
       `flowmon simulate`) ; sinon on reprend après le dernier relevé.
-    * Sans relevé en base, le départ est `attributes.initial_level` à la première sortie mesurée (base créée avant la
+    * Sans relevé en base, le départ est la moitié de la capacité (valeur fixe) à la première sortie mesurée (base créée avant la
       citerne instrumentée : l'historique du niveau se reconstitue d'un coup).
     Retourne {citerne: {"readings": n, "refills": [ids détectés], "auto_priced": n}}. À appeler dans une transaction.
     """
@@ -100,12 +100,13 @@ def advance_tanks(conn, cfg: dict, sim: dict, *, reset_from: dt.datetime | None 
     seed = sim.get("seed", 42)
     report = {}
     with conn.cursor(row_factory=dict_row) as cur:
-        cur.execute("SELECT code, attributes FROM entity WHERE kind = 'storage' AND active ORDER BY code")
+        cur.execute("""SELECT to_entity AS code, max(max_quantity) AS capacity FROM flow
+                       WHERE usage = 'storage' AND active GROUP BY to_entity ORDER BY to_entity""")
         stocks = cur.fetchall()
     for stock in stocks:
         code = stock["code"]
         params = tank_params(sim, code)
-        capacity = (stock["attributes"] or {}).get("capacity")
+        capacity = stock["capacity"]
         if params is None or not capacity:
             continue
         capacity = float(capacity)
@@ -132,7 +133,7 @@ def advance_tanks(conn, cfg: dict, sim: dict, *, reset_from: dt.datetime | None 
             report[code] = {"readings": 0, "refills": [], "auto_priced": 0}
             continue
         if last is None:
-            level = float((stock["attributes"] or {}).get("initial_level") or 0.0)
+            level = capacity / 2
         else:
             level = max(0.0, last["level"] - reading_noise(seed, code, last["ts"], capacity, params))
         levels = simulate_levels(seed=seed, entity=code, params=params, capacity=capacity, tz=tz, level=level, hours=hours)

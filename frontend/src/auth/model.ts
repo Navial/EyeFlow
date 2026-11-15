@@ -62,7 +62,7 @@ export function hasPermission(user: Pick<AuthUser, 'permissions'> | null | undef
 export type AdminAccess = 'allowed' | 'denied' | 'auth-off'
 
 /** Accès à la page d'administration : permission `users.manage` ; sans authentification il n'y a pas de comptes à gérer. */
-/** Ajouter / modifier zones, ressources et machines : permission `config.edit` ; sans authentification le serveur ouvre tout. */
+/** Ajouter / modifier zones, ressources et équipements : permission `config.edit` ; sans authentification le serveur ouvre tout. */
 export function canEditConfig(state: AuthState): boolean {
   return state.kind === 'off' || (state.kind === 'ready' && hasPermission(state.user, 'config.edit'))
 }
@@ -75,6 +75,11 @@ export function canSeeCosts(state: AuthState): boolean {
 /** Saisir le prix d'un plein de mazout : permission `finance.edit` (admin, gestionnaire) ; sans authentification le serveur ouvre tout. */
 export function canEditPrices(state: AuthState): boolean {
   return state.kind === 'off' || (state.kind === 'ready' && hasPermission(state.user, 'finance.edit'))
+}
+
+/** Écrire, traduire et supprimer des pages de documentation : permission `wiki.edit` (admin, gestionnaire) ; sans authentification le serveur ouvre tout. */
+export function canWriteDocs(state: AuthState): boolean {
+  return state.kind === 'off' || (state.kind === 'ready' && hasPermission(state.user, 'wiki.edit'))
 }
 
 export function adminAccess(state: AuthState): AdminAccess {

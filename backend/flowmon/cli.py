@@ -1,4 +1,4 @@
-"""Ligne de commande : flowmon check-config | load-config | simulate [--live] | status | serve | create-user | reset-password | list-users."""
+"""Ligne de commande : flowmon check-config | load-config | simulate [--live] | status | serve | create-user | reset-password | list-users | load-docs | deepl-check."""
 from __future__ import annotations
 
 import argparse
@@ -7,6 +7,7 @@ import datetime as dt
 import getpass
 import os
 import sys
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import psycopg
@@ -15,9 +16,10 @@ from .auth import store as accounts
 from .auth.passwords import WeakPassword
 from .auth.permissions import DEFAULT_ROLE, ROLES
 from .auth.settings import AuthSettings, SettingsError
-from .config import ConfigError, read_config
+from .config import ConfigError, i18n_split, read_config
 from .live import (DEFAULT_DAYS, DEFAULT_MARGIN, LiveSimulator, LiveUnavailable, configure_logging, default_config_paths,
                    live_disabled_by_env, prepare_settings)
+from . import projects
 from .loader import LoaderError, apply_config, apply_migrations
 from .simulator import (SimulationError, generate, generate_prices, load_sim_config,
                         refresh_daily_aggregate, write_measurements, write_prices)
@@ -47,6 +49,11 @@ def cmd_check_config(args):
 
 
 # ----------------------------------------------------------------------------- load-config
+def _site_name(cfg) -> str:
+    """Nom du site en texte, comme le loader l'enregistre dans `site.name`."""
+    return i18n_split(cfg["site"].get("name") or cfg["site"]["code"])[0]
+
+
 def cmd_load_config(args):
     cfg = read_config(args.config)
     _print_warnings(cfg["_warnings"])
@@ -54,6 +61,8 @@ def cmd_load_config(args):
         with conn.transaction(force_rollback=args.dry_run):
             apply_migrations(conn)
             summary = apply_config(conn, cfg, allow_site_change=args.allow_site_change)
+            projects.register_default(conn, cfg["site"]["code"], _site_name(cfg), Path(args.config).name)   # projet par défaut = ce fichier
+            project_results = projects.sync_project_files(conn, projects.projects_dir(args.config))
 
     print(("[SIMULATION, rien n'est enregistré] " if args.dry_run else "")
           + f"Configuration '{cfg['site']['code']}' chargée.")
@@ -74,6 +83,8 @@ def cmd_load_config(args):
     _print_warnings(summary["warnings"])
     if not summary["config_changed"]:
         print("  (fichier identique au dernier chargement)")
+    for code, message in project_results:
+        print(f"  projet '{code}' : {message}")
 
 
 # ----------------------------------------------------------------------------- simulate
@@ -345,6 +356,59 @@ def cmd_list_users(args):
           + ("  (* = doit changer son mot de passe)" if any(u["must_change_password"] for u in users) else ""))
 
 
+# ----------------------------------------------------------------------------- load-docs
+def cmd_load_docs(args):
+    from psycopg.rows import dict_row
+    from . import wiki, wiki_seed, wiki_translate
+    langs = tuple(x.strip() for x in (args.translate or "").split(",") if x.strip())
+    if any(x not in ("en", "fr", "it") for x in langs):
+        raise CliError("--translate attend des langues parmi en, fr, it (séparées par des virgules)")
+    if langs and not wiki_translate.available():
+        raise CliError("--translate demande une clé DeepL : DEEPL_KEY dans .env ou FLOWMON_DEEPL_KEY (vérification : flowmon deepl-check)")
+    folder = Path(args.folder) if args.folder else wiki_seed.FOLDER
+    try:
+        wiki_seed.scan(folder)
+    except wiki_seed.SeedError as exc:
+        raise CliError(str(exc)) from None
+    with psycopg.connect(args.database_url, autocommit=True, row_factory=dict_row) as conn:
+        apply_migrations(conn)
+        if args.project:
+            project = projects.get_project(conn, args.project)
+            if project is None:
+                raise CliError(f"projet inconnu : '{args.project}'")
+            conn.execute("SELECT set_config('search_path', %s, false)", (f'"{project["schema_name"]}", public',))
+        try:
+            report = wiki_seed.load(conn, folder, force=args.force, translate=langs)
+        except (wiki_seed.SeedError, wiki_translate.TranslationError) as exc:
+            raise CliError(str(exc)) from None
+        adopted = wiki.adopt_entity_descriptions(conn)
+    print(f"Documentation chargée depuis {folder} :")
+    print(f"  {len(report.created)} page(s)/version(s) créée(s), {len(report.updated)} mise(s) à jour, {report.unchanged} identique(s), {report.images} image(s).")
+    if adopted:
+        print(f"  fiches d'équipement créées à partir des descriptions du fichier d'usine : {', '.join(adopted)}")
+    if report.translated:
+        print(f"  traduites automatiquement : {', '.join(report.translated)}")
+    for label in report.kept:
+        print(f"  conservée (modifiée dans l'application, pas écrasée) : {label}   [--force pour la remplacer]")
+    _print_warnings(report.warnings)
+
+
+# ----------------------------------------------------------------------------- deepl-check
+def cmd_deepl_check(args):
+    from . import wiki_translate
+    key = wiki_translate.deepl_key()
+    if not key:
+        raise CliError("FLOWMON_DEEPL_KEY est vide. Mets DEEPL_KEY=... dans le fichier .env (voir env.prod.example), puis relance.")
+    print(f"Clé DeepL détectée ({'offre gratuite, api-free.deepl.com' if key.endswith(':fx') else 'offre payante, api.deepl.com'}).")
+    try:
+        result = wiki_translate.check(key)
+    except wiki_translate.TranslationError as exc:
+        raise CliError(str(exc)) from None
+    print(f"Consommation : {result['used']} / {result['limit']} caractères ce mois-ci.")
+    print(f"Traduction d'essai : « Bonjour **le monde** » -> « {result['sample'].replace('<keep>', '').replace('</keep>', '')} »")
+    print("DeepL fonctionne.")
+
+
 # ----------------------------------------------------------------------------- main
 def build_parser():
     parser = argparse.ArgumentParser(prog="flowmon", description="Monitoring des flux d'une usine")
@@ -401,6 +465,16 @@ def build_parser():
     p.add_argument("--email", required=True)
     p.set_defaults(func=cmd_reset_password)
 
+    p = sub.add_parser("load-docs", help="charge les pages de documentation livrées avec l'application (idempotent, ne remplace jamais un texte modifié)")
+    p.add_argument("--project", help="code du projet (défaut : le projet par défaut)")
+    p.add_argument("--force", action="store_true", help="remplace aussi les pages modifiées dans l'application")
+    p.add_argument("--translate", metavar="LANGUES", help="complète par traduction automatique DeepL, par ex. en,it")
+    p.add_argument("--folder", help="dossier des pages (défaut : celui livré avec flowmon)")
+    p.set_defaults(func=cmd_load_docs)
+
+    p = sub.add_parser("deepl-check", help="vérifie la clé DeepL (FLOWMON_DEEPL_KEY) : consommation et traduction d'essai")
+    p.set_defaults(func=cmd_deepl_check)
+
     p = sub.add_parser("list-users", help="liste les comptes (rôle, statut, dernière connexion)")
     p.set_defaults(func=cmd_list_users)
     return parser
@@ -424,7 +498,29 @@ def _add_live_options(p):
                    help="secondes d'attente après la fin d'une heure avant de l'écrire (défaut : 5 ; variable FLOWMON_LIVE_MARGIN)")
 
 
+_DOTENV_KEYS = {"DEEPL_KEY": "FLOWMON_DEEPL_KEY"}      # seules variables lues dans .env (le reste passe par docker compose ou le terminal)
+
+
+def load_dotenv(start=None):
+    """Lit DEEPL_KEY dans le fichier .env du dépôt (ignoré par git), sans jamais écraser une variable déjà définie.
+    Cherche dans le dossier courant puis ses parents proches : `flowmon ...` fonctionne depuis la racine ou depuis backend/."""
+    here = Path(start or Path.cwd()).resolve()
+    for folder in (here, *list(here.parents)[:3]):
+        path = folder / ".env"
+        if not path.is_file():
+            continue
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            name, sep, value = line.partition("=")
+            target = _DOTENV_KEYS.get(name.strip())
+            value = value.strip().strip("'\"")
+            if sep and target and value and not os.environ.get(target):
+                os.environ[target] = value
+        return path
+    return None
+
+
 def main(argv=None):
+    load_dotenv()
     args = build_parser().parse_args(argv)
     try:
         return args.func(args) or 0
