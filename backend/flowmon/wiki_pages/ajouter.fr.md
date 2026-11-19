@@ -14,7 +14,7 @@ Les administrateurs et les responsables peuvent faire évoluer l'usine sans touc
 | **Équipement** | une chaudière, un fournisseur, une cuve, une sortie… et ses flux |
 | **Ressource** | électricité, eau, matière… avec unité, couleur et pictogramme |
 | **Zone** | un regroupement d'équipements (un niveau de zoom) |
-| **Flux** | une flèche entre deux éléments, pour une ressource |
+| **Flux** | une flèche entre deux éléments, pour une ressource ; ouvre l'assistant de l'écran [Flux](wiki:flux) (trajet, puis première source de valeur) |
 | **Projet** | une autre usine, vide ou reprenant ressources et équipements d'une usine existante |
 
 ## Créer un équipement

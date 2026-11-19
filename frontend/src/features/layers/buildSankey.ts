@@ -8,16 +8,22 @@
  * totaux (Input, Output) de la ressource pour cette machine vaut `FULL_SCALE`. L'échelle et les parts se calculent sur TOUS les flux de
  * la machine (avant les filtres) : cocher/décocher une entité ou les pertes ne change ni l'épaisseur relative ni les pourcentages.
  *
+ * Mode prix : les ressources SANS prix sont dessinées quand même (jamais masquées : on ne veut pas qu'on les croie absentes ni gratuites). Leur ruban a
+ * une largeur INDICATIVE (leurs quantités, sur leur propre échelle) et aucune valeur en euros ; il est signalé comme tel partout (`priced: false`).
+ *
  * Pur (pas de React, pas d'ECharts) : étendre à plusieurs niveaux plus tard = construire d'autres colonnes à partir des mêmes lignes.
  */
 import type { EntityFlowRow } from '../../api/types'
 import { GROUP_ORDER } from '../../lib/icons'
+import { normShare, weightedShare } from '../../lib/provenance'
 import type { EntityInfo } from './buildLayers'
 
 export type { EntityInfo }
 
 /** Valeur d'un lien à pleine échelle (la ressource n'a que ce lien, ou tous ses liens d'un côté totalisent l'échelle). */
 export const FULL_SCALE = 100
+/** Largeur (en % de FULL_SCALE) du plus gros ruban d'une ressource sans prix : indicative, ces rubans ne se comparent à aucun montant. */
+export const UNPRICED_SCALE = 30
 /** Plancher d'épaisseur (en % de l'échelle) : un flux de 0,3 % reste visible. Seule l'épaisseur dessinée est relevée, jamais la valeur affichée. */
 export const MIN_VALUE = 2
 /** Identifiant du nœud central. */
@@ -39,11 +45,16 @@ export interface ResourceInfo {
 export interface SankeyResource extends ResourceInfo {
   /** Euros affichables (ressource valorisée par tarif). */
   valued: boolean
+  /** Mode prix : false = aucun prix renseigné, la ressource est dessinée en quantités (rubans indicatifs). Toujours true hors mode prix. */
+  priced: boolean
   /** Totaux de la ressource pour cette machine, tous flux confondus (avant filtres). */
   totalIn: number
   totalOut: number
   /** Total qui vaut la pleine épaisseur : max(totalIn, totalOut). */
   scale: number
+  /** Part (0..1) de `totalIn` / `totalOut` qui est estimée (pondérée par la quantité des flux, avant filtres) ; 0 = mesurée. */
+  shareIn: number
+  shareOut: number
 }
 
 /** Un flux de la machine, avec ce qu'il faut pour l'afficher (tableau, infobulle, lien). */
@@ -63,9 +74,13 @@ export interface SankeyRow {
   hours: number
   /** Part du total Input (ou Output) de la ressource pour cette machine ; null si ce total est nul. */
   share: number | null
+  /** Mode prix : false = flux d'une ressource sans prix (`total` et `unit` restent des quantités, pas des euros). */
+  priced: boolean
   cost: number | null
   unitPriceAvg: number | null
   uncostedHours: number
+  /** Part (0..1) du total estimée (0 = mesuré ; 1 = entièrement estimé ; entre les deux = « mixte »). */
+  estimatedShare: number
 }
 
 export interface SankeyLink extends SankeyRow {
@@ -98,6 +113,8 @@ export interface SankeyModel {
   groups: SankeyGroup[]
   hasLoss: boolean
   hasEuro: boolean
+  /** Mode prix : ressources dessinées sans prix (pour le message explicite). */
+  unpriced: SankeyResource[]
   /** Pourquoi il n'y a rien à dessiner ; null = il y a un diagramme. */
   empty: EmptyReason | null
 }
@@ -110,6 +127,12 @@ export interface BuildSankeyOptions {
   /** Nom de chaque entité (arbre de l'usine) : sert à savoir si un voisin est sélectionnable. */
   info: ReadonlyMap<string, EntityInfo>
   resources: ReadonlyMap<string, ResourceInfo>
+  /**
+   * Montants en euros à la place des quantités : la valeur d'un flux d'une ressource valorisée est son montant (sans signe : un revenu compte comme
+   * un montant) et, les euros se comparant d'une ressource à l'autre, elles partagent toutes la même échelle. Une ressource sans prix reste dessinée,
+   * en quantités, avec `priced: false`.
+   */
+  money?: { symbol: string }
 }
 
 const FALLBACK_COLOR = '#8a95a1'
@@ -127,22 +150,36 @@ export const nodeId = (side: Side, entity: string): string => `${side}:${entity}
 
 export function buildSankey(o: BuildSankeyOptions): SankeyModel {
   const center = { entity: o.center.entity, name: o.center.name }
+  const money = o.money
+  const isPriced = (r: EntityFlowRow): boolean => !money || (o.resources.get(r.resource)?.valuation === 'tariff' && r.cost !== null && r.cost !== undefined)
+  // Une ressource est « sans prix » si AUCUN de ses flux n'a de prix (valorisée ou non) : elle est alors entièrement en quantités.
+  const pricedResources = new Set(o.rows.filter(isPriced).map((r) => r.resource))
+  const rows: EntityFlowRow[] = money
+    ? o.rows.map((r) => (pricedResources.has(r.resource) ? (isPriced(r) ? { ...r, total: Math.abs(r.cost!), unit: money.symbol } : null) : r))
+        .filter((r): r is EntityFlowRow => r !== null)
+    : o.rows
 
   // Totaux et échelle de chaque ressource : sur tous les flux, avant filtres.
-  const totals = new Map<string, { in: number; out: number; unit: string }>()
-  for (const r of o.rows) {
-    const t = totals.get(r.resource) ?? { in: 0, out: 0, unit: r.unit }
+  const totals = new Map<string, { in: number; out: number; unit: string; est: Record<Side, { weight: number; share: number | undefined }[]> }>()
+  for (const r of rows) {
+    const t = totals.get(r.resource) ?? { in: 0, out: 0, unit: r.unit, est: { in: [], out: [] } }
     t[r.direction] += r.total
+    t.est[r.direction].push({ weight: r.total, share: r.estimated_share })
     totals.set(r.resource, t)
   }
   const resources = new Map<string, SankeyResource>()
   for (const [code, t] of totals) {
     const info = resourceInfo(code, t.unit, o.resources)
-    resources.set(code, { ...info, unit: t.unit, valued: info.valuation === 'tariff', totalIn: t.in, totalOut: t.out, scale: Math.max(t.in, t.out) })
+    resources.set(code, { ...info, unit: t.unit, valued: info.valuation === 'tariff', priced: !money || pricedResources.has(code), totalIn: t.in, totalOut: t.out, scale: Math.max(t.in, t.out), shareIn: weightedShare(t.est.in), shareOut: weightedShare(t.est.out) })
+  }
+
+  if (money) {
+    const common = Math.max(0, ...[...resources.values()].filter((r) => r.priced).map((r) => r.scale))
+    for (const r of resources.values()) if (r.priced) r.scale = common
   }
 
   const visible: SankeyRow[] = []
-  for (const r of o.rows) {
+  for (const r of rows) {
     const entity = r.direction === 'in' ? r.from_entity : r.to_entity
     if (o.hiddenEntities.has(entity)) continue
     if (r.is_loss && !o.showLosses) continue
@@ -155,7 +192,7 @@ export function buildSankey(o: BuildSankeyOptions): SankeyModel {
       selectable: known !== undefined && entity !== center.entity,
       fromName: r.from_name, toName: r.to_name, unit: r.unit, total: r.total, hours: r.hours,
       share: side > 0 ? r.total / side : null,
-      cost: r.cost ?? null, unitPriceAvg: r.unit_price_avg ?? null, uncostedHours: r.uncosted_hours ?? 0,
+      priced: res.priced, cost: res.priced ? r.cost ?? null : null, unitPriceAvg: r.unit_price_avg ?? null, uncostedHours: r.uncosted_hours ?? 0, estimatedShare: normShare(r.estimated_share),
     })
   }
 
@@ -176,7 +213,7 @@ export function buildSankey(o: BuildSankeyOptions): SankeyModel {
   for (const g of groups) {
     for (const r of g.rows) {
       if (!(r.total > 0) || !(g.resource.scale > 0)) continue
-      const value = Math.max(MIN_VALUE, (r.total / g.resource.scale) * FULL_SCALE)
+      const value = Math.max(MIN_VALUE, (r.total / g.resource.scale) * (g.resource.priced ? FULL_SCALE : UNPRICED_SCALE))
       links.push({
         ...r, value,
         source: r.direction === 'in' ? nodeId('in', r.entity) : CENTER_ID,
@@ -193,7 +230,8 @@ export function buildSankey(o: BuildSankeyOptions): SankeyModel {
     resources: groups.map((g) => g.resource).filter((r) => drawn.has(r.code)),
     groups,
     hasLoss: links.some((l) => l.isLoss),
-    hasEuro: visible.some((r) => r.cost !== null),
+    hasEuro: !money && visible.some((r) => r.cost !== null),
+    unpriced: groups.map((g) => g.resource).filter((r) => !r.priced),
     empty,
   }
 }

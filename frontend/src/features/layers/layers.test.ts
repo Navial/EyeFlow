@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { SeriesFlow } from '../../api/types'
 import { getLang, setCurrentLang, type Lang } from '../../i18n'
 import { assignSlots, buildLayers, type EntityInfo } from './buildLayers'
+import { buildMachineDaily, resourcesOf } from './buildMachineDaily'
 
 const info = new Map<string, EntityInfo>([
   ['reseau', { name: 'Réseau' }],
@@ -83,5 +84,52 @@ describe('couches', () => {
     }
     const others = (lang: Lang) => { setCurrentLang(lang); return buildLayers(many, { ...base, info: big, mode: 'consumption' }).layers.find((l) => l.isOthers)!.name }
     expect([others('en'), others('fr'), others('it')]).toEqual(['Others', 'Autres', 'Altri'])
+  })
+})
+
+describe('couches en euros', () => {
+  const cost = (from: string, to: string, values: number[], extra: Partial<SeriesFlow> = {}): SeriesFlow => ({ ...flow(from, to, values), ...extra })
+  it('un montant négatif (revenu) compte en valeur absolue, et l\'unité devient la devise', () => {
+    const fl = [cost('reseau', 'm1', [-3, 5], { usage: 'consumption' })]
+    const m = buildLayers(fl, { ...base, mode: 'consumption', money: true, unit: '€' })
+    expect(m.unit).toBe('€')
+    expect(m.layers[0].values).toEqual([3, 5])
+    expect(m.totals.cons).toBe(8)
+  })
+})
+
+describe('jour par jour d\'une machine', () => {
+  let before: Lang
+  beforeEach(() => { before = getLang(); setCurrentLang('fr') })
+  afterEach(() => setCurrentLang(before))
+  const opts = { center: 'm1', hiddenEntities: new Set<string>(), showLosses: true, info, palette: ['#1', '#2', '#3', '#4', '#5', '#6', '#7', '#8'], othersColor: '#999' }
+  const fl = [flow('tableau', 'm1', [6, 12]), flow('m1', 'pertes', [1, 2], true), flow('m1', 'm2', [3, 4]), flow('m2', 'm1', [9, 9]), flow('tableau', 'm2', [50, 50])]
+
+  it('Output au-dessus de l\'axe, Input en dessous, flux étrangers à la machine ignorés', () => {
+    const m = buildMachineDaily(fl, opts)
+    expect(m.layers.find((l) => l.entity === 'tableau')!.values).toEqual([-6, -12])
+    expect(m.layers.find((l) => l.entity === 'm2' && l.side === 'prod')!.values).toEqual([3, 4])
+    expect(m.layers.find((l) => l.entity === 'm2' && l.side === 'cons')!.values).toEqual([-9, -9])
+    expect(m.totals).toEqual({ prod: 10, cons: 36 })
+  })
+  it('la perte a sa propre couche, retirée avec le filtre des pertes', () => {
+    const m = buildMachineDaily(fl, opts)
+    expect(m.layers.some((l) => l.name.includes('Perte'))).toBe(true)
+    expect(buildMachineDaily(fl, { ...opts, showLosses: false }).layers.some((l) => l.name.includes('Perte'))).toBe(false)
+  })
+  it('un équipement masqué disparaît sans repeindre les autres', () => {
+    const all = buildMachineDaily(fl, opts)
+    const less = buildMachineDaily(fl, { ...opts, hiddenEntities: new Set(['tableau']) })
+    expect(less.layers.some((l) => l.entity === 'tableau')).toBe(false)
+    expect(less.layers.find((l) => l.entity === 'm2')!.color).toBe(all.layers.find((l) => l.entity === 'm2')!.color)
+  })
+  it('en euros : valeurs absolues, devise comme unité', () => {
+    const m = buildMachineDaily([flow('tableau', 'm1', [-2, 3])], { ...opts, money: true, unit: '€' })
+    expect(m.layers[0].values).toEqual([-2, -3])
+    expect(m.layers[0].total).toBe(5)
+    expect(m.unit).toBe('€')
+  })
+  it('liste les ressources présentes', () => {
+    expect(resourcesOf([flow('a', 'm1', [1]), { ...flow('b', 'm1', [1]), resource: 'eau' }])).toEqual(['elec', 'eau'])
   })
 })

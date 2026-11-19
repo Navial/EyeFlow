@@ -35,7 +35,7 @@ export function PriceForm({ refill, currency, lastPrice, onDone, onCancel, allow
   function submit(e: React.FormEvent) {
     e.preventDefault()
     if (value === null) { setTouched(true); return }
-    price.mutate({ id: refill.id, unitPrice: value }, { onSuccess: () => onDone?.() })
+    price.mutate({ id: refill.id, unitPrice: value, kind: refill.kind, entity: refill.entity }, { onSuccess: () => onDone?.() })
   }
 
   return (
@@ -59,7 +59,7 @@ export function PriceForm({ refill, currency, lastPrice, onDone, onCancel, allow
       <div className="refill-actions">
         <button type="submit" className="btn btn-solid" disabled={busy}>{t('refill.save')}</button>
         {onCancel && <button type="button" className="btn" disabled={busy} onClick={onCancel}>{t(cancelLabel === 'later' ? 'refill.later' : 'common.cancel')}</button>}
-        {allowDismiss && refill.status !== 'dismissed' && (
+        {allowDismiss && refill.kind === 'refill' && refill.status !== 'dismissed' && (
           <button type="button" className="link-btn" disabled={busy} title={t('refill.dismiss.hint')}
             onClick={() => dismiss.mutate(refill.id, { onSuccess: () => onDone?.() })}>{t('refill.dismiss')}</button>
         )}

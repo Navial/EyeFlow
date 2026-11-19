@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
 
-/** Routage minimal par ancre : #/usine, #/couches?resource=elec, #/couts, #/prix?resource=elec, #/docs?page=3&lang=fr, #/admin. Pas de bibliothèque pour six écrans. */
-export type RouteName = 'usine' | 'couches' | 'couts' | 'prix' | 'docs' | 'admin'
+/**
+ * Routage minimal par ancre : #/usine, #/couches?resource=elec, #/flux?flow=<code>&step=valeur (ou ?new=1 : assistant de création),
+ * #/couts, #/prix?resource=elec, #/docs?page=3&lang=fr, #/admin. Pas de bibliothèque pour sept écrans.
+ */
+export type RouteName = 'usine' | 'couches' | 'flux' | 'couts' | 'prix' | 'docs' | 'admin'
 
 export interface Route {
   name: RouteName
@@ -12,8 +15,14 @@ export interface Route {
 export function parseRoute(hash: string): Route {
   const raw = hash.replace(/^#\/?/, '')
   const [path, query = ''] = raw.split('?')
-  const name: RouteName = path === 'couches' ? 'couches' : path === 'couts' ? 'couts' : path === 'prix' ? 'prix' : path === 'docs' ? 'docs' : path === 'admin' ? 'admin' : 'usine'
+  const name: RouteName = path === 'couches' ? 'couches' : path === 'flux' ? 'flux' : path === 'couts' ? 'couts' : path === 'prix' ? 'prix' : path === 'docs' ? 'docs' : path === 'admin' ? 'admin' : 'usine'
   return { name, params: new URLSearchParams(query) }
+}
+
+/** Ancre d'un écran (`#/flux?flow=a%3Eb`) : pour un lien `<a href>` ou une affectation de `window.location.hash`. */
+export function routeHref(name: RouteName, params?: Record<string, string>): string {
+  const qs = params && Object.keys(params).length > 0 ? `?${new URLSearchParams(params).toString()}` : ''
+  return `#/${name}${qs}`
 }
 
 const parse = (): Route => parseRoute(window.location.hash)
@@ -26,8 +35,7 @@ export function useRoute(): [Route, (name: RouteName, params?: Record<string, st
     return () => window.removeEventListener('hashchange', on)
   }, [])
   const navigate = useCallback((name: RouteName, params?: Record<string, string>) => {
-    const qs = params ? `?${new URLSearchParams(params).toString()}` : ''
-    window.location.hash = `/${name}${qs}`
+    window.location.hash = routeHref(name, params).slice(1)
   }, [])
   return [route, navigate]
 }

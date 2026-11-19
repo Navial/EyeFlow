@@ -15,7 +15,12 @@ demande **le prix de ce plein** (zone Administration + fenêtre orange non invas
 
 ## 2. Détection (`backend/flowmon/storage.py`)
 
-Seuls les stocks qui ont un flux entrant `measurement_mode: computed` (le flux de **livraison**, ici `fournisseur_mazout -> citerne_mazout`) sont suivis.
+Seuls les stocks qui ont un flux entrant de **livraison** sont suivis. Une livraison = un flux entrant `measurement_mode: computed` ET qui vient de
+l'extérieur de l'usine, c'est-à-dire d'une entité d'une zone `boundary: in` (ici `fournisseur_mazout -> citerne_mazout` et `fournisseur_pse -> silo_pse_brut`).
+**Règle générale, valable pour toute ressource** : un stock rempli par un autre équipement (le silo `silo_pse`, rempli par le prémousseur) n'a jamais de plein,
+même si son entrée est marquée `computed`. Les autres entrées du stock (internes) sont retirées du calcul : seul l'excédent est une livraison.
+`config.validate()` avertit (sans bloquer) d'un flux `computed` vers un stock qui ne vient pas d'une zone `in`, de plusieurs flux de livraison pour un même stock,
+et d'une ressource livrée sans `valuation: tariff` (le prix saisi n'apparaîtrait pas en euros).
 Livré = hausse du niveau + sortie mesurée - autres entrées mesurées, retenu s'il dépasse 3 % de la capacité (seuil fixe depuis le lot 2).
 Les heures consécutives sont fusionnées en un seul plein. La quantité livrée est écrite comme mesure (`origin = 'computed'`) du flux de livraison :
 ce flux vaut donc 0 (pas « inconnu ») les heures sans plein.
@@ -54,7 +59,7 @@ une base existante. Le simulateur disparaît avec les vrais capteurs : un connec
 
 - `RefillPrompt` : fenêtre orange (avertissement moyen) en bas à gauche de la vue Usine, jamais bloquante ; « Plus tard » la repousse (sessionStorage), « Pas une livraison » écarte ;
   visible seulement avec `canEditPrices`. Compacte sur téléphone.
-- `RefillList` : liste complète (saisie, correction) sur l'écran Coûts uniquement (retiré de l'Administration au lot 5b ; un manager n'a de toute façon pas accès à Administration).
+- `RefillList` : liste complète (saisie, correction) dans Administration ET sur l'écran Coûts (un manager n'a pas accès à Administration).
 - Bandeau « argent » de l'Usine : le mazout y est affiché comme l'électricité (`hourBill` / `stripPrice` dans `features/factory/model.ts` : prix du stock entre deux livraisons, 0 € d'achat sans livraison).
 - Clés i18n `refill.*`, `consistency.*`, `permission.finance.edit` en en/fr/it (termes italiens à faire relire, voir NOTES_C.md).
 
@@ -71,3 +76,6 @@ flowmon serve
 - Partie TimescaleDB non testée (voir CLAUDE.md) ; `storage_reading` n'est pas une hypertable pour l'instant.
 - Estimation ET mesure réelle sur la même clé : voir NOTES_A.md avant de brancher les vrais capteurs.
 - Valorisation des autres ressources par commande/livraison : la saisie du prix d'un plein en est le premier cas (`valuation: orders` reste réservé).
+- Démo : deux stocks livrés (`citerne_mazout` en L, `silo_pse_brut` en kg de polystyrène, exemple d'une seconde ressource) et un tampon interne (`silo_pse`) qui
+  ne fait jamais de plein. Le tarif `polystyrene_2026` reste au niveau de la ressource (contrat) ; un plein de silo non chiffré garde donc le prix de contrat
+  comme référence, alors que le mazout n'en a pas. Vocabulaire de l'interface : « Remplissages », colonne « Stock », icône de la ressource livrée.

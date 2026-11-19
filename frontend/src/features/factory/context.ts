@@ -11,6 +11,8 @@ export interface FactoryCtx {
   schematic: boolean
   /** Afficher en euros les ressources valorisées. */
   euro: boolean
+  /** Les valeurs sont le cumul d'une journée (et non celles d'une heure). */
+  byDay: boolean
   currency: string
   resources: ReadonlyMap<string, Resource>
   onToggleGroup: (groupId: string) => void
@@ -18,5 +20,5 @@ export interface FactoryCtx {
 }
 
 export const FactoryContext = createContext<FactoryCtx>({
-  lod: 1, animate: true, schematic: false, euro: false, currency: 'EUR', resources: new Map(), onToggleGroup: () => {}, onFocusGroup: () => {},
+  lod: 1, animate: true, schematic: false, euro: false, byDay: false, currency: 'EUR', resources: new Map(), onToggleGroup: () => {}, onFocusGroup: () => {},
 })

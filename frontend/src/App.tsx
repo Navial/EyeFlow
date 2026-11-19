@@ -18,6 +18,7 @@ import { useCanEdit } from './features/edit/useCanEdit'
 import { EditProvider } from './features/edit/EditContext'
 import { usePendingCount } from './features/admin/hooks'
 import { FactoryView } from './features/factory/FactoryView'
+import { FlowsView } from './features/flows/FlowsView'
 import { RefillPrompt } from './features/refills/RefillPrompt'
 import { LanguageSwitch, RichText, useT } from './i18n'
 import { CostsView } from './features/costs/CostsView'
@@ -68,7 +69,8 @@ function Workspace() {
   const siteQ = useSite()
   const treeQ = useTree()
   const resQ = useResources()
-  const graphQ = useGraph(useFilters().at)
+  const filtersApi = useFilters()
+  const graphQ = useGraph(filtersApi.at, filtersApi.span)
   const { showLosses, setShowLosses, animate, setAnimate, hiddenEntities, hiddenResources } = useFilters()
   // Administration des comptes : onglet visible seulement avec la permission `users.manage`, pastille = demandes en attente.
   const canAdmin = useCan('users.manage')
@@ -129,9 +131,9 @@ function Workspace() {
   const last = site?.measurements?.last ? Date.parse(site.measurements.last) : null
 
   const filtered = hiddenEntities.size > 0 || !showLosses || (route.name === 'usine' && hiddenResources.size > 0)
-  const screenTitle = route.name === 'usine' ? t('nav.factory') : route.name === 'couches' ? t('nav.layers') : route.name === 'couts' ? t('nav.costs') : route.name === 'prix' ? t('nav.prices') : route.name === 'docs' ? t('nav.docs') : t('nav.admin')
+  const screenTitle = route.name === 'usine' ? t('nav.factory') : route.name === 'couches' ? t('nav.layers') : route.name === 'flux' ? t('nav.flows') : route.name === 'couts' ? t('nav.costs') : route.name === 'prix' ? t('nav.prices') : route.name === 'docs' ? t('nav.docs') : t('nav.admin')
   // Les filtres de zones et de ressources ne portent pas sur les écrans Administration et Coûts : pas de barre d'outils.
-  const noToolbar = adminRoute || route.name === 'couts' || route.name === 'prix' || route.name === 'docs'
+  const noToolbar = adminRoute || route.name === 'couts' || route.name === 'prix' || route.name === 'docs' || route.name === 'flux'
   // Fuseau pour les dates de l'administration : celui de l'usine, ou à défaut celui du navigateur.
   const timezone = site?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone
 
@@ -154,6 +156,7 @@ function Workspace() {
           <nav className="tabs" aria-label={t('nav.screens')}>
             <a href="#/usine" aria-current={route.name === 'usine' ? 'page' : undefined}>{t('nav.factory')}</a>
             <a href="#/couches" aria-current={route.name === 'couches' ? 'page' : undefined}>{t('nav.layers')}</a>
+            <a href="#/flux" aria-current={route.name === 'flux' ? 'page' : undefined}>{t('nav.flows')}</a>
             {costsAllowed && <a href="#/couts" aria-current={route.name === 'couts' ? 'page' : undefined}>{t('nav.costs')}</a>}
             {costsAllowed && <a href="#/prix" aria-current={route.name === 'prix' ? 'page' : undefined}>{t('nav.prices')}</a>}
             <a href="#/docs" aria-current={route.name === 'docs' ? 'page' : undefined}>{t('nav.docs')}</a>
@@ -163,6 +166,7 @@ function Workspace() {
           </nav>
           <AccountTools lead={<>
             {last !== null && site ? <span className="data-status" title={t('app.dataUntilHint')}>{t('app.dataUntil', { when: fmtHourStart(last, site.timezone) })}</span> : null}
+            {last !== null && site?.measurements?.simulated ? <span className="sim-pill" title={t('app.simulatedHint')}>{t('app.simulated')}</span> : null}
             {canEdit && !adminRoute && <AddMenu />}
           </>} />
         </header>
@@ -198,6 +202,8 @@ function Workspace() {
             ? <FactoryView site={site} onOpenLayers={(target) => navigate('couches', target)} />
             : route.name === 'docs'
             ? <DocsView timezone={timezone} />
+            : route.name === 'flux'
+            ? <FlowsView params={route.params} navigate={navigate} />
             : route.name === 'prix'
             ? (costsAllowed
               ? <PricesView site={site} />

@@ -174,8 +174,8 @@ def test_empty_project_has_nothing_from_the_default_project(admin, env):
 def test_import_resources_and_machines_but_no_flows(admin):
     create(admin, {"name": "Usine Sud", "copy_from": "usine_demo", "copy_resources": True, "copy_machines": True})
     site = admin.get("/api/v1/site?project=usine_sud").json()
-    assert site["counts"] == {"entities": 21, "flows": 0, "zones": 6, "resources": 12}
-    assert len(admin.get("/api/v1/resources?project=usine_sud").json()) == 12
+    assert site["counts"] == {"entities": 24, "flows": 0, "zones": 6, "resources": 13}
+    assert len(admin.get("/api/v1/resources?project=usine_sud").json()) == 13
     assert admin.get("/api/v1/graph?project=usine_sud").json()["edges"] == []
 
 
@@ -185,14 +185,14 @@ def test_import_only_resources_or_only_machines(admin):
     create(admin, {"name": "Seulement machines", "copy_from": "usine_demo", "copy_machines": True})
     a = admin.get("/api/v1/site?project=seulement_ressources").json()["counts"]
     b = admin.get("/api/v1/site?project=seulement_machines").json()["counts"]
-    assert (a["resources"], a["entities"], a["zones"]) == (12, 0, 0)
-    assert (b["resources"], b["entities"], b["zones"]) == (0, 21, 6)
+    assert (a["resources"], a["entities"], a["zones"]) == (13, 0, 0)
+    assert (b["resources"], b["entities"], b["zones"]) == (0, 24, 6)
 
 
 @needs_db
 def test_copy_from_another_project_not_only_the_default(admin):
     create(admin, {"name": "Copie de Sud", "copy_from": "usine_sud", "copy_resources": True, "copy_machines": True})
-    assert admin.get("/api/v1/site?project=copie_de_sud").json()["counts"]["entities"] == 21
+    assert admin.get("/api/v1/site?project=copie_de_sud").json()["counts"]["entities"] == 24
 
 
 @needs_db
@@ -245,7 +245,7 @@ def test_connections_go_back_to_the_pool_on_the_default_project(admin):
     # beaucoup de requêtes alternées : si un search_path de projet « fuyait » dans une connexion rendue au pool, le projet
     # par défaut verrait les 0 ressources de Nord (ou l'inverse)
     for _ in range(25):
-        assert len(admin.get("/api/v1/resources").json()) == 12
+        assert len(admin.get("/api/v1/resources").json()) == 13
         assert [r["code"] for r in admin.get("/api/v1/resources?project=usine_nord").json()] == ["gaz"]
 
 

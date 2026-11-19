@@ -661,3 +661,118 @@ $$;
 DROP TRIGGER IF EXISTS wiki_translation_tsv_trg ON wiki_translation;
 CREATE TRIGGER wiki_translation_tsv_trg BEFORE INSERT OR UPDATE OF title, body, lang ON wiki_translation
     FOR EACH ROW EXECUTE FUNCTION wiki_translation_tsv();
+
+-- =====================================================================
+-- SECTION 8 — SOURCES DE VALEUR D'UN FLUX (identique à db/migrations/014_value_sources.sql + 015_drift_tolerance.sql ; voir NOTES_H.md)
+-- =====================================================================
+-- Un flux SANS source se comporte comme avant (mesures écrites directement dans `measurement`). Un flux AVEC sources : chaque source écrit sa
+-- série dans `flow_source_value`, et la valeur de RÉFÉRENCE (première source utilisable par ordre de priorité) est écrite dans `measurement`
+-- avec `source_id`. Aucune vue existante n'a à changer.
+ALTER TABLE measurement ADD COLUMN IF NOT EXISTS source_id INTEGER;     -- source d'où vient la valeur de référence (NULL = mesure directe, d'avant les sources) ; pas de clé étrangère (hypertable)
+
+CREATE TABLE IF NOT EXISTS flow_source (
+    source_id         INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    code              TEXT        NOT NULL UNIQUE,
+    flow_id           INTEGER     NOT NULL REFERENCES flow(flow_id),
+    kind              TEXT        NOT NULL CHECK (kind IN ('sensor', 'estimate', 'manual')),
+    name              TEXT,
+    name_i18n         JSONB       CHECK (name_i18n IS NULL OR jsonb_typeof(name_i18n) = 'object'),
+    sensor_id         INTEGER     REFERENCES sensor(sensor_id) ON DELETE SET NULL,           -- kind = sensor : le matériel
+    method            TEXT        CHECK (method IN ('fixed_rate', 'flow_ratio', 'nominal_power', 'hourly_profile')),   -- kind = estimate
+    params            JSONB       NOT NULL DEFAULT '{}',
+    priority          INTEGER     NOT NULL DEFAULT 100,                                       -- plus petit = prioritaire
+    status            TEXT        NOT NULL DEFAULT 'active' CHECK (status IN ('planned', 'active', 'faulty', 'retired')),
+    valid_from        TIMESTAMPTZ,
+    valid_to          TIMESTAMPTZ,
+    stale_after_hours INTEGER     NOT NULL DEFAULT 3 CHECK (stale_after_hours >= 1),         -- délai accordé à un capteur avant de basculer sur la source suivante
+    drift_tolerance_pct NUMERIC   CONSTRAINT flow_source_drift_tolerance_check                -- migration 015 : écart toléré avec la source de comparaison (NULL = 15 %, 0 = pas de contrôle, sinon 1..100)
+                                  CHECK (drift_tolerance_pct IS NULL OR drift_tolerance_pct = 0 OR (drift_tolerance_pct >= 1 AND drift_tolerance_pct <= 100)),
+    origin            TEXT        NOT NULL DEFAULT 'file' CHECK (origin IN ('file', 'app')),
+    created_by        INTEGER     REFERENCES app_user(id) ON DELETE SET NULL,
+    updated_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CHECK ((kind = 'estimate') = (method IS NOT NULL))
+);
+CREATE INDEX IF NOT EXISTS flow_source_flow_idx ON flow_source (flow_id, priority);
+
+CREATE TABLE IF NOT EXISTS flow_source_value (
+    source_id INTEGER          NOT NULL REFERENCES flow_source(source_id) ON DELETE CASCADE,
+    ts        TIMESTAMPTZ      NOT NULL,
+    quantity  DOUBLE PRECISION NOT NULL CHECK (quantity >= 0),
+    quality   SMALLINT         NOT NULL DEFAULT 0,                                           -- 0 OK, 1 estimée / répartie, 2 suspecte (jamais utilisée comme référence)
+    origin    TEXT             NOT NULL DEFAULT 'sensor' CHECK (origin IN ('sensor', 'simulated', 'manual', 'computed')),
+    PRIMARY KEY (source_id, ts)
+);
+
+-- Relevés d'index d'une source manuelle (compteur lu par une personne) : la consommation entre deux relevés est répartie sur les heures.
+CREATE TABLE IF NOT EXISTS flow_source_reading (
+    reading_id  INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    source_id   INTEGER          NOT NULL REFERENCES flow_source(source_id) ON DELETE CASCADE,
+    ts          TIMESTAMPTZ      NOT NULL,
+    index_value DOUBLE PRECISION NOT NULL CHECK (index_value >= 0),                           -- index CUMULÉ du compteur, dans l'unité de la ressource
+    created_by  INTEGER          REFERENCES app_user(id) ON DELETE SET NULL,
+    created_at  TIMESTAMPTZ      NOT NULL DEFAULT now(),
+    UNIQUE (source_id, ts)
+);
+
+-- Événements : la valeur de référence a quitté une source prioritaire (capteur muet ou en défaut) pour une autre. `ended_at` NULL = en cours.
+-- C'est la matière des alertes (l'écran d'alertes viendra plus tard) ; `drift` = écart entre deux sources (NOTES_H.md §11.1, tolérance : migration 015).
+CREATE TABLE IF NOT EXISTS flow_source_event (
+    event_id   INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    flow_id    INTEGER     NOT NULL REFERENCES flow(flow_id),
+    source_id  INTEGER     NOT NULL REFERENCES flow_source(source_id) ON DELETE CASCADE,    -- la source qui n'a plus fourni de valeur
+    kind       TEXT        NOT NULL DEFAULT 'fallback' CHECK (kind IN ('fallback', 'drift')),
+    started_at TIMESTAMPTZ NOT NULL,                                                         -- première heure sans valeur de cette source
+    ended_at   TIMESTAMPTZ,                                                                  -- première heure où elle a refourni une valeur
+    detail     JSONB       NOT NULL DEFAULT '{}'                                              -- ex. {"fallback_to": "<code de la source utilisée>", "hours": 7}
+);
+CREATE INDEX IF NOT EXISTS flow_source_event_open_idx ON flow_source_event (flow_id) WHERE ended_at IS NULL;
+
+-- =====================================================================
+-- SECTION 9 — STOCKS SANS CAPTEUR : LIVRAISONS SAISIES, RELEVÉS DE JAUGE, CAPTEUR DE NIVEAU DÉCLARÉ (identique à db/migrations/016_storage_deliveries.sql ; voir NOTES_L.md §B)
+-- =====================================================================
+-- Un capteur est rattaché soit à un FLUX (débitmètre, compteur : `flow_id`), soit à un STOCK (capteur de niveau : `entity_code` + `resource_code`).
+ALTER TABLE sensor ALTER COLUMN flow_id DROP NOT NULL;
+ALTER TABLE sensor ADD COLUMN IF NOT EXISTS entity_code   TEXT REFERENCES entity(code);
+ALTER TABLE sensor ADD COLUMN IF NOT EXISTS resource_code TEXT REFERENCES resource(code);
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'sensor'::regclass AND conname = 'sensor_target_check') THEN
+        ALTER TABLE sensor ADD CONSTRAINT sensor_target_check
+            CHECK ((flow_id IS NULL) <> (entity_code IS NULL) AND (entity_code IS NULL) = (resource_code IS NULL));
+    END IF;
+END
+$$;
+CREATE INDEX IF NOT EXISTS sensor_entity_idx ON sensor (entity_code, resource_code);
+
+-- Livraisons SAISIES à la main (stock livré sans capteur de niveau, ou livraison non détectée par le capteur) :
+--   ts         : instant de la livraison (le bilan l'arrondit à l'heure) ; quantity : quantité livrée, dans l'unité de la ressource ;
+--   unit_price : prix payé par unité, facultatif (absent = « à chiffrer », jamais 0) ; origin : manual (saisie) | simulated (opérateur simulé de la démo).
+-- Le prix devient, comme celui d'un plein détecté, deux tarifs dérivés (`plein_d<id>`, `achat_d<id>`) recalculés par flowmon/storage.py.
+CREATE TABLE IF NOT EXISTS storage_delivery (
+    delivery_id   INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    entity_code   TEXT             NOT NULL REFERENCES entity(code),
+    resource_code TEXT             NOT NULL REFERENCES resource(code),
+    ts            TIMESTAMPTZ      NOT NULL,
+    quantity      DOUBLE PRECISION NOT NULL CHECK (quantity > 0),
+    unit_price    NUMERIC(14, 6)   CHECK (unit_price > 0),
+    priced_by     INTEGER          REFERENCES app_user(id) ON DELETE SET NULL,
+    priced_at     TIMESTAMPTZ,
+    origin        TEXT             NOT NULL DEFAULT 'manual' CHECK (origin IN ('manual', 'simulated')),
+    created_by    INTEGER          REFERENCES app_user(id) ON DELETE SET NULL,
+    created_at    TIMESTAMPTZ      NOT NULL DEFAULT now(),
+    UNIQUE (entity_code, resource_code, ts)
+);
+
+-- Relevés de jauge (lecture à la main du niveau d'un stock sans capteur) : ils recalent le niveau déduit
+-- (dernier relevé + livraisons - sorties mesurées). `level` = niveau lu à l'instant `ts` ; le bilan horaire le compte au début de l'heure de `ts`.
+CREATE TABLE IF NOT EXISTS storage_gauge (
+    gauge_id      INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    entity_code   TEXT             NOT NULL REFERENCES entity(code),
+    resource_code TEXT             NOT NULL REFERENCES resource(code),
+    ts            TIMESTAMPTZ      NOT NULL,
+    level         DOUBLE PRECISION NOT NULL CHECK (level >= 0),
+    origin        TEXT             NOT NULL DEFAULT 'manual' CHECK (origin IN ('manual', 'simulated')),
+    created_by    INTEGER          REFERENCES app_user(id) ON DELETE SET NULL,
+    created_at    TIMESTAMPTZ      NOT NULL DEFAULT now(),
+    UNIQUE (entity_code, resource_code, ts)
+);

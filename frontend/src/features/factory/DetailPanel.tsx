@@ -5,24 +5,24 @@ import { Pencil, X } from 'lucide-react'
 import { useAuth } from '../../auth/AuthContext'
 import { canEditConfig } from '../../auth/model'
 import { Icon } from '../../components/Icon'
-import { useLang, useT, type TKey } from '../../i18n'
-import { fmtGain, fmtMoney, fmtNumber, fmtQty, fmtUnitPrice, prettyUnit } from '../../lib/format'
+import { Prov, ProvenanceBadge, ShareNote } from '../../components/Provenance'
+import { useLang, useT } from '../../i18n'
+import { fmtGain, fmtMoney, fmtQty, fmtUnitPrice } from '../../lib/format'
 import { resourceIcon } from '../../lib/icons'
+import { hasProvenanceDetail, isMixed, provenanceLabelKey } from '../../lib/provenance'
 import { useIconColor } from '../../state/theme'
-import { addDays, fmtHourRange, localDate } from '../../lib/time'
+import { addDays, localDate } from '../../lib/time'
+import { graphWhen } from './when'
 import { useEditor, type EditTarget } from '../edit/EditContext'
+import { routeHref } from '../../state/route'
 import { MONEY_EPS, nodeRoles, type DisplayEdge, type Structure } from './model'
 import { periodLabel } from './CostStrip'
 import { Markdown } from '../../components/Markdown'
 import { NodeIcon } from './nodes'
-import { ConsistencySection } from '../refills/Consistency'
+import { StockSection } from '../refills/StockSection'
+import { SourcesSection } from '../sources/SourcesSection'
 import { useEquipmentDoc } from '../docs/hooks'
 import { docsHref, equipmentExcerpt } from '../docs/model'
-
-/** Mode de mesure d'un flux -> libellé (« estimated » existe dans la configuration ; un mélange de modes = « mixed »). */
-const MODE_KEY: Record<string, TKey> = {
-  measured: 'panel.measure.measured', computed: 'panel.measure.computed', estimated: 'panel.measure.estimated', mixed: 'panel.measure.mixed',
-}
 
 export type Selection = { type: 'node'; id: string } | { type: 'edge'; id: string }
 
@@ -65,9 +65,9 @@ function ResIcon({ resource, color, fmt }: { resource: string; color: string; fm
 }
 
 /** Montant d'un flux : coût, ou argent reçu (coût négatif) écrit « +0,60 € » en vert. */
-function Money({ cost, currency }: { cost: number | null; currency: string }) {
+function Money({ cost, currency, share }: { cost: number | null; currency: string; share?: number }) {
   const earned = cost !== null && cost < -MONEY_EPS
-  return <em className={`fl-eur${earned ? ' is-gain' : ''}`}>{earned ? fmtGain(cost, currency) : fmtMoney(cost, currency)}</em>
+  return <em className={`fl-eur${earned ? ' is-gain' : ''}`}><Prov share={share}>{earned ? fmtGain(cost, currency) : fmtMoney(cost, currency)}</Prov></em>
 }
 
 /** Plus-value d'une source (solaire) : achat évité au réseau + revenu de l'injection, détaillés flux par flux. */
@@ -106,10 +106,10 @@ function FlowList({ title, rows, nameOf, fmt }: { title: string; rows: DisplayEd
         {rows.map((r) => (
           <li key={r.id}>
             <ResIcon resource={r.resource} color={r.color} fmt={fmt} />
-            <span className="fl-name">{nameOf(r.resource)}{r.isLoss && <em> ({t('edge.loss')})</em>}</span>
+            <span className="fl-name">{nameOf(r.resource)}{r.isLoss && <em> ({t('edge.loss')})</em>}{isMixed(r.estimatedShare) && <ShareNote share={r.estimatedShare} block />}</span>
             <span className="fl-val">
-              {fmtQty(r.quantity, r.unit)}
-              {r.valued && <Money cost={r.cost} currency={fmt.currency} />}
+              <Prov share={r.estimatedShare}>{fmtQty(r.quantity, r.unit)}</Prov>
+              {r.valued && <Money cost={r.cost} currency={fmt.currency} share={r.estimatedShare} />}
             </span>
           </li>
         ))}
@@ -200,36 +200,50 @@ export function DetailPanel({ site, graph, selection, structure, edges, onClose,
   let openResource: string | undefined
   let openEntity: string | undefined
   let edit: EditTarget | null = null
+  // Flux seul : la configuration (trajet, sources, contrôle) vit dans la page « Flux ».
+  let configureFlow: string | null = null
 
   if (content.kind === 'edge') {
     const e = content.edge
     const edgePrice = e.count === 1 ? graph.edges.find((x) => x.code === e.codes[0]) : undefined
     const edgeInfo = edgePrice
     const earned = e.cost !== null && e.cost < -MONEY_EPS
+    // Libellé de la mesure : Mesurée / Estimée / Mixte / Relevé manuel / Valeur de démo (non mesurée), d'après la source de référence puis le mode.
+    // Sans part estimée ni source déclarée (flux d'avant les sources, ou ancien serveur) : le texte simple, comme avant ; sinon une pastille (« ≈ » si estimée).
+    const provInput = { mode: e.mode, sourceKind: e.sourceKind, share: e.estimatedShare }
+    const provenanceCell = !hasProvenanceDetail(provInput)
+      ? t(provenanceLabelKey(provInput))
+      : <><ProvenanceBadge {...provInput} />{isMixed(e.estimatedShare) && <> <ShareNote share={e.estimatedShare} /></>}</>
     title = nameOf(e.resource)
     subtitle = `${labelOfNode(e.source)} → ${labelOfNode(e.target)}`
     icon = 'entity'
     openResource = e.resource
-    edit = { type: 'resource', code: e.resource }
+    if (e.count === 1) configureFlow = e.codes[0]
+    else edit = { type: 'resource', code: e.resource }
     body = (
       <>
         <section className="panel-sec">
-          <div className="big-number">{fmtQty(e.quantity, e.unit)}</div>
+          <div className="big-number"><Prov share={e.estimatedShare}>{fmtQty(e.quantity, e.unit)}</Prov></div>
           {e.valued && (earned
-            ? <div className="big-eur is-gain">{fmtGain(e.cost, fmt.currency)} <small>{t('panel.gain.revenueSuffix')}</small></div>
-            : <div className="big-eur">{fmtMoney(e.cost, fmt.currency)}</div>)}
+            ? <div className="big-eur is-gain"><Prov share={e.estimatedShare}>{fmtGain(e.cost, fmt.currency)}</Prov> <small>{t('panel.gain.revenueSuffix')}</small></div>
+            : <div className="big-eur"><Prov share={e.estimatedShare}>{fmtMoney(e.cost, fmt.currency)}</Prov></div>)}
+          {isMixed(e.estimatedShare) && <p className="muted"><ShareNote share={e.estimatedShare} /></p>}
           {e.gain !== null && e.gain >= MONEY_EPS && !earned && (
             <p className="gain">{t('panel.gain.edge', { value: fmtGain(e.gain, fmt.currency) })}</p>
           )}
-          {graph.at && <p className="muted">{fmtHourRange(Date.parse(graph.at), site.timezone)}</p>}
+          {graph.at && <p className="muted">{graphWhen(graph, site.timezone)}</p>}
+          {e.count === 1 && (
+            <a className="btn fx-configure" href={routeHref('flux', { flow: e.codes[0] })}>{t(canEdit ? 'panel.configureFlow' : 'panel.viewFlow')}</a>
+          )}
           <dl className="kv">
             {edgeInfo?.description && (<><dt>{t('panel.description')}</dt><dd>{edgeInfo.description}</dd></>)}
             {e.valued && e.count === 1 && edgePrice && (<><dt>{t('panel.price')}</dt><dd>{fmtUnitPrice(edgePrice.unit_price, fmt.currency, e.unit)}{edgePrice.price_period ? `, ${periodLabel(edgePrice.price_period)}` : ''}</dd></>)}
             <dt>{t('panel.type')}</dt><dd>{e.isLoss ? t('panel.type.loss') : t('panel.type.useful')}</dd>
-            <dt>{t('panel.measure')}</dt><dd>{t(MODE_KEY[e.mode] ?? 'panel.measure.mixed')}</dd>
+            <dt>{t('panel.measure')}</dt><dd>{provenanceCell}</dd>
             {e.count > 1 && (<><dt>{t('panel.merged')}</dt><dd>{e.count}</dd></>)}
           </dl>
         </section>
+        {e.count === 1 && <SourcesSection flow={e.codes[0]} />}
         {e.count > 1 && (
           <section className="panel-sec">
             <h3>{t('panel.mergedDetail')}</h3>
@@ -270,7 +284,7 @@ export function DetailPanel({ site, graph, selection, structure, edges, onClose,
     const revenue = -inflow.filter((e) => e.valued && e.cost !== null && e.cost < 0).reduce((s, e) => s + (e.cost ?? 0), 0)
     body = (
       <>
-        {graph.at && <p className="muted">{fmtHourRange(Date.parse(graph.at), site.timezone)}</p>}
+        {graph.at && <p className="muted">{graphWhen(graph, site.timezone)}</p>}
         {roles?.isOrigin(n.code) && <GainSection rows={outflow} nameOf={nameOf} labelOf={labelOfNode} fmt={fmt} />}
         {revenue >= MONEY_EPS && (
           <section className="panel-sec gain-sec">
@@ -283,14 +297,7 @@ export function DetailPanel({ site, graph, selection, structure, edges, onClose,
         <FlowList title={t('io.input')} rows={inflow} nameOf={nameOf} fmt={fmt} />
         <FlowList title={t('io.output')} rows={outflow.filter((e) => !e.isLoss)} nameOf={nameOf} fmt={fmt} />
         <FlowList title={t('io.losses')} rows={outflow.filter((e) => e.isLoss)} nameOf={nameOf} fmt={fmt} />
-        {storage && storage.level !== null && (
-          <section className="panel-sec">
-            <h3>{t('panel.storage.title')}</h3>
-            <div className="big-number">{fmtQty(storage.level, resources.get(storage.resource)?.unit ?? '')}</div>
-            <p className="muted">{t(storage.measured ? 'panel.storage.capacityMeasured' : 'panel.storage.capacity', { capacity: fmtNumber(storage.capacity ?? 0), unit: prettyUnit(resources.get(storage.resource)?.unit ?? '') })}</p>
-          </section>
-        )}
-        {storage?.measured && <ConsistencySection entity={content.code} unit={resources.get(storage.resource)?.unit ?? ''} />}
+        {storage && <StockSection entity={content.code} storage={storage} unit={resources.get(storage.resource)?.unit ?? ''} timezone={site.timezone} currency={fmt.currency} />}
         <Balance site={site} entity={content.code} graph={graph} nameOf={nameOf} fmt={fmt} />
       </>
     )
@@ -304,6 +311,11 @@ export function DetailPanel({ site, graph, selection, structure, edges, onClose,
           <h2>{title}</h2>
           <p className="muted">{subtitle}</p>
         </div>
+        {configureFlow && canEdit && (
+          <a className="icon-btn" href={routeHref('flux', { flow: configureFlow })} aria-label={t('panel.configureFlow')} title={t('panel.configureFlow')}>
+            <Pencil size={15} strokeWidth={2.2} aria-hidden="true" />
+          </a>
+        )}
         {edit && canEdit && (
           <button className="icon-btn" onClick={() => editor.open(edit!)} aria-label={t('panel.edit', { name: title })} title={t('panel.edit', { name: title })}>
             <Pencil size={15} strokeWidth={2.2} aria-hidden="true" />

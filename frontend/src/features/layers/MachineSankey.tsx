@@ -3,9 +3,11 @@ import * as echarts from 'echarts/core'
 import { CanvasRenderer } from 'echarts/renderers'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { Icon } from '../../components/Icon'
+import { Prov, ProvenanceBadge, ShareNote } from '../../components/Provenance'
 import { useT } from '../../i18n'
 import { fmtMoney, fmtPercent, fmtQty, fmtUnitPrice } from '../../lib/format'
 import { resourceIcon } from '../../lib/icons'
+import { fmtEstQty, hasEstimate, isMixed } from '../../lib/provenance'
 import { useIconColor, type ResolvedTheme } from '../../state/theme'
 import { CENTER_ID, type SankeyLink, type SankeyModel, type SankeyNode } from './buildSankey'
 import { buildSankeyOption, sankeyLayout } from './sankeyOption'
@@ -45,8 +47,8 @@ export function MachineSankey({ model, theme, currency, onSelect }: Props) {
 
   const layout = useMemo(() => sankeyLayout(width || 800, model), [width, model])
   const option = useMemo(
-    () => buildSankeyOption({ model, theme, layout, tint, dpr: typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1 }),
-    [model, theme, layout, tint, fontsReady],
+    () => buildSankeyOption({ model, theme, layout, tint, dpr: typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1, noPriceLabel: t('sankey.noPrice.label') }),
+    [model, theme, layout, tint, fontsReady, t],
   )
 
   useEffect(() => {
@@ -160,13 +162,20 @@ function LinkTip({ link, model, currency }: { link: SankeyLink; model: SankeyMod
         <dt>{t('sankey.tip.from')}</dt><dd>{link.fromName}</dd>
         <dt>{t('sankey.tip.to')}</dt><dd>{link.toName}</dd>
         <dt>{t('sankey.tip.quantity')}</dt>
-        <dd><b>{fmtQty(link.total, link.unit)}</b> <span className="muted">{t('sankey.tip.hours', { n: link.hours })}</span></dd>
+        <dd><b><Prov share={link.estimatedShare}>{fmtQty(link.total, link.unit)}</Prov></b> <span className="muted">{t('sankey.tip.hours', { n: link.hours })}</span></dd>
         <dt>{t(link.direction === 'in' ? 'sankey.tip.shareIn' : 'sankey.tip.shareOut')}</dt>
         <dd>{link.share === null ? '—' : fmtPercent(link.share)}</dd>
+        {!link.priced && <><dt>{t('sankey.tip.value')}</dt><dd className="sk-tip-warn"><b>{t('sankey.noPrice.tip')}</b></dd></>}
         {link.cost !== null && (
           <>
             <dt>{t('sankey.tip.value')}</dt>
-            <dd><b>{fmtMoney(link.cost, currency)}</b>{per && <span className="muted sk-tip-price"><span className="sk-tip-sep"> · </span>{t('sankey.tip.price')} {per}</span>}</dd>
+            <dd><b><Prov share={link.estimatedShare}>{fmtMoney(link.cost, currency)}</Prov></b>{per && <span className="muted sk-tip-price"><span className="sk-tip-sep"> · </span>{t('sankey.tip.price')} {per}</span>}</dd>
+          </>
+        )}
+        {hasEstimate(link.estimatedShare) && (
+          <>
+            <dt>{t('prov.source')}</dt>
+            <dd><ProvenanceBadge mode="measured" share={link.estimatedShare} />{isMixed(link.estimatedShare) && <ShareNote share={link.estimatedShare} block />}</dd>
           </>
         )}
         {link.uncostedHours > 0 && <><dt /><dd className="muted">{t('sankey.tip.noPrice', { n: link.uncostedHours })}</dd></>}
@@ -181,11 +190,11 @@ function NodeTip({ node, model }: { node: SankeyNode; model: SankeyModel }) {
   // Machine : son bilan par ressource (tous flux, avant filtres) ; voisin : les flux qui le relient à la machine.
   const lines = isCenter
     ? model.groups.flatMap((g) => [
-      ...(g.resource.totalIn > 0 ? [{ key: `${g.resource.code}-in`, res: g.resource.code, label: t('io.input'), value: fmtQty(g.resource.totalIn, g.resource.unit) }] : []),
-      ...(g.resource.totalOut > 0 ? [{ key: `${g.resource.code}-out`, res: g.resource.code, label: t('io.output'), value: fmtQty(g.resource.totalOut, g.resource.unit) }] : []),
+      ...(g.resource.totalIn > 0 ? [{ key: `${g.resource.code}-in`, res: g.resource.code, label: t('io.input'), value: fmtEstQty(g.resource.totalIn, g.resource.unit, g.resource.shareIn) }] : []),
+      ...(g.resource.totalOut > 0 ? [{ key: `${g.resource.code}-out`, res: g.resource.code, label: t('io.output'), value: fmtEstQty(g.resource.totalOut, g.resource.unit, g.resource.shareOut) }] : []),
     ])
     : model.links.filter((l) => l.entity === node.entity && l.direction === node.side)
-      .map((l) => ({ key: l.id, res: l.resource, label: l.isLoss ? t('io.loss') : '', value: fmtQty(l.total, l.unit) }))
+      .map((l) => ({ key: l.id, res: l.resource, label: l.isLoss ? t('io.loss') : '', value: fmtEstQty(l.total, l.unit, l.estimatedShare) }))
   return (
     <>
       <div className="sk-tip-title">{node.name}</div>

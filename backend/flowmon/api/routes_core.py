@@ -16,16 +16,18 @@ def latest_complete_hour(conn):
     """Dernière heure où TOUS les flux actifs mesurés ont une mesure ; à défaut, la dernière heure mesurée.
 
     Un flux encore sans aucune mesure récente (équipement ajouté depuis l'interface, capteur pas encore posé) ne compte pas.
-    Les mesures déduites (origin 'computed' : livraison de la citerne, qui n'existe qu'aux heures de plein) ne comptent pas non plus :
-    sinon « l'instant présent » resterait bloqué sur le dernier plein."""
+    Les mesures déduites d'un niveau (origin 'computed' sur un flux `mode: computed` : livraison de la citerne, qui n'existe qu'aux heures
+    de plein) ne comptent pas non plus : sinon « l'instant présent » resterait bloqué sur le dernier plein. Une ESTIMATION (origin 'computed'
+    sur un flux mesuré, valeur de repli d'une source) compte comme n'importe quelle mesure : sinon l'instant présent resterait bloqué sur la
+    dernière heure du capteur muet."""
     last = conn.execute("SELECT max(ts) AS ts FROM measurement WHERE origin <> 'computed'").fetchone()["ts"]
     if last is None:
         return None
     row = conn.execute(
         """SELECT m.ts FROM measurement m JOIN flow f USING (flow_id)
-           WHERE f.active AND m.origin <> 'computed' AND m.ts >= %s
+           WHERE f.active AND NOT (m.origin = 'computed' AND f.measurement_mode = 'computed') AND m.ts >= %s
            GROUP BY m.ts HAVING count(*) = (SELECT count(DISTINCT m2.flow_id) FROM measurement m2 JOIN flow f2 USING (flow_id)
-                                            WHERE f2.active AND m2.origin <> 'computed' AND m2.ts >= %s)
+                                            WHERE f2.active AND NOT (m2.origin = 'computed' AND f2.measurement_mode = 'computed') AND m2.ts >= %s)
            ORDER BY m.ts DESC LIMIT 1""", (last - 48 * HOUR, last - 48 * HOUR)).fetchone()
     return row["ts"] if row else last
 
@@ -37,7 +39,8 @@ def latest_complete_hour(conn):
 def site(request: Request, conn=Depends(get_conn), site=Depends(get_site), names: Names = Depends(get_names),
          costs: bool = Depends(costs_visible)):
     tz = site["tz"]
-    cov = conn.execute("SELECT min(ts) AS first, max(ts) AS last, count(*) AS n FROM measurement").fetchone()
+    cov = conn.execute("""SELECT min(ts) AS first, max(ts) AS last, count(*) AS n,
+                                 COALESCE(bool_or(origin = 'simulated'), false) AS simulated FROM measurement""").fetchone()
     load = conn.execute("SELECT id, loaded_at, left(sha256, 12) AS sha FROM config_load ORDER BY id DESC LIMIT 1").fetchone()
     counts = conn.execute(
         """SELECT (SELECT count(*) FROM entity WHERE active) AS entities, (SELECT count(*) FROM flow WHERE active) AS flows,
@@ -50,6 +53,7 @@ def site(request: Request, conn=Depends(get_conn), site=Depends(get_site), names
         "sampling_interval_minutes": site["sampling_interval_minutes"], "counts": counts,
         "measurements": {"first": local_iso(cov["first"], tz), "last": local_iso(cov["last"], tz),
                          "end_exclusive": local_iso(data_end(conn), tz), "rows": cov["n"],
+                         "simulated": cov["simulated"],      # au moins une mesure simulée : l'écran affiche « Données simulées » (NOTES_L.md §A)
                          "current_hour": local_iso(current, tz)},
         "prices": [{"series": p["series_code"], "first": local_iso(p["first"], tz), "last": local_iso(p["last"], tz)} for p in prices] if costs else [],
         "config_load": None if load is None else {"id": load["id"], "loaded_at": local_iso(load["loaded_at"], tz), "sha": load["sha"]},
@@ -136,7 +140,9 @@ def entity(code: str, conn=Depends(get_conn), names: Names = Depends(get_names))
     e["outputs"] = [f for f in flows if f["from_entity"] == code]
     e["conversions"] = conn.execute(
         "SELECT input_resource, output_resource, nominal_ratio, note FROM conversion WHERE entity_code = %s ORDER BY 1, 2", (code,)).fetchall()
+    # capteurs des flux de l'équipement + capteur de niveau s'il est un stock (`flow_code` vide, `level_resource` renseignée)
     e["sensors"] = conn.execute(
-        """SELECT s.code, s.model, s.protocol, s.status, f.code AS flow_code FROM sensor s JOIN flow f USING (flow_id)
-           WHERE f.from_entity = %(c)s OR f.to_entity = %(c)s ORDER BY s.code""", {"c": code}).fetchall()
+        """SELECT s.code, s.model, s.protocol, s.status, f.code AS flow_code, s.resource_code AS level_resource
+           FROM sensor s LEFT JOIN flow f ON f.flow_id = s.flow_id
+           WHERE f.from_entity = %(c)s OR f.to_entity = %(c)s OR s.entity_code = %(c)s ORDER BY s.code""", {"c": code}).fetchall()
     return e

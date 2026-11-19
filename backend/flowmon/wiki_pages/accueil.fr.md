@@ -15,6 +15,9 @@ order: 10
 | Voir où passe chaque flux, à l'heure près | [Usine](wiki:usine) |
 | Comprendre un équipement ou une ressource en détail | [Couches](wiki:couches) |
 | Connaître la facture et le coût de chaque équipement | [Coûts](wiki:couts) |
+| Savoir d'où vient la valeur d'un flux, configurer ses capteurs et estimations | [Flux](wiki:flux), [Origine de la valeur](wiki:sources) |
+| Suivre une citerne ou un silo et chiffrer les livraisons | [Stocks livrés et pleins](wiki:stocks) |
+| Voir quoi observer dans la démonstration | [Parcours de démonstration](wiki:demo) |
 | Voir ou changer le prix d'une ressource | [Prix](wiki:prix) |
 | Gérer les comptes et les droits | [Administration](wiki:administration) |
 | Ajouter un équipement, une ressource, une zone ou une autre usine | [Ajouter et modifier](wiki:ajouter) |
@@ -23,12 +26,13 @@ order: 10
 | Me connecter, changer de langue, utiliser le téléphone | [Compte et téléphone](wiki:compte) |
 | Lancer l'application, la déployer, dépanner | [Guide technique](wiki:technique) |
 
-## Le vocabulaire en cinq mots
+## Le vocabulaire en six mots
 
 - **Ressource** : ce qui circule (électricité, eau de ville, mazout, polystyrène…). Chacune a une unité, une couleur et un pictogramme.
 - **Entité** : un point du schéma. Un équipement, un fournisseur, une cuve, une sortie vers l'extérieur.
 - **Flux** : une flèche entre deux entités, pour une ressource donnée. Une quantité est mesurée pour chaque heure.
 - **Zone** : un regroupement d'équipements (Énergie, Production…). On peut la replier en un seul bloc pour y voir plus clair.
+- **Source** : d'où vient la valeur d'un flux (un capteur, une estimation, un relevé manuel). Un flux peut en avoir plusieurs : la première disponible fait foi.
 - **Perte** : un flux qui sort de l'usine sans être utile (chaleur évacuée, fuite d'air comprimé, déchets). Elles sont signalées par des hachures.
 
 Une **heure creuse** ou **heure pleine** désigne simplement la tranche tarifaire de l'électricité : le kWh coûte moins cher la nuit et le week-end. flowmon en tient compte pour calculer la facture.

@@ -17,6 +17,10 @@ Le diagramme de toute l'usine : les zones sont des cadres, les équipements des 
 
 ![Vue schématique](img:usine-vue-schematique.png)
 
+## Valeurs mesurées et valeurs estimées
+
+Une valeur précédée de **≈**, ou une flèche **en pointillés**, n'est pas une mesure : elle est estimée (en tout ou en partie), par exemple parce qu'un compteur est en panne et qu'une autre source a pris le relais. Voir [Origine de la valeur d'un flux](wiki:sources).
+
 ## Choisir l'heure
 
 La barre d'heure permet de choisir un jour et une heure, d'avancer pas à pas, de lancer la lecture automatique, ou de revenir au **direct**. « En direct » affiche la dernière heure terminée et se rafraîchit toute seule.
@@ -33,7 +37,7 @@ La barre d'heure permet de choisir un jour et une heure, d'avancer pas à pas, d
 
 ## Le détail d'un équipement
 
-Un clic sur un équipement ou une flèche ouvre un panneau : flux de l'heure, bilan des 7 derniers jours et, pour une cuve, son niveau. Sous le bilan, la **Documentation** montre le début de la fiche de l'équipement ; « Lire la fiche complète » l'ouvre dans la documentation, et le crayon permet de la rédiger ou de la corriger (voir [Fiches d'équipement](wiki:equipements)).
+Un clic sur un équipement ou une flèche ouvre un panneau : flux de l'heure, bilan des 7 derniers jours et, pour une cuve, son niveau. Pour un flux, le panneau montre aussi **d'où vient sa valeur** (section **Sources**, avec les alertes en cours) et le bouton **Configurer ce flux** ouvre sa fiche sur l'écran [Flux](wiki:flux). Sous le bilan, la **Documentation** montre le début de la fiche de l'équipement ; « Lire la fiche complète » l'ouvre dans la documentation, et le crayon permet de la rédiger ou de la corriger (voir [Fiches d'équipement](wiki:equipements)).
 
 ![Panneau de détail d'un équipement](img:usine-panneau-equipement.png)
 
@@ -43,8 +47,8 @@ Le bouton **Euros** affiche la valeur de chaque flux et, en haut, la **facture r
 
 ![Vue en euros](img:usine-euros.png)
 
-## Citerne de mazout : le plein détecté
+## Stocks livrés : le plein détecté
 
-Quand le niveau de la citerne monte, flowmon détecte un **plein** et demande son prix (fenêtre orange). Ce prix sert à valoriser le mazout. Vous pouvez répondre « Plus tard », ou « Pas une livraison » si la hausse du niveau n'est pas un achat. Les pleins à chiffrer sont aussi listés sur l'écran [Coûts](wiki:couts).
+Quand le niveau d'une citerne ou d'un silo livré monte, flowmon détecte un **plein** et demande son prix (fenêtre orange). Détails, états et recoupement du niveau : voir [Stocks livrés et pleins](wiki:stocks).
 
 ![Un plein détecté, en attente de prix](img:usine-plein-detecte.png)

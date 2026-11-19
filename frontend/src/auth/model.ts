@@ -72,7 +72,7 @@ export function canSeeCosts(state: AuthState): boolean {
   return state.kind === 'off' || (state.kind === 'ready' && hasPermission(state.user, 'finance.read'))
 }
 
-/** Saisir le prix d'un plein de mazout : permission `finance.edit` (admin, gestionnaire) ; sans authentification le serveur ouvre tout. */
+/** Saisir le prix d'un plein (tout stock livré) : permission `finance.edit` (admin, gestionnaire) ; sans authentification le serveur ouvre tout. */
 export function canEditPrices(state: AuthState): boolean {
   return state.kind === 'off' || (state.kind === 'ready' && hasPermission(state.user, 'finance.edit'))
 }

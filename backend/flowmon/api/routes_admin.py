@@ -41,9 +41,13 @@ def config_loads(conn=Depends(get_conn), site=Depends(get_site)):
 def sensors(conn=Depends(get_conn), site=Depends(get_site)):
     rows = conn.execute(
         """SELECT s.code, s.model, s.protocol, s.status, s.installed_at, s.notes, f.code AS flow_code, f.measurement_mode,
-                  lm.last_ts, lm.last_origin
-           FROM sensor s JOIN flow f USING (flow_id)
-           LEFT JOIN LATERAL (SELECT ts AS last_ts, origin AS last_origin FROM measurement WHERE flow_id = s.flow_id ORDER BY ts DESC LIMIT 1) lm ON TRUE
+                  s.entity_code AS level_entity, s.resource_code AS level_resource, lm.last_ts, lm.last_origin
+           FROM sensor s LEFT JOIN flow f ON f.flow_id = s.flow_id
+           LEFT JOIN LATERAL (
+               (SELECT ts AS last_ts, origin AS last_origin FROM measurement WHERE flow_id = s.flow_id ORDER BY ts DESC LIMIT 1)
+               UNION ALL
+               (SELECT ts, origin FROM storage_reading WHERE entity_code = s.entity_code AND resource_code = s.resource_code ORDER BY ts DESC LIMIT 1)
+               ORDER BY last_ts DESC LIMIT 1) lm ON TRUE
            ORDER BY s.code""").fetchall()
     now = conn.execute("SELECT now() AS n").fetchone()["n"]
     for r in rows:

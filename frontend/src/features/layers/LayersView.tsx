@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from 'react'
 import { apiUrl } from '../../api/client'
+import { useAuth } from '../../auth/AuthContext'
+import { canSeeCosts } from '../../auth/model'
 import { useResources, useSeries } from '../../api/queries'
 import type { Resource, SiteInfo, TreeNodeDto } from '../../api/types'
 import { useT, type TKey } from '../../i18n'
-import { fmtNumber, fmtPercent, prettyUnit } from '../../lib/format'
+import { currencySymbol, fmtMoney, fmtNumber, fmtPercent, prettyUnit } from '../../lib/format'
 import { HOUR, addDays, daysBetween, localDate, toApiTime } from '../../lib/time'
 import { useFilters } from '../../state/filters'
 import { useTheme } from '../../state/theme'
@@ -73,6 +75,9 @@ export function LayersView({ site, tree, initialResource, initialEntity }: Props
 
   const [resource, setResource] = useState(initialResource ?? 'elec')
   const [mode, setMode] = useState<Mode>('balance')
+  // Quantités (kWh, kg…) ou prix (euros) : le prix demande le droit de voir les montants, et une ressource valorisée par un tarif.
+  const costsAllowed = canSeeCosts(useAuth().state)
+  const [value, setValue] = useState<'quantity' | 'cost'>('quantity')
   const [preset, setPreset] = useState<Preset>('7d')
   const [gran, setGran] = useState<Gran>('auto')
   const [styleChoice, setStyleChoice] = useState<'auto' | ChartStyle>('auto')
@@ -95,26 +100,35 @@ export function LayersView({ site, tree, initialResource, initialEntity }: Props
   const granularity = gran === 'auto' ? autoGranularity(period?.days ?? 7) : gran
   // Des totaux par jour, semaine ou mois sont des quantités par période : des barres, pas une courbe qui relie des points.
   const style: ChartStyle = styleChoice === 'auto' ? (granularity === 'hour' ? 'area' : 'bar') : styleChoice
-  const seriesQ = useSeries({ resource, from: period?.from ?? '', to: period?.to, granularity, enabled: view === 'resource' })
   const info = useMemo(() => collectInfo(tree, new Map()), [tree])
   const groups = useMemo(() => selectableGroups(tree), [tree])
   const entity = resolveEntity(boot?.resource ? null : boot?.entity, layersEntity, groups)
   const resources: Resource[] = resourcesQ.data ?? []
   const current = resources.find((r) => r.code === resource)
+  const byResource = view === 'resource'
+  // Par ressource : seul un tarif donne un prix. Par équipement : chaque ressource de la machine est jugée à part (celles sans tarif disparaissent).
+  const priceAvailable = costsAllowed && (!byResource || current?.valuation === 'tariff')
+  const money = value === 'cost' && priceAvailable
+  const symbol = currencySymbol(site.currency)
+  const seriesQ = useSeries({ resource, from: period?.from ?? '', to: period?.to, granularity, value: money ? 'cost' : 'quantity', enabled: byResource })
 
   const model = useMemo(
     () => buildLayers(seriesQ.data?.series ?? [], {
       mode, hiddenEntities, showLosses, info, palette: CATEGORICAL[resolved], othersColor: OTHERS_COLOR[resolved],
+      money, unit: money ? symbol : undefined,
     }),
-    [seriesQ.data, mode, hiddenEntities, showLosses, info, resolved, t],
+    [seriesQ.data, mode, hiddenEntities, showLosses, info, resolved, money, symbol, t],
   )
 
-  const csv = period ? apiUrl('/series', { resource, from: period.from, to: period.to, granularity, include_losses: true, format: 'csv' }) : '#'
-  const unit = current ? prettyUnit(current.unit) : ''
+  const csv = period ? apiUrl('/series', { resource, from: period.from, to: period.to, granularity, include_losses: true, format: 'csv', ...(money ? { value: 'cost' } : {}) }) : '#'
+  const unit = money ? symbol : current ? prettyUnit(current.unit) : ''
+  const amount = (v: number) => (money ? fmtMoney(v, site.currency) : `${fmtNumber(v)} ${unit}`)
+  // Les jours par jour d'une machine : une barre par jour (par heure sur 24 h), jamais plus fin que ce que la période permet.
+  const days = period?.days ?? 7
+  const dailyGranularity = days <= 1 ? 'hour' : days <= 100 ? 'day' : autoGranularity(days)
   const sideTotal = (side: 'prod' | 'cons') => model.totals[side]
   const modeHelp = t(MODES.find((m) => m.id === mode)!.help)
   const presetLabel = (p: Preset) => (p === '24h' ? t('layers.range.24h') : p === 'custom' ? t('layers.range.custom') : t('layers.range.days', { n: PRESET_DAYS[p] }))
-  const byResource = view === 'resource'
 
   return (
     <div className="layers">
@@ -153,6 +167,15 @@ export function LayersView({ site, tree, initialResource, initialEntity }: Props
             </div>
           </div>
         )}
+        <div className="field">
+          <span>{t('layers.value')}</span>
+          <div className="seg" role="group" aria-label={t('layers.value.label')}>
+            <button className={!money ? 'is-on' : ''} aria-pressed={!money} onClick={() => setValue('quantity')}>{t('layers.value.qty')}</button>
+            <button className={money ? 'is-on' : ''} aria-pressed={money} disabled={!priceAvailable}
+              title={!costsAllowed ? t('layers.value.noRight') : !priceAvailable ? t('layers.value.noTariff') : undefined}
+              onClick={() => setValue('cost')}>{t('layers.value.price')}</button>
+          </div>
+        </div>
         <div className="field">
           <span>{t('layers.period')}</span>
           <div className="seg" role="group" aria-label={t('layers.period')}>
@@ -193,7 +216,7 @@ export function LayersView({ site, tree, initialResource, initialEntity }: Props
       {byResource ? (
         <>
           <p className="muted layers-help">
-            {modeHelp} {t(PER_KEY[granularity])} {t('layers.filterNote')}
+            {modeHelp} {t(PER_KEY[granularity])} {t('layers.filterNote')}{money && ` ${t('layers.moneyNote')}`}
           </p>
 
           <section className="chart-card">
@@ -219,14 +242,14 @@ export function LayersView({ site, tree, initialResource, initialEntity }: Props
                     <tr key={l.key}>
                       <td><span className="sw" style={{ background: l.color }} />{l.name}</td>
                       <td>{t(l.side === 'prod' ? 'io.output' : 'io.input')}</td>
-                      <td className="num">{fmtNumber(l.total)} {unit}</td>
+                      <td className="num">{amount(l.total)}</td>
                       <td className="num">{sideTotal(l.side) > 0 ? fmtPercent(l.total / sideTotal(l.side)) : '—'}</td>
                     </tr>
                   ))}
                 </tbody>
                 <tfoot>
-                  {mode !== 'consumption' && <tr><td colSpan={2}>{t('layers.total.output')}</td><td className="num">{fmtNumber(model.totals.prod)} {unit}</td><td /></tr>}
-                  {mode !== 'production' && <tr><td colSpan={2}>{t('layers.total.input')}</td><td className="num">{fmtNumber(model.totals.cons)} {unit}</td><td /></tr>}
+                  {mode !== 'consumption' && <tr><td colSpan={2}>{t('layers.total.output')}</td><td className="num">{amount(model.totals.prod)}</td><td /></tr>}
+                  {mode !== 'production' && <tr><td colSpan={2}>{t('layers.total.input')}</td><td className="num">{amount(model.totals.cons)}</td><td /></tr>}
                 </tfoot>
               </table>
             </section>
@@ -234,8 +257,7 @@ export function LayersView({ site, tree, initialResource, initialEntity }: Props
         </>
       ) : (
         <>
-          <p className="muted layers-help">{t('layers.help.equipment')}</p>
-          <MachineView site={site} entity={entity} period={period} info={info} resources={resources} onSelect={setLayersEntity} />
+          <MachineView site={site} entity={entity} period={period} info={info} resources={resources} money={money} granularity={dailyGranularity} onSelect={setLayersEntity} />
         </>
       )}
     </div>

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { EntityFlowRow, TreeNodeDto } from '../../api/types'
-import { CENTER_ID, FULL_SCALE, MIN_VALUE, buildSankey, estimateScale, estimateThickness, type BuildSankeyOptions, type EntityInfo, type ResourceInfo } from './buildSankey'
+import { CENTER_ID, FULL_SCALE, MIN_VALUE, UNPRICED_SCALE, buildSankey, estimateScale, estimateThickness, type BuildSankeyOptions, type EntityInfo, type ResourceInfo } from './buildSankey'
 import { defaultEntity, resolveEntity, selectableGroups } from './entityOptions'
 
 const info = new Map<string, EntityInfo>([
@@ -243,5 +243,60 @@ describe('liste des machines', () => {
     expect(resolveEntity('inconnue', 'tableau', groups)).toBe('tableau')
     expect(resolveEntity(null, 'disparue', groups)).toBe('reseau')
     expect(resolveEntity(undefined, null, [])).toBeNull()
+  })
+})
+
+describe('Sankey en euros', () => {
+  const base = (o: Partial<BuildSankeyOptions> = {}): BuildSankeyOptions => ({
+    rows: boiler, center: { entity: 'chaudiere', name: 'Boiler' }, hiddenEntities: new Set(), showLosses: true, info, resources,
+    money: { symbol: '€' }, ...o,
+  })
+  it("les ressources valorisées sont en euros ; celles sans prix restent dessinées, en quantités, et marquées « sans prix »", () => {
+    const m = buildSankey(base())
+    const elec = m.groups.find((g) => g.resource.code === 'elec')!
+    expect(elec.resource.priced).toBe(true)
+    expect(elec.rows.map((r) => r.total).sort()).toEqual([0, 10])
+    expect(elec.resource.unit).toBe('€')
+    expect(m.hasEuro).toBe(false)
+    expect(m.groups.map((g) => g.resource.code).sort()).toEqual(['chaleur', 'eau', 'elec', 'mazout', 'vapeur'])   // rien n'est caché
+    const mazout = m.groups.find((g) => g.resource.code === 'mazout')!
+    expect(mazout.resource.priced).toBe(false)
+    expect(mazout.resource.unit).toBe('L')                                                                         // quantité réelle, pas des euros
+    expect(mazout.rows[0]).toMatchObject({ total: 200, unit: 'L', priced: false, cost: null })
+    expect(m.unpriced.map((r) => r.code).sort()).toEqual(['chaleur', 'eau', 'mazout', 'vapeur'])
+  })
+  it("le ruban d'une ressource sans prix a une largeur indicative sur sa propre échelle, jamais plus grosse que UNPRICED_SCALE", () => {
+    const m = buildSankey(base())
+    const l = m.links.find((x) => x.resource === 'mazout')!
+    expect(l.priced).toBe(false)
+    expect(l.value).toBe(UNPRICED_SCALE)
+    const priced = m.links.find((x) => x.resource === 'elec' && x.total === 10)!
+    expect(priced.priced).toBe(true)
+    expect(priced.value).toBe(FULL_SCALE)                                                                          // l'échelle en euros ignore les ressources sans prix
+  })
+  it("hors mode prix, tout est « priced » et aucune ressource n'est signalée sans prix", () => {
+    const m = buildSankey({ ...base(), money: undefined })
+    expect(m.unpriced).toEqual([])
+    expect(m.links.every((l) => l.priced)).toBe(true)
+  })
+  it("un revenu (montant négatif) compte en valeur absolue", () => {
+    const rows = [row('reseau', 'chaudiere', 'elec', 40, { cost: -4 }), row('solaire', 'chaudiere', 'elec', 10, { cost: 1 })]
+    const m = buildSankey(base({ rows }))
+    expect(m.groups[0].rows.map((r) => r.total).sort()).toEqual([1, 4])
+  })
+  it("sans aucune ressource valorisée : tout est dessiné sans prix (plus de « noTariff »), « noData » seulement sans flux", () => {
+    const m = buildSankey(base({ rows: boiler.filter((r) => r.resource !== 'elec') }))
+    expect(m.empty).toBeNull()
+    expect(m.groups.every((g) => !g.resource.priced) && m.links.length > 0).toBe(true)
+    expect(buildSankey(base({ rows: [] })).empty).toBe('noData')
+  })
+  it("une seule échelle pour toutes les ressources valorisées", () => {
+    const rows = [
+      row('reseau', 'chaudiere', 'elec', 40, { cost: 10 }),
+      row('chaudiere', 'formeuse', 'elec', 40, { cost: 20 }),
+    ]
+    const m = buildSankey(base({ rows }))
+    expect(m.groups[0].resource.scale).toBe(20)
+    expect(m.links.find((l) => l.total === 20)!.value).toBe(FULL_SCALE)
   })
 })

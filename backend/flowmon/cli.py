@@ -18,11 +18,12 @@ from .auth.permissions import DEFAULT_ROLE, ROLES
 from .auth.settings import AuthSettings, SettingsError
 from .config import ConfigError, i18n_split, read_config
 from .live import (DEFAULT_DAYS, DEFAULT_MARGIN, LiveSimulator, LiveUnavailable, configure_logging, default_config_paths,
-                   live_disabled_by_env, prepare_settings)
+                   live_disabled_by_env, prepare_settings, refresh_value_sources, replay_drift_history)
 from . import projects
 from .loader import LoaderError, apply_config, apply_migrations
-from .simulator import (SimulationError, generate, generate_prices, load_sim_config,
-                        refresh_daily_aggregate, write_measurements, write_prices)
+from .simulator import (SimulationError, apply_data_gaps, drift_checkpoints, generate, generate_prices, generate_sensor_values, load_sim_config, purge_direct_measurements,
+                        refresh_daily_aggregate, split_series, unsourced_measured_flows, write_manual_readings, write_measurements, write_prices,
+                        write_source_values)
 from .tank_sim import advance_tanks
 
 DEFAULT_URL = "postgresql://flowmon:flowmon@127.0.0.1:5432/flowmon"
@@ -143,25 +144,45 @@ def cmd_simulate(args):
         raise SimulationError("la période est vide : `start` doit précéder `end`")
 
     timestamps, series = generate(cfg, sim, start, end)
-    _, prices = generate_prices(cfg, sim, start, end)
+    _, prices = generate_prices(cfg, sim, start, end, with_gaps=True)
+    direct, truth = split_series(cfg, series)             # flux calculés (pertes, livraisons) : directement en base ; flux mesurés : la vérité sert aux capteurs simulés
+    direct = apply_data_gaps(cfg, sim, timestamps, direct)      # coupures de communication : aucune ligne pour ces heures
+    sensor_values = generate_sensor_values(cfg, sim, timestamps, truth)
     with _connect(args.database_url) as conn:
-        rows = write_measurements(conn, timestamps, series)
-        price_rows = write_prices(conn, timestamps, prices) if prices else 0
+        with conn.transaction():          # mesures, valeurs des capteurs, relevés, estimations et bascules ensemble
+            purge_direct_measurements(conn, cfg, timestamps[0], end)        # anciennes mesures directes d'un flux qui a maintenant des sources
+            rows = write_measurements(conn, timestamps, direct)
+            price_rows = write_prices(conn, timestamps, prices) if prices else 0
+            source_rows = write_source_values(conn, timestamps, sensor_values)
+            readings = write_manual_readings(conn, cfg, sim, timestamps[0], end)
+            now_utc = dt.datetime.now(dt.timezone.utc)
+            resolved = refresh_value_sources(conn, timestamps[0], end, now_utc, readings)
+            if resolved is not None:          # historique des dérives (capteur encrassé puis recalibré) : voir live.drift_replay_steps
+                replay_drift_history(conn, timestamps[0], end, now_utc, drift_checkpoints(cfg, sim))
         with conn.transaction():          # citerne : niveaux relevés, pleins détectés (rejoués depuis le début de la période)
             tanks = advance_tanks(conn, cfg, sim, reset_from=timestamps[0])
         message = refresh_daily_aggregate(conn)
     local = lambda t: t.astimezone(tz).strftime("%Y-%m-%d %H:%M")
-    print(f"{rows} mesures écrites ({len(series)} flux x {len(timestamps)} heures), "
+    print(f"{rows} mesures écrites ({len(direct)} flux calculés x {len(timestamps)} heures), "
           f"du {local(timestamps[0])} au {local(timestamps[-1])} ({cfg['site']['timezone']}).")
+    if truth:
+        print(f"Flux à sources ({len(truth)}) : {source_rows} valeurs de capteurs simulés, "
+              f"{sum(len(v) for v in readings.values())} relevé(s) d'index écrits ; valeur de référence : "
+              + (", ".join(f"{k} = {v}" for k, v in resolved.items()) if resolved else "non résolue (voir flowmon.sources)") + ".")
     if prices:
         print(f"{price_rows} prix horaires écrits ({', '.join(sorted(prices))}).")
     for code, info in tanks.items():
-        print(f"Citerne '{code}' : {info['readings']} relevés de niveau, {len(info['refills'])} plein(s) détecté(s) "
+        what = (f"{len(info['refills'])} livraison(s) saisie(s) par l'opérateur simulé et {info['gauges']} relevé(s) de jauge" if info.get("operator")
+                else f"{info['readings']} relevés de niveau, {len(info['refills'])} plein(s) détecté(s)")
+        print(f"Stock '{code}' : {what} "
               f"({info['auto_priced']} chiffré(s) avec un prix fictif d'historique, "
               f"{len(info['refills']) - info['auto_priced']} à chiffrer dans l'application).")
     unsimulated = [f["code"] for f in cfg["flows"] if f["code"] not in series and f["to"] not in tanks]
     if unsimulated:
         print(f"Flux sans modèle de simulation (pas de mesures fictives) : {', '.join(unsimulated)}")
+    unsourced = unsourced_measured_flows(cfg, series)
+    if unsourced:        # règle de la démo : pas de source, pas de valeur
+        print(f"Flux mesurés SANS source (aucune valeur écrite : déclarez-leur un capteur simulé dans `sources:`) : {', '.join(unsourced)}")
     for item in cfg["price_series"]:
         if item["code"] not in prices:
             print(f"Série de prix '{item['code']}' non simulée (pas de modèle dans le fichier de "

@@ -15,6 +15,7 @@ Un diagramme de Sankey (flux proportionnels à la quantité) centré sur un équ
 - Un clic sur un voisin recentre le schéma sur lui.
 - L'épaisseur est normalisée **par ressource** : on ne compare pas l'électricité et l'eau entre elles.
 - Un tableau et un export CSV donnent les mêmes chiffres.
+- En mode **euros**, une ressource **sans prix** reste affichée, en ruban gris hachuré « Aucun prix », pour qu'on ne la croie pas gratuite : on voit les mêmes ressources qu'en quantités. Le prix se définit sur l'écran [Prix](wiki:prix).
 - Un lien direct est possible : `#/couches?entity=chaudiere`.
 
 ## Par ressource

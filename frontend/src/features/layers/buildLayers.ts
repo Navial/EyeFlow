@@ -81,10 +81,14 @@ export interface BuildOptions {
   info: ReadonlyMap<string, EntityInfo>
   palette: string[]
   othersColor: string
+  /** Montants en euros : un revenu (injection, revente) compte comme un montant, en valeur absolue, comme une quantité. */
+  money?: boolean
+  /** Unité affichée à la place de celle des flux (le symbole de la devise en mode montants). */
+  unit?: string
 }
 
 export function buildLayers(flows: SeriesFlow[], o: BuildOptions): LayerModel {
-  const unit = flows[0]?.unit ?? ''
+  const unit = o.unit ?? flows[0]?.unit ?? ''
   const slots = assignSlots(flows, o.info)
 
   const stamps = new Map<number, string>()
@@ -117,8 +121,9 @@ export function buildLayers(flows: SeriesFlow[], o: BuildOptions): LayerModel {
     for (const p of c.flow.points) {
       const i = index.get(Date.parse(p.t))
       if (i === undefined || p.v === null) continue
-      layer.values[i] += sign * p.v
-      layer.total += p.v
+      const v = o.money ? Math.abs(p.v) : p.v
+      layer.values[i] += sign * v
+      layer.total += v
     }
   }
 

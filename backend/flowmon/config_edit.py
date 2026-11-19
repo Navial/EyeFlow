@@ -13,6 +13,7 @@ Les fonctions `upsert_*` prennent le texte du fichier et retournent le nouveau t
 """
 from __future__ import annotations
 
+import datetime as dt
 import json
 import re
 
@@ -57,6 +58,8 @@ def _value(key: str, value) -> str:
         return "true" if value else "false"
     if isinstance(value, (int, float)):
         return _number(value)
+    if isinstance(value, dt.date) and not isinstance(value, dt.datetime):
+        return value.isoformat()                            # AAAA-MM-JJ : PyYAML le relit comme une date (dates de validité des sources d'un flux)
     if isinstance(value, str):
         if key not in _QUOTED_KEYS and _PLAIN_RE.match(value) and value.lower() not in _RESERVED:
             return value
@@ -286,6 +289,58 @@ def _edit_flow(text: str, entity: str, flow: str, usage: str | None = None, maxi
             item["max"] = maximum
         if usage == "transit":
             item.pop("max", None)
+        return text if item == f else replace_item(text, "flows", index, item)
+    raise EditError(f"flux inconnu : {flow}", 404)
+
+
+def update_flow(text: str, flow: str, fields: dict) -> str:
+    """Modifie un flux existant du fichier, désigné par son code (le trajet : de / vers / ressource, ne change jamais).
+
+    `fields` ne contient que ce qui change, parmi `usage` (consumption|transit|storage), `max` (nombre > 0, None = retirer), `loss` (bool),
+    `description` (texte ou {en, fr, it} ; None ou vide = retirer). Mêmes règles que le formulaire d'un équipement (`_edit_flow`) :
+    « consumption » est la valeur par défaut (la clé est retirée) ; une perte n'a ni usage ni maximum ; un flux en transit n'a pas de maximum.
+    Les règles sont ici appliquées au résultat final : un usage ou un maximum demandé pour une perte, ou un maximum demandé pour un flux
+    en transit, est refusé (EditError 422) au lieu d'être ignoré en silence. Les clés que la page ne gère pas (sources, capteur, mode...)
+    sont conservées. Flux inconnu : EditError 404."""
+    data = load(text)
+    for index, f in enumerate(_list(data, "flows")):
+        if flow_code(f) != flow:
+            continue
+        item = dict(f)
+        loss = bool(fields["loss"]) if "loss" in fields else bool(item.get("loss"))
+        usage = (fields["usage"] if "usage" in fields else item.get("usage")) or "consumption"
+        if loss and ("usage" in fields and fields["usage"] not in (None, "consumption")):
+            raise EditError("une perte n'a pas d'usage (elle ne sert pas d'entrée à la destination)")
+        if loss and fields.get("max") is not None:
+            raise EditError("une perte n'a pas de maximum")
+        if usage == "transit" and fields.get("max") is not None:
+            raise EditError("un flux en transit n'a pas de maximum (rien n'y est consommé)")
+        if "loss" in fields:
+            if loss:
+                item["loss"] = True
+            else:
+                item.pop("loss", None)
+        if "usage" in fields:
+            if usage == "consumption":
+                item.pop("usage", None)
+            else:
+                item["usage"] = usage
+        if "max" in fields:
+            if fields["max"] is None:
+                item.pop("max", None)
+            else:
+                m = fields["max"]
+                item["max"] = int(m) if isinstance(m, float) and m.is_integer() else m      # 40.0 -> 40 (le JSON des navigateurs ne distingue pas)
+        if loss:                                    # une perte n'a ni usage ni maximum
+            item.pop("usage", None)
+            item.pop("max", None)
+        elif usage == "transit":
+            item.pop("max", None)
+        if "description" in fields:
+            if fields["description"] in (None, "", {}):
+                item.pop("description", None)
+            else:
+                item["description"] = fields["description"]
         return text if item == f else replace_item(text, "flows", index, item)
     raise EditError(f"flux inconnu : {flow}", 404)
 

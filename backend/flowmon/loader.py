@@ -20,7 +20,7 @@ from zoneinfo import ZoneInfo
 
 from psycopg.types.json import Jsonb
 
-from .config import ALL_DAYS, as_date, group_order, i18n_split
+from .config import ALL_DAYS, DEFAULT_STALE_AFTER_HOURS, as_date, group_order, i18n_split, level_sensor_target, source_status_of
 
 PRICE_QUANTUM = Decimal("0.000001")
 
@@ -83,6 +83,61 @@ def _stats():
 
 def _count(stats, inserted):
     stats["created" if inserted else "existing"] += 1
+
+
+def _apply_sources(cur, cfg: dict, flow_ids: dict, tz, summary: dict) -> None:
+    """Sources `sources:` des flux : créées / mises à jour (origin 'file'), capteurs compris ; celles qui ne sont plus dans le fichier passent
+    en `retired` (leurs valeurs restent) ; celles créées dans l'application (origin 'app') ne sont JAMAIS touchées.
+
+    Un capteur (kind sensor) est aussi une ligne de `sensor` (code = code de la source) : elle est comptée avec les capteurs.
+    Le statut du capteur du fichier est celui du matériel ; la source en découle (installed / simulated -> active, planned, faulty, removed -> retired).
+    """
+    stats = summary["sources"] = _stats()
+    stats.update({"retired": [], "kept_app": []})
+    sensors = summary["sensors"]
+    kept = []
+    for f in cfg["flows"]:
+        for src in f.get("sources") or []:
+            kept.append(src["code"])
+            cur.execute("SELECT origin FROM flow_source WHERE code = %s", (src["code"],))
+            existing = cur.fetchone()
+            if existing is not None and existing[0] != "file":       # même code, créée dans l'application : le fichier n'y touche pas
+                stats["kept_app"].append(src["code"])
+                summary["warnings"].append(f"source '{src['code']}' du fichier ignorée : une source du même code a été créée dans l'application")
+                continue
+            sensor_id = None
+            if src["kind"] == "sensor":
+                (inserted,) = _upsert(cur, """
+                    INSERT INTO sensor (code, flow_id, model, protocol, connection, status)
+                    VALUES (%s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (code) DO UPDATE SET flow_id = EXCLUDED.flow_id, model = EXCLUDED.model,
+                        protocol = EXCLUDED.protocol, connection = EXCLUDED.connection, status = EXCLUDED.status
+                    RETURNING (xmax = 0)""",
+                    (src["code"], flow_ids[f["code"]], src.get("model"), src["protocol"], Jsonb(src.get("connection") or {}), src["status"]))
+                _count(sensors, inserted)
+                cur.execute("SELECT sensor_id FROM sensor WHERE code = %s", (src["code"],))
+                sensor_id = cur.fetchone()[0]
+            name, names = i18n_split(src.get("name"))
+            (inserted,) = _upsert(cur, """
+                INSERT INTO flow_source (code, flow_id, kind, name, name_i18n, sensor_id, method, params, priority, status,
+                                         valid_from, valid_to, stale_after_hours, drift_tolerance_pct, origin)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'file')
+                ON CONFLICT (code) DO UPDATE SET flow_id = EXCLUDED.flow_id, kind = EXCLUDED.kind, name = EXCLUDED.name,
+                    name_i18n = EXCLUDED.name_i18n, sensor_id = EXCLUDED.sensor_id, method = EXCLUDED.method,
+                    params = EXCLUDED.params, priority = EXCLUDED.priority, status = EXCLUDED.status,
+                    valid_from = EXCLUDED.valid_from, valid_to = EXCLUDED.valid_to,
+                    stale_after_hours = EXCLUDED.stale_after_hours, drift_tolerance_pct = EXCLUDED.drift_tolerance_pct,
+                    updated_at = now()
+                RETURNING (xmax = 0)""",
+                (src["code"], flow_ids[f["code"]], src["kind"], name, _jsonb(names), sensor_id, src.get("method"),
+                 Jsonb(src.get("params") or {}), src["priority"], source_status_of(src),
+                 _midnight(src["valid_from"], tz) if src.get("valid_from") else None,
+                 _midnight(src["valid_to"], tz) if src.get("valid_to") else None,
+                 src.get("stale_after_hours") or DEFAULT_STALE_AFTER_HOURS, src.get("drift_tolerance_pct")))
+            _count(stats, inserted)
+    cur.execute("""UPDATE flow_source SET status = 'retired', updated_at = now()
+                   WHERE origin = 'file' AND status <> 'retired' AND code <> ALL(%s::text[]) RETURNING code""", (kept,))
+    stats["retired"] = sorted(c for (c,) in cur.fetchall())
 
 
 def apply_config(conn, cfg: dict, *, allow_site_change: bool = False) -> dict:
@@ -224,6 +279,28 @@ def apply_config(conn, cfg: dict, *, allow_site_change: bool = False) -> dict:
                 (s["code"], flow_ids[f["code"]], s.get("model"), s["protocol"], Jsonb(s.get("connection", {})),
                  s.get("status", "planned")))
             _count(stats, inserted)
+
+        # ---------------------------------------------------------------- capteurs de niveau des stocks (`level_sensor:` d'un équipement, NOTES_L.md §B)
+        level_codes = []
+        for e in cfg["entities"]:
+            s = e.get("level_sensor")
+            resource = level_sensor_target(cfg, e)
+            if not s or resource is None:
+                continue
+            level_codes.append(s["code"])
+            (inserted,) = _upsert(cur, """
+                INSERT INTO sensor (code, flow_id, entity_code, resource_code, model, protocol, connection, status)
+                VALUES (%s, NULL, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT (code) DO UPDATE SET flow_id = NULL, entity_code = EXCLUDED.entity_code, resource_code = EXCLUDED.resource_code,
+                    model = EXCLUDED.model, protocol = EXCLUDED.protocol, connection = EXCLUDED.connection, status = EXCLUDED.status
+                RETURNING (xmax = 0)""",
+                (s["code"], e["code"], resource, s.get("model"), s["protocol"], Jsonb(s.get("connection", {})), s.get("status", "installed")))
+            _count(summary["sensors"], inserted)
+        # un capteur de niveau qui n'est plus dans le fichier est retiré (statut `removed`) : le stock repasse en niveau déduit
+        cur.execute("""UPDATE sensor SET status = 'removed' WHERE entity_code IS NOT NULL AND code <> ALL(%s::text[]) AND status <> 'removed'""", (level_codes,))
+
+        # ---------------------------------------------------------------- sources de valeur des flux (NOTES_H.md)
+        _apply_sources(cur, cfg, flow_ids, tz, summary)
 
         # ---------------------------------------------------------------- rendements (sans historique : remplacés)
         stats = summary["conversions"] = _stats()

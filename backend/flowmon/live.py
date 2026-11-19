@@ -20,6 +20,12 @@ Plusieurs processus (workers uvicorn, `flowmon simulate --live` lancé en plus d
 si le processus meurt) désigne UN seul écrivain ; les autres attendent et prennent le relais. L'écriture est de
 toute façon idempotente (`ON CONFLICT DO NOTHING`) : une heure déjà présente n'est jamais écrasée.
 
+Sources de valeur (NOTES_H.md, NOTES_L.md §A) : pour un flux `measured` (dans la démo, tous ont des `sources:`), le simulateur écrit la série de chaque capteur simulé dans
+`flow_source_value` (pas la vérité dans `measurement`), puis appelle `sources.refresh_all` dans la MÊME transaction, avec l'heure
+courante comme `now` : le résolveur respecte ainsi le délai de grâce (un capteur muet reste « en attente » `stale_after_hours`, puis la
+source suivante prend le relais et un événement s'ouvre). Chaque passe reprend aussi les dernières heures encore en attente.
+Seuls les flux `computed` (pertes, livraisons) sont écrits directement dans `measurement` ; un flux `measured` sans source n'a aucune valeur.
+
 Plus tard, avec de vrais capteurs : les mesures porteront `origin = 'sensor'` à côté des `'simulated'` ; ce
 module ne regarde et n'écrit que `origin = 'simulated'` et s'arrête avec le simulateur (FLOWMON_LIVE=off).
 """
@@ -40,9 +46,10 @@ import psycopg
 import yaml
 
 from .config import ConfigError, read_config
-from .simulator import (HOUR, UTC, SimulationError, _floor_hour, _hours, generate, generate_prices, load_sim_config,
-                        refresh_daily_aggregate, write_measurements, write_prices)
-from .tank_sim import advance_tanks
+from .simulator import (HOUR, UTC, SimulationError, _floor_hour, _hours, apply_data_gaps, drift_checkpoints, generate, generate_prices, generate_sensor_values,
+                        load_sim_config, refresh_daily_aggregate, split_series, validate_scenarios, write_manual_readings,
+                        write_measurements, write_prices, write_source_values)
+from .tank_sim import advance_tanks, tank_params
 
 log = logging.getLogger("flowmon.live")
 
@@ -229,9 +236,12 @@ def prepare_settings(config_path, sim_config_path, *, days: int = DEFAULT_DAYS,
         sim = load_sim_config(sim_config_path)
         # Essai à blanc : une heure suffit pour voir si le modèle correspond aux flux de la configuration.
         generate(cfg, sim, dt.datetime(2026, 1, 5, 10, tzinfo=UTC), dt.datetime(2026, 1, 5, 11, tzinfo=UTC))
+        validate_scenarios(cfg, sim)             # incidents, météo, coupures, prix, capteurs simulés : une erreur de fichier se voit tout de suite
+        for stock in sim.get("tanks") or {}:
+            tank_params(sim, stock)              # retards de livraison, pleins partiels : idem
     except FileNotFoundError as exc:
         raise LiveUnavailable(f"fichier introuvable : {exc.filename}") from exc
-    except (ConfigError, SimulationError) as exc:
+    except (ConfigError, SimulationError, ValueError) as exc:
         raise LiveUnavailable(str(exc)) from exc
     except (yaml.YAMLError, OSError, KeyError, TypeError) as exc:
         raise LiveUnavailable(f"fichier illisible ({type(exc).__name__} : {exc})") from exc
@@ -266,6 +276,66 @@ def last_simulated_hour(conn) -> dt.datetime | None:
     """
     row = conn.execute("SELECT max(ts) AS ts FROM measurement WHERE origin = 'simulated'").fetchone()
     return row["ts"] if isinstance(row, dict) else row[0]
+
+
+def drift_replay_steps(first: dt.datetime, end: dt.datetime, now: dt.datetime, checkpoints) -> list[tuple]:
+    """Passes à rejouer après un rattrapage de [first, end[ : [(début, fin, `now` à utiliser, codes de flux)].
+
+    Les événements de DÉRIVE sont un constat « maintenant » sur les dernières 24 h (sources._sync_drift) : seule la simulation en continu les voit
+    s'ouvrir et se fermer. Un rattrapage fait d'un coup (60 jours de départ, `flowmon simulate`) laisse la même trace aux instants où l'état d'un capteur
+    simulé change (recalibrage : `simulator.drift_checkpoints`, [(instant, flux)]) :
+      * pour chaque point de contrôle de la plage, on rejoue ce seul flux sur les 3 jours qui précèdent, avec cet instant pour `now` (le constat de l'époque).
+        Seul ce flux est rejoué : un constat fait dans le passé verrait des relevés d'index postérieurs, et les estimations calées sur un relevé manuel
+        paraîtraient dériver ;
+      * puis un dernier passage de ces flux avec l'heure réelle, pour que leur état d'aujourd'hui soit celui du calcul normal.
+    À appeler APRÈS le calcul normal de toute la plage (les entrées des estimations sont alors en base). Sans point de contrôle dans la plage : rien.
+    """
+    replayed = sorted((c, f) for c, f in checkpoints if first < c <= end and c < now)
+    steps = [(max(first, c - dt.timedelta(days=3)), c, c, [f]) for c, f in replayed]
+    if replayed:
+        steps.append((max(first, replayed[-1][0] - dt.timedelta(days=3)), end, now, sorted({f for _, f in replayed})))
+    return steps
+
+
+def replay_drift_history(conn, first: dt.datetime, end: dt.datetime, now: dt.datetime, checkpoints) -> int:
+    """Exécute `drift_replay_steps` ; retourne le nombre de passes. À appeler dans une transaction, après `refresh_value_sources` de la même plage."""
+    try:
+        from . import sources
+    except ImportError:
+        return 0
+    steps = drift_replay_steps(_floor_hour(first), end, now, checkpoints)
+    if steps:             # rejouer ne doit rien dupliquer : les épisodes de dérive de ces flux, sur la plage rejouée, sont reconstruits (ils se déduisent des valeurs)
+        replayed = sorted({code for *_, flows in steps for code in flows})
+        conn.execute("""DELETE FROM flow_source_event WHERE kind = 'drift' AND started_at >= %s
+                        AND flow_id IN (SELECT flow_id FROM flow WHERE code = ANY(%s))""", (min(step[0] for step in steps), replayed))
+    for window_start, window_end, step_now, flows in steps:
+        sources.refresh_all(conn, window_start, window_end, now=step_now, flow_codes=flows)
+    return len(steps)
+
+
+def refresh_value_sources(conn, start: dt.datetime, end: dt.datetime, now: dt.datetime, new_readings: dict | None = None) -> dict | None:
+    """Estimations, relevés manuels et bascules : `sources.refresh_all` sur la plage [start, end[ écrite, avec `now` = l'heure simulée (délai de grâce).
+
+    À appeler dans la transaction qui vient d'écrire les mesures et les valeurs des capteurs. La plage est élargie : en arrière de
+    (délai de grâce le plus long + 2 h) pour reprendre les heures d'un capteur muet restées « en attente » (elles basculent dès que l'échéance est
+    passée), et de 9 jours avant un nouveau relevé d'index (la consommation de l'intervalle précédent et le profil qui s'en déduit changent). Jamais
+    avant la première mesure en base. Sans aucune source en base : rien à faire (None).
+    """
+    try:
+        from . import sources
+    except ImportError:
+        log.warning("flowmon.sources introuvable : les sources de valeur ne sont pas résolues")
+        return None
+    if not sources.source_flow_codes(conn):
+        return None
+    grace = conn.execute("SELECT coalesce(max(stale_after_hours), 3) FROM flow_source WHERE status <> 'retired'").fetchone()[0]
+    first = start - dt.timedelta(hours=int(grace) + 2)
+    if new_readings:
+        first = min(first, min(min(times) for times in new_readings.values()) - dt.timedelta(days=9))
+    oldest = conn.execute("SELECT min(ts) FROM measurement").fetchone()[0]
+    if oldest is not None:
+        first = max(first, oldest)
+    return sources.refresh_all(conn, _floor_hour(first), end, now=now)
 
 
 # ============================================================================ boucle
@@ -329,9 +399,19 @@ class LiveSimulator:
         if len(hours) > 1 and done:
             log.info("rattrapage terminé : %d heures, %d mesures%s, en %.1f s", done, rows_total,
                      f" et {prices_total} prix" if prices_total else "", time.monotonic() - started)
+        if done:
+            self._replay_drifts(conn, hours[0], hours[done - 1] + HOUR)
         self._advance_tanks(conn)
         self._maybe_refresh_aggregate(conn, done)
         return done
+
+    def _replay_drifts(self, conn, first: dt.datetime, end: dt.datetime) -> None:
+        """Historique des dérives d'un rattrapage (voir `drift_replay_steps`) ; une erreur ici n'arrête pas les mesures."""
+        try:
+            with conn.transaction():
+                replay_drift_history(conn, first, end, self.clock(), drift_checkpoints(self.s.cfg, self.s.sim))
+        except (psycopg.Error, SimulationError) as exc:
+            log.warning("historique des dérives non rejoué : %s", _first_line(exc))
 
     def _advance_tanks(self, conn) -> None:
         """Niveau de la citerne et pleins détectés pour les heures écrites. Une erreur ici n'arrête pas les mesures : journalisée,
@@ -355,13 +435,22 @@ class LiveSimulator:
         start, end = batch[0], batch[-1] + HOUR
         # strict=False : un flux simulé retiré depuis l'interface est laissé de côté au lieu d'arrêter la simulation.
         timestamps, series = generate(self.s.cfg, self.s.sim, start, end, strict=False)
-        _, prices = generate_prices(self.s.cfg, self.s.sim, start, end)
+        _, prices = generate_prices(self.s.cfg, self.s.sim, start, end, with_gaps=True)
         if timestamps != batch:           # ne devrait jamais arriver : on ne l'écrit pas plutôt que d'écrire de travers
             raise LiveError("les heures générées ne correspondent pas aux heures demandées")
-        with conn.transaction():          # un lot est écrit en entier (mesures + prix) ou pas du tout
-            rows = write_measurements(conn, timestamps, series, overwrite=False)
+        direct, truth = split_series(self.s.cfg, series)       # flux calculés (pertes, livraisons) : directement dans `measurement` ; flux mesurés : la vérité reste ici (capteurs simulés)
+        direct = apply_data_gaps(self.s.cfg, self.s.sim, timestamps, direct)      # coupures de communication : aucune ligne pour ces heures
+        sensor_values = generate_sensor_values(self.s.cfg, self.s.sim, timestamps, truth)
+        with conn.transaction():          # un lot est écrit en entier (mesures + prix + sources) ou pas du tout
+            rows = write_measurements(conn, timestamps, direct, overwrite=False)
             price_rows = write_prices(conn, timestamps, prices, overwrite=False) if prices else 0
+            rows += write_source_values(conn, timestamps, sensor_values, overwrite=False)
+            new_readings = write_manual_readings(conn, self.s.cfg, self.s.sim, start, end)
+            self._refresh_sources(conn, start, end, new_readings)
         return rows, price_rows
+
+    def _refresh_sources(self, conn, start: dt.datetime, end: dt.datetime, new_readings: dict) -> None:
+        refresh_value_sources(conn, start, end, self.clock(), new_readings)
 
     def _maybe_refresh_aggregate(self, conn, written_hours: int) -> None:
         now = self.clock()

@@ -11,7 +11,17 @@
 
 seed: 42                       # même graine = mêmes mesures (reproductible)
 
-# Jours fermés (jours fériés...) : aucune production
+# ---------------------------------------------------------------------
+# SCÉNARIOS DE LA DÉMO (cas d'usage UC-01... : voir NOTES_K.md, qui dit où chacun s'observe dans l'application).
+# Tout est DÉTERMINISTE (graine + date) : mêmes mesures que l'on génère 1 heure, 1 jour ou 2 mois d'un coup, et les bilans (masse, énergie) restent vrais.
+#
+# COMMENT DÉCALER LES DATES. La date du jour de la démo est le 18/11/2026 : tous les scénarios tombent dans les 5 dernières semaines (14/10 -> 18/11).
+# Pour rejouer la démo plus tard, ajouter N jours (un multiple de 7 garde les jours de semaine : lundi reste lundi) à CHAQUE date de ce fichier
+# (incidents, weather, data_gaps, prices.*.events / gaps, sensors.*.outages / bias_changes, manual_readings.skip, tanks.*.delays / refill_overrides)
+# ET à la `valid_from` / `valid_to` des tarifs et des sources de usine_demo.yaml ; puis `flowmon load-config` et `flowmon simulate --days 60`.
+# ---------------------------------------------------------------------
+
+# Jours fermés (jours fériés...) : aucune production (11/11 = Armistice, un mercredi : l'usine est fermée, la veille de l'équipement continue)
 closed_dates: [2026-11-11, 2026-12-25, 2027-01-01]
 
 # Horaires de production (heures locales, [début, fin[)
@@ -57,6 +67,7 @@ utilities:
     elec_idle: 0.2
   softener:
     regen_fraction: 0.05       # eau de régénération rejetée par m3 d'eau adoucie produite
+    salt_kg_per_m3: 1.8        # sel de régénération consommé par m3 d'eau adoucie produite (flux `stock_sel>adoucisseur:sel`)
 
 solar:
   kwp: 99.0                    # puissance crête
@@ -64,20 +75,228 @@ solar:
 
 noise: 0.04                    # bruit de mesure relatif
 
-# Capteur de niveau de la citerne de mazout (voir flowmon/tank_sim.py). Le niveau se déduit de la consommation de la
-# chaudière ; un camion remplit la citerne quand elle passe sous le seuil. Les pleins sont ensuite DÉTECTÉS par
-# l'application comme avec un vrai capteur. Valeurs en litres.
+# Démarrage du lundi matin : après le week-end la chaudière remonte en température (mazout + brûleur en plus) -> pic hebdomadaire de 5 h à 7 h.
+weekly_startup: { weekday: 1, hours: [5, 7], extra_litre_per_h: 18.0, extra_elec_per_h: 3.0 }
+
+# ---------------------------------------------------------------------
+# INCIDENTS de production et ANOMALIES d'énergie (heures LOCALES ; chaque incident = machine + type + début + durée `hours` ou fin `until`).
+#   stop        formeuse | compresseur : arrêt complet (le compresseur à l'arrêt coupe l'air : formeuses et prémousseur s'arrêtent aussi)
+#   reduced     formeuse : `load_factor` x charge
+#   degraded    formeuse | prémousseur : `yield` remplace le rendement (rebuts en plus) ; `steam_factor` : vapeur en plus pour la formeuse (billes humides)
+#   leak        compresseur : `extra_m3_per_h` de fuite d'air en plus (24 h/24)
+#   standby     chaudière : `extra_litre_per_h` (et `extra_elec_per_h`) en plus en permanence : veille anormale
+#   extra_load  `extra_kwh_per_h` d'électricité en plus ; `only_idle: true` = seulement quand l'équipement ne produit pas ; `hours_of_day: [début, fin]`
+# La production du prémousseur suit toujours celle des formeuses sur la journée : les silos reviennent à leur niveau de départ, même un jour de panne.
+# ---------------------------------------------------------------------
+incidents:
+  # UC-01 : charge réduite (carnet de commandes creux), 2 jours ouvrés
+  - { code: charge_reduite, label: "Formeuse à demi-charge (carnet de commandes creux)",
+      machine: formeuse, type: reduced, load_factor: 0.5, from: "2026-10-20 06:00", until: "2026-10-21 22:00" }
+  # UC-02 : semaine de rebuts élevés (billes humides) : plus de rebuts de moulage, plus de poussières au prémousseur, plus de vapeur pour sécher
+  - { code: billes_humides_formeuse, label: "Billes humides : rebuts de moulage élevés (rendement 91,5 %) et vapeur +7 %",
+      machine: formeuse, type: degraded, yield: 0.915, steam_factor: 1.07, from: "2026-10-26 06:00", until: "2026-10-30 22:00" }
+  - { code: billes_humides_premousseur, label: "Billes humides : poussières et billes écartées au prémousseur (rendement 96 %)",
+      machine: premousseur, type: degraded, yield: 0.96, from: "2026-10-26 04:00", until: "2026-10-30 16:00" }
+  # UC-03 : veille anormale de la chaudière tout un week-end (purgeur de vapeur resté ouvert)
+  - { code: veille_chaudiere, label: "Chaudière : veille anormale (purgeur de vapeur bloqué ouvert)",
+      machine: chaudiere, type: standby, extra_litre_per_h: 5.5, extra_elec_per_h: 1.0, from: "2026-10-31 14:00", until: "2026-11-02 05:00" }
+  # UC-04 : panne de la formeuse un jour ouvré (10 h)
+  - { code: panne_formeuse, label: "Panne de la formeuse (vérin de moule bloqué)",
+      machine: formeuse, type: stop, from: "2026-11-06 08:00", hours: 10 }
+  # UC-05 : maintenance du compresseur le week-end (28 h, hors horaires de production : aucune perte de production)
+  - { code: maintenance_compresseur, label: "Maintenance du compresseur (week-end)",
+      machine: compresseur, type: stop, from: "2026-11-07 14:00", until: "2026-11-08 18:00" }
+  # UC-06 : électricité anormale hors production (chauffage des moules resté enclenché la nuit et le jour férié)
+  - { code: chauffage_moule_oublie, label: "Formeuse : chauffage des moules resté enclenché hors production",
+      machine: formeuse, type: extra_load, extra_kwh_per_h: 14.0, only_idle: true, from: "2026-11-09 18:00", until: "2026-11-13 06:00" }
+  # UC-07 : grosse fuite d'air du vendredi midi au dimanche matin (réparée par l'astreinte : elle n'est plus là le dimanche ensoleillé, où le surplus solaire s'injecte)
+  - { code: fuite_air, label: "Grosse fuite d'air comprimé (raccord arraché)",
+      machine: compresseur, type: leak, extra_m3_per_h: 55.0, from: "2026-11-13 12:00", until: "2026-11-15 06:00" }
+
+# ---------------------------------------------------------------------
+# MÉTÉO imposée de certains jours : `sun` de 0,1 (couvert) à 1 (ciel dégagé) pilote le solaire ET le creux de prix de mi-journée ; `rain_share` = part de
+# l'eau de pluie dans l'eau brute (par défaut : tirée selon le temps). Les autres jours gardent la météo tirée de (graine, date).
+# ---------------------------------------------------------------------
+weather:
+  overrides:
+    2026-11-10: { sun: 0.08, rain_share: 0.65 }     # mardi très couvert et pluvieux : le solaire s'effondre, la cuve de pluie fournit l'eau
+    2026-11-14: { sun: 0.10, rain_share: 0.60 }     # samedi couvert
+    2026-11-15: { sun: 0.97, rain_share: 0.0 }      # dimanche ensoleillé : usine quasi à l'arrêt, le surplus solaire est injecté (et le prix du marché devient négatif)
+    2026-11-17: { sun: 0.95, rain_share: 0.0 }      # mardi ensoleillé en semaine : tout le solaire est autoconsommé (pas d'injection)
+
+# ---------------------------------------------------------------------
+# COUPURES de communication : pendant la plage, AUCUNE mesure n'est écrite pour ces flux (`flows: all` = tous les flux sauf ceux qui vident un stock suivi
+# par un capteur de niveau) ; les capteurs sont muets, les estimations prennent le relais quand elles ont leurs entrées.
+# ---------------------------------------------------------------------
+data_gaps:
+  - { code: coupure_passerelle, label: "Coupure de la passerelle de communication (tous les flux)", from: "2026-10-23 14:00", hours: 4, flows: all }
+  # Retard de remontée EN COURS le jour de la démo (18/11) : l'« instant présent » du diagramme recule tant que ces deux flux n'ont pas de valeur.
+  - { code: retard_osmoseur, label: "Remontée en retard de l'osmoseur (électricité, rejet)", from: "2026-11-18 08:00", hours: 6,
+      flows: ["tableau_elec>osmoseur:elec", "osmoseur>egout:eau_sale"] }
+
+# Capteurs de niveau des stocks livrés (citerne de mazout, silo de billes brutes ; voir flowmon/tank_sim.py). Le niveau se déduit de la sortie de la
+# machine alimentée ; un camion remplit le stock quand il passe sous le seuil. Les pleins sont ensuite DÉTECTÉS par
+# l'application comme avec un vrai capteur. Valeurs dans l'unité de la ressource du stock (L, kg...).
 tanks:
   citerne_mazout:
     refill_below: 2500         # commande d'un plein sous ce niveau (livré un jour ouvré, à refill_hour)
     refill_hour: 8             # heure locale de livraison
     refill_fraction: [0.62, 0.80]   # niveau après plein, en fraction de la capacité (tirage dans l'intervalle)
     reading_noise: 0.003       # bruit du capteur de niveau (fraction de la capacité)
-    meter_bias: 0.015          # le débitmètre de sortie lit 1,5 % trop bas : le contrôle de cohérence le montre
+    meter_bias: 0.06           # le débitmètre de sortie lit ~6 % trop bas : le contrôle de cohérence niveau / débitmètre est en « avertissement » (écart de 3 à 8 %)
+    refill_overrides:          # plein PARTIEL : le camion du 13/11 n'a livré que de quoi remonter à 46 % de la capacité (citerne du camion pas pleine)
+      - { date: 2026-11-13, fraction: 0.46 }
+    delays:                    # livraison TARDIVE : le camion ne vient pas pendant ces dates (au plus tard le jour `until`, exclu) ; le niveau passe sous le seuil de commande
+      - { from: 2026-11-17, until: 2026-11-20 }   # plein prévu le 17/11 reporté au 20/11 : niveau bas (sous le seuil de 2 500 L) le jour de la démo
     history_days: 14           # pleins plus anciens : prix fictif (historique) ; plus récents : prix à saisir
     price_base: 0.92           # €/L de l'historique fictif
     price_seasonal: 0.08
     price_noise: 0.03
+  silo_pse_brut:               # silo de billes brutes livré par camion (mêmes paramètres, en kg)
+    refill_below: 3000         # commande d'un plein sous ce niveau (livré un jour ouvré, à refill_hour)
+    refill_hour: 14            # heure locale de livraison
+    refill_fraction: [0.65, 0.85]
+    reading_noise: 0.003
+    meter_bias: 0.003          # quasi exact : cohérence « ok » (le seuil d'avertissement est 3 %)
+    delays:                    # livraison TARDIVE passée : le plein du 30/10 n'arrive que le 2/11 (week-end), le silo tombe presque à vide et le camion d'urgence le sauve
+      - { from: 2026-10-30, until: 2026-11-02 }
+    history_days: 14
+    price_base: 1.65           # €/kg de l'historique fictif
+    price_seasonal: 0.04
+    price_noise: 0.03
+  # Stock de sel SANS capteur de niveau (`operator: true`, NOTES_L.md §B) : aucun relevé horaire. Un « opérateur » simulé SAISIT chaque livraison (palette de 500 kg, saisie 15 min
+  # après l'heure de livraison) et relève la jauge une fois par mois (le 1er à 8 h, lecture arrondie à 5 kg) plus au départ. Le niveau affiché est déduit (≈) et chaque relevé le recale :
+  # l'écart « déduit / relevé » vient du débitmètre de sortie qui lit 4,5 % de trop peu (`meter_bias`), visible au recoupement.
+  stock_sel:
+    operator: true
+    refill_below: 200          # commande d'une palette sous ce niveau (livrée un jour ouvré, à refill_hour)
+    refill_hour: 10
+    delivery_quantity: 500     # une palette de 20 sacs de 25 kg
+    delivery_minute: 15
+    start_fraction: 0.5        # niveau vrai au départ de l'historique (premier relevé de jauge)
+    gauge: { day_of_month: 1, hour: 8, noise: 0.004, round_to: 5 }
+    meter_bias: 0.045
+    history_days: 14           # livraisons plus anciennes : prix fictif ; plus récentes : à chiffrer dans l'application
+    price_base: 0.31           # €/kg de l'historique fictif
+    price_seasonal: 0.03
+    price_noise: 0.03
+
+# ---------------------------------------------------------------------
+# Sources de valeur des flux (voir `sources:` dans usine_demo.yaml, NOTES_H.md et NOTES_L.md §A).
+# Pour un flux `measured` (tous ont des sources dans la démo), la quantité calculée par le modèle ci-dessus est la VÉRITÉ PHYSIQUE : elle n'est jamais écrite telle quelle.
+# Chaque capteur simulé écrit sa propre série = vérité x (1 + bias + bruit), puis l'application choisit la valeur de référence (capteur principal,
+# sinon secours, sinon estimation). Les estimations sont calculées par l'application à partir des AUTRES flux, jamais de la vérité.
+# Seuls les flux `computed` (pertes, livraisons) sont écrits directement : leur valeur se déduit d'un bilan, ils n'ont pas de capteur.
+# Un capteur simulé sans entrée ici lit la vérité telle quelle (biais 0, bruit 0) : toujours déclarer un biais et un bruit réalistes.
+# Clé = code de la source `kind: sensor` (matériel `simulated` ou `installed`). Tout est déterministe (graine, capteur, heure).
+#   bias    : écart systématique relatif (0,025 = lit 2,5 % de trop) ; noise : écart-type relatif du bruit
+#   outages : pannes (capteur muet : aucune valeur) { from: "AAAA-MM-JJ HH:MM" (heure locale), hours: N } ; sans `hours` : muet jusqu'à nouvel ordre
+#   random_outages : { probability_per_day, hours: [min, max] } : pannes tirées de (graine, capteur, jour), entre 6 h et 22 h
+# Valeurs d'EXEMPLE FICTIVES.
+# ---------------------------------------------------------------------
+sensors:
+  cpt_reseau:                  # compteur réseau PRINCIPAL
+    bias: 0.004
+    noise: 0.003
+    outages:
+      - { from: "2026-11-03 08:00", hours: 7 }    # panne passée (mardi, 8 h-15 h) : le capteur de secours prend le relais, puis le principal revient
+      - { from: "2026-11-13 09:00", hours: 5 }    # panne récente (vendredi 13/11, 9 h-14 h) : bascule TERMINÉE visible dans les 7 derniers jours
+      - { from: "2026-11-17 14:00" }               # panne EN COURS : capteur muet jusqu'à nouvel ordre (bascule ouverte sur le capteur de secours)
+  cpt_reseau_secours:          # compteur réseau de SECOURS : moins précis ; une panne du secours seul ne change rien à la référence (pas d'événement)
+    bias: 0.025
+    noise: 0.01
+    outages:
+      - { from: "2026-11-10 13:00", hours: 3 }
+  cpt_chaudiere_elec:          # compteur d'énergie de la chaudière : l'estimation « puissance nominale » prend le relais pendant ses pannes
+    bias: -0.01
+    noise: 0.005
+    outages:
+      - { from: "2026-11-05 09:00", hours: 8 }    # panne passée
+      - { from: "2026-11-12 09:00", hours: 6 }    # panne récente (jeudi 12/11, 9 h-15 h) : bascule TERMINÉE visible dans les 7 derniers jours
+    random_outages: { probability_per_day: 0.03, hours: [2, 6] }   # quelques pannes de plus, tirées par (graine, capteur, jour)
+
+  cpt_sel_adoucisseur:         # doseur de saumure (sel de régénération) : sans biais (l'écart de 4,5 % du stock est modélisé par `tanks.stock_sel.meter_bias`)
+    bias: 0.0
+    noise: 0.01
+
+  cpt_air_premousseur:         # débitmètre d'air du prémousseur, POSÉ le 28/10 (valid_from de la source dans usine_demo.yaml : aucune valeur avant)
+    bias: 0.012
+    noise: 0.01
+  cpt_eau_douce_osmoseur:      # débitmètre d'eau adoucie : encrassé du 4/11 au 13/11 (lit 30 % de trop), puis recalibré -> la dérive avec l'estimation se ferme le 14/11
+    bias: 0.02
+    noise: 0.01
+    bias_changes:              # { from, bias } : à partir de cet instant, ce biais (le dernier changement atteint l'emporte)
+      - { from: "2026-11-04 08:00", bias: 0.30 }     # encrassement (alerte de dérive 25 h plus tard : le constat se fait sur 24 h glissantes)
+      - { from: "2026-11-13 08:00", bias: 0.01 }     # recalibrage par le technicien : la dérive se ferme le lendemain (14/11 9 h), DANS la fenêtre de 7 jours de l'application
+
+  # --- Capteurs simulés des flux qui n'avaient AUCUNE source (NOTES_L.md §A) : biais et bruit relatifs d'un instrument courant, sans panne propre
+  #     (seule la coupure de communication `data_gaps` les rend muets). Valeurs d'EXEMPLE FICTIVES.
+  cpt_pv_production:           # compteur d'énergie du champ solaire
+    bias: 0.003
+    noise: 0.004
+  cpt_pv_injection:            # compteur d'injection (le surplus injecté n'existe que les jours très ensoleillés)
+    bias: -0.002
+    noise: 0.003
+  cpt_compresseur_elec:        # sous-compteurs d'énergie (classe 1 : quelques millièmes d'erreur)
+    bias: 0.004
+    noise: 0.004
+  cpt_osmoseur_elec:
+    bias: 0.006
+    noise: 0.005
+  cpt_premousseur_elec:
+    bias: 0.005
+    noise: 0.004
+  cpt_formeuse_elec:
+    bias: 0.004
+    noise: 0.004
+  debitmetre_mazout:           # BIAIS NUL volontairement : l'écart débitmètre / niveau de la citerne est réglé par `tanks.citerne_mazout.meter_bias` (la citerne se vide de ce que lit ce capteur)
+    bias: 0.0
+    noise: 0.002
+  cpt_vapeur_formeuse:         # débitmètres de vapeur (vortex) : moins précis que l'électricité
+    bias: 0.015
+    noise: 0.010
+  cpt_vapeur_premousseur:
+    bias: 0.015
+    noise: 0.010
+  cpt_billes_brutes_sortie:    # BIAIS NUL volontairement : même raison que le mazout (`tanks.silo_pse_brut.meter_bias`)
+    bias: 0.0
+    noise: 0.002
+  cpt_billes_preexpansees_entree:   # MÊME biais à l'entrée et à la sortie des silos : leur niveau est CALCULÉ (entrées - sorties) et ne doit pas dériver artificiellement
+    bias: 0.004
+    noise: 0.005
+  cpt_billes_preexpansees_sortie:
+    bias: 0.004
+    noise: 0.005
+  cpt_pesage_expedition:       # pesage des pièces expédiées
+    bias: -0.002
+    noise: 0.004
+  cpt_eau_pluie:               # compteurs d'eau électromagnétiques
+    bias: 0.010
+    noise: 0.010
+  cpt_appoint_circuit:
+    bias: 0.010
+    noise: 0.015
+  cpt_circuit_retour:
+    bias: 0.010
+    noise: 0.010
+  cpt_rejet_regeneration:
+    bias: 0.010
+    noise: 0.015
+  cpt_rejet_concentrat:
+    bias: 0.008
+    noise: 0.010
+
+# Relevés d'index des sources MANUELLES (clé = code de la source) : le simulateur « relève le compteur » comme le ferait une personne,
+# avec l'index cumulé réel du compteur (index de départ + vérité cumulée depuis le premier relevé), chaque semaine.
+manual_readings:
+  rel_eau_ville_index:
+    epoch: 2026-08-31          # date du premier relevé (un lundi) : l'index vaut alors `start_index`
+    weekday: 1                 # lundi (1 = lundi ... 7 = dimanche)
+    hour: 8                    # heure locale du relevé
+    start_index: 18420.0       # m3 (index de départ fictif)
+    decimals: 1                # le compteur se lit au dixième de m3
+    skip: [2026-11-16]         # RELEVÉ OUBLIÉ : le lundi 16/11 personne n'a relevé le compteur -> la source manuelle est en retard depuis le 9/11 (bascule sur l'estimation)
+                               # jusqu'à la saisie de l'index dans l'application (Flux > Valeur > Relevés). Retirer cette ligne = relevés hebdomadaires réguliers.
 
 # Prix horaires du marché, par code de série (voir price_series dans usine_demo.yaml).
 # Une série sans modèle ici n'est pas simulée (elle serait alimentée par un connecteur).
@@ -90,6 +309,13 @@ prices:
     weekend_factor: 0.85
     solar_dip_depth: 0.90      # creux de la mi-journée les jours ensoleillés (0 à 1)
     hour_noise: 0.006          # bruit horaire absolu, €/kWh
+    # Événements de prix datés (heures locales [début, fin[) :
+    events:
+      - { date: 2026-11-12, type: peak, factor: 3.2, hours: [16, 21] }          # jeudi : pointe du soir (prix x3,2 : plus de 0,40 €/kWh)
+      - { date: 2026-11-15, type: negative, depth: 0.07, hours: [9, 17] }      # dimanche ensoleillé : prix NÉGATIFS (-0,03 à -0,07 €/kWh) de 9 h à 17 h ; le réseau ne fournit rien au milieu (le solaire couvre tout) : le coût devient négatif aux bords
+    # Trous : la série n'a AUCUNE valeur sur ces heures (jamais 0) -> « heures sans prix » ; le coût de l'électricité y est inconnu
+    gaps:
+      - { from: "2026-11-10 14:00", hours: 6 }                                   # mardi 14 h - 20 h : le connecteur de marché n'a rien reçu
     # forme d'une journée, indexée par heure locale 0..23 (pointes du matin et du soir)
     shape: [0.82, 0.78, 0.75, 0.74, 0.76, 0.85, 1.05, 1.30, 1.35, 1.15, 1.00, 0.92,
             0.88, 0.85, 0.88, 0.95, 1.10, 1.40, 1.55, 1.50, 1.30, 1.12, 0.98, 0.88]

@@ -7,7 +7,8 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from flowmon.config import read_config
-from flowmon.simulator import SimulationError, generate, generate_prices, load_sim_config
+from flowmon.simulator import (SimulationError, generate, generate_prices, generate_sensor_values, load_sim_config, manual_indices,
+                               manual_reading_times, manual_sources, sensor_is_mute, sensor_models, sourced_flows, split_series, unsourced_measured_flows)
 
 ROOT = Path(__file__).resolve().parents[2]
 UTC = dt.timezone.utc
@@ -16,8 +17,9 @@ TOL = 1e-3
 
 
 def sim_flows(cfg):
-    """Flux qui ont un modèle de simulation : tous sauf la livraison de mazout, déduite du niveau de la citerne (storage.py)."""
-    return [f for f in cfg["flows"] if f["to"] != "citerne_mazout"]
+    """Flux qui ont un modèle de simulation : tous sauf les livraisons (mazout, billes), déduites du niveau du stock (storage.py)."""
+    deliveries = {("fournisseur_mazout", "citerne_mazout"), ("fournisseur_pse", "silo_pse_brut"), ("fournisseur_sel", "stock_sel")}
+    return [f for f in cfg["flows"] if (f["from"], f["to"]) not in deliveries]
 
 
 @pytest.fixture(scope="module")
@@ -212,7 +214,7 @@ def test_silo_level_stays_between_empty_and_capacity(cfg, sim):
 def test_polystyrene_mass_balances(run):
     timestamps, _, q = run
     for i in range(len(timestamps)):
-        assert q("fournisseur_pse", "premousseur", "polystyrene")[i] == pytest.approx(
+        assert q("silo_pse_brut", "premousseur", "polystyrene")[i] == pytest.approx(
             q("premousseur", "silo_pse", "polystyrene_preexpanse")[i] + q("premousseur", "dechets_matiere", "polystyrene")[i], abs=TOL)
         assert q("silo_pse", "formeuse", "polystyrene_preexpanse")[i] == pytest.approx(
             q("formeuse", "expedition", "produit_fini")[i] + q("formeuse", "dechets_matiere", "polystyrene_preexpanse")[i], abs=TOL)
@@ -314,3 +316,160 @@ def test_series_without_a_model_is_skipped_and_bad_shape_is_rejected(cfg, sim):
     bad["prices"]["spot_be"]["shape"] = [1.0] * 12
     with pytest.raises(SimulationError):
         generate_prices(cfg, bad, PRICE_START, PRICE_START + dt.timedelta(days=1))
+
+
+# --------------------------------------------------------------------- sources de valeur : capteurs simulés, pannes, relevés d'index
+GRID, GRID_BACKUP, BOILER = "cpt_reseau", "cpt_reseau_secours", "cpt_chaudiere_elec"
+GRID_FLOW, BOILER_FLOW = "reseau_elec>tableau_elec:elec", "tableau_elec>chaudiere:elec"
+OUTAGE_START = dt.datetime(2026, 11, 3, 7, tzinfo=UTC)               # 3/11 à 8 h locale : début de la panne passée du compteur réseau principal (7 h)
+
+
+@pytest.fixture(scope="module")
+def sensors_run(cfg, sim):
+    """Du 1er au 7 novembre 2026 (inclut la panne passée du compteur réseau, celles de la chaudière et un relevé d'index)."""
+    start, end = dt.datetime(2026, 11, 1, tzinfo=UTC), dt.datetime(2026, 11, 7, tzinfo=UTC)
+    timestamps, series = generate(cfg, sim, start, end)
+    direct, truth = split_series(cfg, series)
+    return timestamps, series, direct, truth, generate_sensor_values(cfg, sim, timestamps, truth)
+
+
+# Les seuls flux mesurés de la démo qui n'ont PAS de capteur simulé : des scénarios voulus (NOTES_K.md §4), chacun a quand même une source déclarée.
+NO_SIMULATED_SENSOR = {"compresseur>formeuse:air": "estimations seules (flux non équipé)", "eau_ville>adoucisseur:eau_brute": "relevé manuel + estimations",
+                       "osmoseur>chaudiere:eau_osmosee": "capteur planifié + estimation", "radiateur>formeuse:eau_douce": "capteur en défaut + estimation"}
+
+
+def test_every_measured_flow_of_the_demo_has_a_source_and_almost_all_a_simulated_sensor(cfg, sim):
+    """RÈGLE DE LA DÉMO (NOTES_L.md §A) : pas de flux mesuré sans source ; les flux calculés (pertes, livraisons) n'en ont jamais."""
+    measured = {f["code"] for f in cfg["flows"] if f.get("mode") != "computed"}
+    assert set(sourced_flows(cfg)) == measured
+    simulated = {s["code"]: f["code"] for f in cfg["flows"] for s in f.get("sources") or [] if s["kind"] == "sensor" and s.get("protocol") == "simulated"}
+    assert measured - set(simulated.values()) == set(NO_SIMULATED_SENSOR)                      # le reste : au moins un capteur `protocol: simulated`
+    # le capteur « planned » n'est pas simulé, ni le capteur `faulty` (en panne définitive : on ne lui prête aucune valeur)
+    assert set(sensor_models(cfg, sim)) == set(simulated)
+    assert {GRID, GRID_BACKUP, BOILER, "cpt_air_premousseur", "cpt_eau_douce_osmoseur"} <= set(simulated)
+    assert set(simulated) <= set(sim["sensors"])                                                # chacun a son biais et son bruit dans le fichier de simulation
+    assert all(sim["sensors"][c].get("noise", 0) > 0 for c in simulated)                        # aucun capteur parfait
+    assert list(manual_sources(cfg, sim)) == ["rel_eau_ville_index"]
+
+
+def test_computed_flows_keep_the_values_they_always_had_and_measured_flows_are_never_written_directly(cfg, sim, sensors_run):
+    """`generate` n'a pas bougé ; `split_series` n'écrit directement que les flux calculés et garde la vérité des flux mesurés pour leurs capteurs."""
+    timestamps, series, direct, truth, _ = sensors_run
+    assert set(truth) == set(sourced_flows(cfg)) & set(series) and set(direct) | set(truth) == set(series) and not set(direct) & set(truth)
+    assert all(direct[code] == series[code] for code in direct)
+    assert {f["code"] for f in cfg["flows"] if f["code"] in direct} == {f["code"] for f in cfg["flows"] if f.get("mode") == "computed" and f["code"] in series}
+    assert len(direct) == 7 and unsourced_measured_flows(cfg, series) == []
+
+
+def test_a_measured_flow_without_any_source_gets_no_value_at_all(cfg, sim):
+    """Pas de source, pas de valeur : un flux mesuré privé de ses sources n'est écrit nulle part (ni directement, ni par un capteur)."""
+    code = "tableau_elec>formeuse:elec"
+    stripped = {**cfg, "flows": [({k: v for k, v in f.items() if k != "sources"} if f["code"] == code else f) for f in cfg["flows"]]}
+    timestamps, series = generate(stripped, sim, dt.datetime(2026, 11, 2, tzinfo=UTC), dt.datetime(2026, 11, 3, tzinfo=UTC))
+    direct, truth = split_series(stripped, series)
+    assert code in series and code not in direct and code not in truth
+    assert unsourced_measured_flows(stripped, series) == [code]
+    assert "cpt_formeuse_elec" not in generate_sensor_values(stripped, sim, timestamps, truth)
+
+
+def test_a_sensor_reads_the_truth_with_its_bias_and_a_small_noise(cfg, sim, sensors_run):
+    timestamps, _, _, truth, values = sensors_run
+    for code, flow, bias, noise in ((GRID, GRID_FLOW, 0.004, 0.003), (GRID_BACKUP, GRID_FLOW, 0.025, 0.01), (BOILER, BOILER_FLOW, -0.01, 0.005)):
+        pairs = [(v, t) for v, t in zip(values[code], truth[flow]) if v is not None and t > 1.0]
+        assert len(pairs) > 80
+        ratios = [v / t for v, t in pairs]
+        assert sum(ratios) / len(ratios) == pytest.approx(1 + bias, abs=0.004)
+        assert max(abs(r - (1 + bias)) for r in ratios) < 6 * noise + 1e-3            # bruit « petit » : écart-type relatif donné par le fichier
+        assert all(v >= 0 for v, _ in pairs)
+
+
+def test_the_two_grid_sensors_differ_but_read_the_same_physical_quantity(cfg, sim, sensors_run):
+    _, _, _, truth, values = sensors_run
+    both = [(a, b, t) for a, b, t in zip(values[GRID], values[GRID_BACKUP], truth[GRID_FLOW]) if a is not None and b is not None and t > 1]
+    assert both and all(a != b for a, b, _ in both)
+    assert sum(b for _, b, _ in both) > sum(a for a, _, _ in both)                     # le secours lit plus haut (biais de 2,5 %)
+
+
+def test_the_main_grid_sensor_is_mute_for_seven_hours_on_the_planned_day_and_since_the_open_ended_outage(cfg, sim):
+    ts = [dt.datetime(2026, 11, 3, 6, tzinfo=UTC) + dt.timedelta(hours=h) for h in range(12)]
+    timestamps, series = generate(cfg, sim, ts[0], ts[-1] + dt.timedelta(hours=1))
+    values = generate_sensor_values(cfg, sim, timestamps, split_series(cfg, series)[1])
+    muted = [t for t, v in zip(timestamps, values[GRID]) if v is None]
+    assert muted == [OUTAGE_START + dt.timedelta(hours=h) for h in range(7)]            # 8 h-15 h heure locale
+    assert all(v is not None for v in values[GRID_BACKUP])                              # le secours, lui, répond : la bascule a de quoi se faire
+    far = dt.datetime(2026, 11, 20, 0, tzinfo=UTC)                                      # panne sans fin : encore muet bien plus tard
+    models = sensor_models(cfg, sim)
+    assert sensor_is_mute(models[GRID], sim["seed"], GRID, far, TZ) and not sensor_is_mute(models[GRID], sim["seed"], GRID, dt.datetime(2026, 11, 10, tzinfo=UTC), TZ)
+
+
+def test_outages_are_never_everywhere(cfg, sim):
+    """Une panne de quelques heures sur l'historique : jamais le capteur muet en permanence (hors la panne en cours, qui date du 17/11)."""
+    start, end = dt.datetime(2026, 9, 19, tzinfo=UTC), dt.datetime(2026, 11, 17, tzinfo=UTC)
+    timestamps, series = generate(cfg, sim, start, end)
+    values = generate_sensor_values(cfg, sim, timestamps, split_series(cfg, series)[1])
+    for code in (GRID, GRID_BACKUP, BOILER):
+        muted = sum(v is None for v in values[code])
+        assert 0 < muted <= 24, (code, muted)                                           # quelques heures, pas des jours entiers
+
+
+def test_sensor_values_hour_by_hour_equal_the_batch(cfg, sim, sensors_run):
+    timestamps, _, _, truth, values = sensors_run
+    for i in list(range(0, len(timestamps), 7)) + [48 + 7, 48 + 8, 4 * 24 + 9]:
+        ts = timestamps[i]
+        _, one = generate(cfg, sim, ts, ts + dt.timedelta(hours=1))
+        single = generate_sensor_values(cfg, sim, [ts], split_series(cfg, one)[1])
+        for code in values:
+            assert single[code] == [values[code][i]], (code, ts)
+
+
+def test_random_outages_depend_only_on_seed_sensor_and_day(cfg, sim):
+    """Panne tirée au hasard : même jour, même panne, quelle que soit la plage demandée ; une autre graine en tire d'autres."""
+    long_ts, long_series = generate(cfg, sim, dt.datetime(2026, 9, 19, tzinfo=UTC), dt.datetime(2026, 11, 17, tzinfo=UTC))
+    long_values = generate_sensor_values(cfg, sim, long_ts, split_series(cfg, long_series)[1])[BOILER]
+    day = [i for i, (t, v) in enumerate(zip(long_ts, long_values)) if v is None and t.astimezone(TZ).date() == dt.date(2026, 11, 4)]
+    assert 2 <= len(day) <= 6                                                            # la panne tirée au hasard le 4/11
+    short_ts, short_series = generate(cfg, sim, long_ts[day[0]] - dt.timedelta(hours=2), long_ts[day[-1]] + dt.timedelta(hours=3))
+    short_values = generate_sensor_values(cfg, sim, short_ts, split_series(cfg, short_series)[1])[BOILER]
+    assert [t for t, v in zip(short_ts, short_values) if v is None] == [long_ts[i] for i in day]
+    other = copy.deepcopy(sim)
+    other["seed"] = 7
+    other_values = generate_sensor_values(cfg, other, long_ts, split_series(cfg, generate(cfg, other, long_ts[0], long_ts[-1] + dt.timedelta(hours=1))[1])[1])[BOILER]
+    assert [v is None for v in other_values] != [v is None for v in long_values]
+
+
+def test_planned_or_faulty_sensors_are_not_simulated_and_bad_parameters_are_rejected(cfg, sim):
+    planned = copy.deepcopy(cfg)
+    next(f for f in planned["flows"] if f["code"] == GRID_FLOW)["sources"][1]["status"] = "planned"
+    assert GRID_BACKUP not in sensor_models(planned, sim)
+    bad = copy.deepcopy(sim)
+    bad["sensors"][GRID]["noise"] = -0.1
+    with pytest.raises(SimulationError):
+        sensor_models(cfg, bad)
+    bad = copy.deepcopy(sim)
+    bad["sensors"][GRID]["outages"] = [{"hours": 3}]
+    with pytest.raises(SimulationError):
+        sensor_models(cfg, bad)
+
+
+def test_manual_readings_are_weekly_mondays_at_8_and_cover_the_start_of_the_range(cfg, sim):
+    spec = sim["manual_readings"]["rel_eau_ville_index"]
+    times = manual_reading_times(spec, TZ, dt.datetime(2026, 11, 3, 12, tzinfo=UTC), dt.datetime(2026, 11, 17, 12, tzinfo=UTC))
+    assert [t.astimezone(TZ).strftime("%a %d/%m %H:%M") for t in times] == ["Mon 02/11 08:00", "Mon 09/11 08:00"]     # le relevé du 16/11 est OUBLIÉ (`skip` du fichier de simulation)
+    assert manual_reading_times(spec, TZ, dt.datetime(2026, 11, 2, 7, tzinfo=UTC), dt.datetime(2026, 11, 9, 6, tzinfo=UTC))[0].astimezone(TZ).day == 2
+    before = dt.datetime(2026, 11, 2, 6, tzinfo=UTC)                                     # 7 h locale : le relevé de 8 h n'a pas encore eu lieu
+    assert manual_reading_times(spec, TZ, before, before) == [dt.datetime(2026, 10, 26, 7, tzinfo=UTC)]
+    assert manual_reading_times(spec, TZ, before + dt.timedelta(hours=1), before + dt.timedelta(hours=1)) == [dt.datetime(2026, 11, 2, 7, tzinfo=UTC)]
+
+
+def test_meter_index_is_cumulative_truth_whatever_the_range_asked(cfg, sim):
+    spec = sim["manual_readings"]["rel_eau_ville_index"]
+    flow = "eau_ville>adoucisseur:eau_brute"
+    times = manual_reading_times(spec, TZ, dt.datetime(2026, 8, 31, tzinfo=UTC), dt.datetime(2026, 11, 17, tzinfo=UTC))
+    full = manual_indices(cfg, sim, "rel_eau_ville_index", times)
+    assert full[times[0]] == spec["start_index"] == 18420.0
+    assert all(b > a for a, b in zip(list(full.values()), list(full.values())[1:]))     # index croissant
+    assert manual_indices(cfg, sim, "rel_eau_ville_index", times[-2:]) == {t: full[t] for t in times[-2:]}      # même valeur, autre plage de calcul
+    # la consommation entre deux relevés = la vérité de l'intervalle (au dixième de m3 près)
+    a, b = times[-3], times[-2]
+    _, series = generate(cfg, sim, a, b)
+    assert full[b] - full[a] == pytest.approx(sum(series[flow]), abs=0.11)

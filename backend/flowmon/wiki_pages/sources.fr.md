@@ -1,0 +1,84 @@
+---
+title: Origine de la valeur d'un flux
+parent: guide
+order: 16
+---
+Un flux peut avoir **plusieurs sources** : un compteur, un deuxième compteur de secours, une estimation, un relevé fait à la main. flowmon choisit pour chaque heure **la meilleure valeur disponible**, la marque clairement quand elle est estimée, et prévient quand deux sources ne racontent plus la même histoire.
+
+## Trois types de source
+
+| Type | C'est… | Exemple |
+|---|---|---|
+| **Capteur** | un appareil de mesure installé sur le flux | compteur d'énergie de la chaudière |
+| **Estimation** | une valeur calculée, quand il n'y a pas de mesure | puissance nominale × temps de marche |
+| **Manuel** | l'index d'un compteur relevé à la main | compteur d'eau de ville relevé chaque lundi |
+
+Les quatre **méthodes d'estimation** :
+
+| Méthode | Principe |
+|---|---|
+| **Débit fixe** | la même quantité chaque heure, éventuellement seulement certains jours et certaines heures |
+| **Ratio d'un autre flux** | la valeur d'un autre flux × un ratio (+ un décalage) ; l'air d'une formeuse suit son électricité |
+| **Puissance nominale** | le débit à pleine charge, compté seulement quand un autre flux montre que la machine tourne |
+| **Profil horaire** | un total par jour réparti sur les heures selon une journée type (semaine, week-end) ; le total peut être calé sur les relevés manuels |
+
+Un **relevé manuel** se saisit sous forme d'**index** (le chiffre du compteur). flowmon répartit la consommation entre deux relevés sur les heures qui les séparent, à parts égales ou selon un profil horaire.
+
+## Quelle valeur est affichée ?
+
+Les sources d'un flux ont une **priorité** (1 = utilisée en premier). Pour chaque heure, la valeur affichée est celle de **la première source qui a une valeur**. Si le capteur principal se tait, la source suivante prend le relais **automatiquement**, et quand il revient, il reprend sa place.
+
+![Priorité et bascule : qui fournit la valeur, heure par heure](img:sources-principe.png)
+
+- Un capteur (ou un relevé manuel) a un **délai avant bascule** (3 heures par défaut) : on laisse à la valeur le temps d'arriver avant de passer à la source suivante.
+- Une **estimation** n'attend jamais : elle est calculée tout de suite.
+- Une source **Prévue** (pas encore installée), **En défaut** ou **Retirée** ne fournit jamais de valeur.
+- Dans la démonstration, les capteurs ont le protocole **simulé** : leurs valeurs sont générées, d'où le badge **Simulé** dans la liste des flux. Un flux mesuré sans aucune source n'a pas de valeur.
+- Les valeurs de toutes les sources sont conservées : on peut les comparer, même quand ce n'est pas elles qui font référence.
+
+> **Rien n'est perdu.** Quand un capteur en retard envoie enfin ses valeurs, elles remplacent celles de l'estimation qui avait pris le relais.
+
+## Reconnaître une valeur estimée
+
+Une valeur qui ne vient pas d'une mesure est **toujours signalée** :
+
+- **≈** devant le chiffre (sur les flèches, dans les tableaux, sur les montants en euros) ;
+- un trait **en pointillés** sur le diagramme ;
+- « **dont 12 % estimé** » dans les totaux.
+
+Un flux mélangeant mesure et estimation sur la période (une panne de quelques heures, par exemple) montre la part estimée.
+
+## La couverture mesurée
+
+Sur l'écran [Coûts](wiki:couts), le bandeau **Couverture mesurée** donne la part des quantités qui viennent d'une mesure plutôt que d'une estimation, sur la période choisie, avec le détail par ressource. C'est l'indicateur de la confiance qu'on peut accorder à la facture.
+
+![Le bandeau de couverture mesurée](img:sources-couverture.png)
+
+> **Bon à savoir.** Le chiffre global est la moyenne de la couverture de chaque ressource (on n'additionne pas des kWh et des m³) ; il peut donc différer du « dont x % estimé » de la facture, qui pèse chaque ressource par son montant en euros.
+
+## Deux alertes
+
+![La section Sources d'un flux : une dérive de 19 % entre une estimation et le compteur](img:sources-section.png)
+
+**Bascule.** La source prioritaire ne fournit plus de valeur : une autre la remplace. L'alerte s'ouvre à la première heure manquante et se ferme quand la source revient. Elle ne se déclenche que pour un **capteur** ou une source **manuelle** (une estimation n'est jamais « en panne »).
+
+**Dérive.** Deux sources existent mais **ne s'accordent plus**. Sur les 24 dernières heures, flowmon compare chaque source au capteur (ou au relevé manuel) prioritaire, sur les heures où elles ont toutes deux une valeur (au moins 6 heures). Si l'écart dépasse l'**écart toléré** de la source comparée, l'alerte s'ouvre : « écart de 19 % entre *Profil journalier* et *Compteur chaudière* ». Elle se ferme quand l'écart repasse sous la tolérance.
+
+- L'écart toléré est de **15 %** par défaut, réglable par source à l'étape **Contrôle** de la fiche ; **0** désactive le contrôle de cette source.
+- Il n'y a pas de dérive pendant qu'une bascule est ouverte (le capteur de comparaison est alors muet).
+- Le message reste **neutre** : il dit que deux sources s'écartent, pas laquelle a tort. Un capteur peut se dérégler, une estimation peut être périmée : c'est à vous de trancher.
+
+Les alertes en cours apparaissent dans la fiche du flux (étape **Contrôle**), dans la section **Sources** du panneau de détail, et dans la colonne **Alertes** de la liste des flux.
+
+## Gérer les sources d'un flux
+
+Dans la fiche d'un flux, étape **Valeur** (ou section **Sources** du panneau de détail), pour les personnes autorisées à modifier la configuration :
+
+- **Ajouter une source** : type, méthode, priorité, dates de validité (facultatives), délai avant bascule ;
+- **Monter / Descendre** pour changer la priorité ;
+- **Saisir un relevé** pour une source manuelle (date, heure, index) ;
+- **Retirer** une source : elle cesse de fournir des valeurs. L'historique est recalculé **sans elle** ; pour clore une source en conservant ce qu'elle a fourni, mettez plutôt une date de fin de validité.
+
+Chaque source affiche son état (**OK**, **Silencieux**, **Prévu**, **En défaut**, **Retiré**), sa dernière valeur, son **écart moyen à la référence** et la part des heures où elle a servi de référence. Un graphique compare les courbes de toutes les sources sur la période.
+
+> **Côté fichier.** Les sources se déclarent aussi dans le fichier de l'usine (clé `sources:` d'un flux). Détails et contrat : `NOTES_H.md`. Une source créée ou modifiée dans l'application n'est plus écrasée par le fichier.

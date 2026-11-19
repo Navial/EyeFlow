@@ -204,3 +204,92 @@ def test_resource_groups_order_is_written_before_the_resources_and_replaced_next
     assert group_order({"groups": ["water"]}) == ["water", "energy", "utility", "material"]
     with pytest.raises(ConfigError, match="groups"):
         parse_config(DEMO.replace("\nresources:", "\ngroups: [energy, nimporte]\nresources:", 1).encode())
+
+
+# ----------------------------------------------------------------------------- update_flow (PATCH /flows/{code}, NOTES_H.md §11.2)
+def flow_of(text: str, code: str) -> dict:
+    return next(f for f in yaml.safe_load(text)["flows"] if ce.flow_code(f) == code)
+
+
+def changed_region(before: str, after: str) -> tuple[list[str], list[str]]:
+    """Plage contiguë de lignes qui diffère (hors début et fin communs) : (avant, après)."""
+    a, b = before.splitlines(), after.splitlines()
+    i = 0
+    while i < min(len(a), len(b)) and a[i] == b[i]:
+        i += 1
+    j = 0
+    while j < min(len(a), len(b)) - i and a[-1 - j] == b[-1 - j]:
+        j += 1
+    return a[i:len(a) - j], b[i:len(b) - j]
+
+
+def test_update_flow_changes_only_what_is_given_and_leaves_the_rest_of_the_file_alone():
+    code = "tableau_elec>compresseur:elec"                                       # max: 37 et un compteur simulé (`sources:`), écrit sur plusieurs lignes dans le fichier d'usine
+    out = ce.update_flow(DEMO, code, {"max": 40})
+    old, new = changed_region(DEMO, out)                                         # l'éditeur réécrit le flux EN ENTIER (un seul bloc) ; tout le reste du fichier est identique
+    assert old and new and "cpt_compresseur_elec" in "\n".join(old) and "cpt_compresseur_elec" in "\n".join(new)
+    assert old[0].startswith("  - from: tableau_elec") and new[0].startswith("  - { from: tableau_elec, to: compresseur, resource: elec, max: 40")
+    assert len(old) <= 8 and len(new) <= 3
+    assert flow_of(out, code)["max"] == 40 and flow_of(out, code)["sources"] == flow_of(DEMO, code)["sources"]       # ses sources sont conservées
+    assert out.count("HYPOTHÈSE") == DEMO.count("HYPOTHÈSE")
+    parse_config(out.encode())
+    assert ce.update_flow(DEMO, code, {"max": 37}) == DEMO                        # rien ne change : le fichier est rendu tel quel
+    assert ce.update_flow(DEMO, code, {}) == DEMO
+
+
+def test_update_flow_removes_the_maximum_and_the_description_when_asked():
+    code = "tableau_elec>compresseur:elec"
+    out = ce.update_flow(DEMO, code, {"max": None})
+    assert "max" not in flow_of(out, code)
+    out = ce.update_flow(DEMO, "silo_pse>formeuse:polystyrene_preexpanse", {"description": None})
+    assert "description" not in flow_of(out, "silo_pse>formeuse:polystyrene_preexpanse")
+    out = ce.update_flow(out, "silo_pse>formeuse:polystyrene_preexpanse", {"description": {"en": "Feeding", "fr": "Alimentation"}})
+    assert flow_of(out, "silo_pse>formeuse:polystyrene_preexpanse")["description"] == {"en": "Feeding", "fr": "Alimentation"}
+    out = ce.update_flow(out, "silo_pse>formeuse:polystyrene_preexpanse", {"description": "Texte simple"})
+    assert flow_of(out, "silo_pse>formeuse:polystyrene_preexpanse")["description"] == "Texte simple"
+    parse_config(out.encode())
+
+
+def test_update_flow_usage_and_loss_follow_the_rules_of_the_equipment_form():
+    code = "tableau_elec>compresseur:elec"                                       # consommation avec un maximum
+    out = ce.update_flow(DEMO, code, {"usage": "transit"})
+    assert flow_of(out, code)["usage"] == "transit" and "max" not in flow_of(out, code)         # un flux en transit n'a pas de maximum : retiré
+    out = ce.update_flow(out, code, {"usage": "consumption", "max": 12})
+    assert "usage" not in flow_of(out, code) and flow_of(out, code)["max"] == 12                 # « consommation » est la valeur par défaut : clé retirée
+    out = ce.update_flow(out, code, {"loss": True})
+    assert flow_of(out, code)["loss"] is True and "max" not in flow_of(out, code) and "usage" not in flow_of(out, code)
+    out = ce.update_flow(out, code, {"loss": False, "usage": "storage", "max": 500})
+    assert "loss" not in flow_of(out, code) and flow_of(out, code)["usage"] == "storage" and flow_of(out, code)["max"] == 500
+
+
+@pytest.mark.parametrize("fields, message", [
+    ({"loss": True, "usage": "transit"}, "perte n'a pas d'usage"),
+    ({"loss": True, "max": 5}, "perte n'a pas de maximum"),
+    ({"usage": "transit", "max": 5}, "transit n'a pas de maximum")])
+def test_update_flow_refuses_contradictory_values_instead_of_ignoring_them(fields, message):
+    with pytest.raises(ce.EditError, match=message) as err:
+        ce.update_flow(DEMO, "tableau_elec>compresseur:elec", fields)
+    assert err.value.status == 422
+
+
+def test_update_flow_refuses_a_max_on_an_existing_loss_and_an_unknown_flow():
+    with pytest.raises(ce.EditError, match="perte n'a pas de maximum"):
+        ce.update_flow(DEMO, "adoucisseur>egout:eau_sale", {"max": 3})
+    with pytest.raises(ce.EditError, match="flux inconnu") as err:
+        ce.update_flow(DEMO, "nimporte>quoi:elec", {"max": 3})
+    assert err.value.status == 404
+
+
+def test_update_flow_keeps_the_sources_dates_included():
+    """Un flux à sources (capteur, estimations, dates de validité) garde tout ce que la page ne gère pas ; une date AAAA-MM-JJ est réécrite telle quelle."""
+    text = DEMO.replace("      - { code: est_chaudiere_nominale, kind: estimate, method: nominal_power,",
+                        "      - { code: est_chaudiere_nominale, kind: estimate, method: nominal_power, valid_from: 2026-01-01, drift_tolerance_pct: 25,", 1)
+    assert "valid_from: 2026-01-01, drift_tolerance_pct: 25" in text
+    code = "tableau_elec>chaudiere:elec"
+    out = ce.update_flow(text, code, {"description": "Brûleur et pompes"})
+    item = flow_of(out, code)
+    assert item["description"] == "Brûleur et pompes"
+    assert item["sources"] == flow_of(text, code)["sources"]                                     # y compris la date (datetime.date) et la tolérance
+    cfg = parse_config(out.encode())
+    est = next(s for f in cfg["flows"] if f["code"] == code for s in f["sources"] if s["code"] == "est_chaudiere_nominale")
+    assert str(est["valid_from"]) == "2026-01-01" and est["drift_tolerance_pct"] == 25

@@ -7,7 +7,7 @@ import { ProjectDialog } from '../projects/ProjectDialog'
 import { EditDialog } from './EditDialog'
 
 /** Ce que l'on édite : `code` nul = création. */
-export interface EditTarget { type: 'resource' | 'zone' | 'entity' | 'flow'; code: string | null }
+export interface EditTarget { type: 'resource' | 'zone' | 'entity'; code: string | null }
 
 /** Message affiché après un enregistrement (déjà traduit). */
 export interface Notice { title: string; lines: string[] }

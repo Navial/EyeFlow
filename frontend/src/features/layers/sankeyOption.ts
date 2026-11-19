@@ -2,13 +2,14 @@
  * Option ECharts (série `sankey`) à partir du modèle de `buildSankey`. Séparé du composant pour rester lisible.
  *
  * - Liens : couleur de la ressource (éclaircie en thème sombre), pertes HACHURÉES (motif de rayures de la même couleur).
+ * - Mode prix, ressource sans prix : ruban GRIS hachuré (largeur indicative), étiqueté « Aucun prix » au lieu d'une quantité.
  * - Nœuds : voisins gris neutre, machine en couleur d'accent, nœud de pertes hachuré avec un contour couleur « perte ».
  * - Étiquettes de nœuds tronquées (`overflow: truncate`) : le nom complet est dans l'infobulle et le tableau.
  * - Quantité écrite sur un lien seulement s'il est assez épais pour la porter (sinon : survol / toucher).
  * - Aucune infobulle ECharts : l'infobulle est un composant React (traduit, avec pictogrammes, thème par variables CSS).
  */
 import type { EChartsCoreOption } from 'echarts/core'
-import { fmtQty } from '../../lib/format'
+import { fmtEstQty } from '../../lib/provenance'
 import type { ResolvedTheme } from '../../state/theme'
 import { CENTER_ID, estimateScale, estimateThickness, type SankeyModel } from './buildSankey'
 import { CHART_INK } from './palette'
@@ -91,9 +92,11 @@ export interface OptionInput {
   /** Couleur de ressource adaptée au thème. */
   tint: (color: string) => string
   dpr: number
+  /** Texte d'un ruban sans prix (mode prix), écrit à la place d'une quantité. */
+  noPriceLabel?: string
 }
 
-export function buildSankeyOption({ model, theme, layout, tint, dpr }: OptionInput): EChartsCoreOption {
+export function buildSankeyOption({ model, theme, layout, tint, dpr, noPriceLabel = '' }: OptionInput): EChartsCoreOption {
   const ink = CHART_INK[theme]
   const innerHeight = layout.height - 2 * MARGIN_Y
   const thickness = estimateThickness(model, innerHeight, layout.nodeGap)
@@ -143,6 +146,7 @@ export function buildSankeyOption({ model, theme, layout, tint, dpr }: OptionInp
 
   const links = model.links.map((l) => {
     const color = tint(model.resources.find((r) => r.code === l.resource)?.color ?? '#8a95a1')
+    if (!l.priced) return { id: l.id, source: l.source, target: l.target, value: l.value, lineStyle: { color: hatch(NODE_NEUTRAL[theme]), opacity: 1 } }
     return {
       id: l.id, source: l.source, target: l.target, value: l.value,
       // Pertes : rayures de la couleur de la ressource ; trop mince pour des rayures lisibles (< 7 px), le lien devient un trait plein légèrement plus soutenu.
@@ -157,7 +161,8 @@ export function buildSankeyOption({ model, theme, layout, tint, dpr }: OptionInp
   const edgeFont = layout.fontSize - 0.5
   const edgeText = model.links.map((l) => {
     if ((thickness.get(l.id) ?? 0) < MIN_LABEL_PX) return ''
-    const text = fmtQty(l.total, l.unit)
+    const text = l.priced ? fmtEstQty(l.total, l.unit, l.estimatedShare) : noPriceLabel
+    if (!text) return ''
     return textWidth(text, edgeFont, 500) + 18 <= span ? text : ''
   })
 

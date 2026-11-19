@@ -1,0 +1,651 @@
+/**
+ * Logique PURE de la gestion des sources de valeur d'un flux (NOTES_H.md) : formulaires par type et par méthode, validation, corps `SourceInput`,
+ * ordre de priorité, libellés d'état, relevés d'index, comparaison des séries. Sans React ni réseau ; testée dans model.test.ts.
+ */
+import type {
+  FlowSource, FlowSourcesResponse, FlowSourcesSeriesResponse, GraphResponse, SourceEvent, SourceInput, SourceKind, SourceMethod, SourceReading,
+  SourceState, SourceStatus,
+} from '../../api/types'
+import { getLocale } from '../../i18n/core'
+import { addDays, localDate, parseDate, toApiTime, zonedParts, zonedToEpoch } from '../../lib/time'
+import { codeFromName, nameFields, namePayload, uniqueCode, type NameFields } from '../edit/codes'
+
+// ----------------------------------------------------------------------------- constantes
+/** Protocoles possibles d'un capteur (valeurs de la table `sensor`). */
+export const SENSOR_PROTOCOLS = ['simulated', 'manual', 'modbus', 'mqtt', 'mbus', 'api', 'pulse', 'other'] as const
+/** État du matériel proposé à la saisie (`simulated` n'est conservé que pour un capteur qui l'a déjà : voir `hardwareStatusChoices`). */
+export const HARDWARE_STATUSES = ['planned', 'installed', 'faulty', 'removed'] as const
+export const METHODS: readonly SourceMethod[] = ['fixed_rate', 'flow_ratio', 'nominal_power', 'hourly_profile']
+export const KINDS: readonly SourceKind[] = ['sensor', 'estimate', 'manual']
+/** Jours ISO : 1 = lundi ... 7 = dimanche. */
+export const ISO_DAYS = [1, 2, 3, 4, 5, 6, 7] as const
+export const DEFAULT_STALE_HOURS = 3
+export const MAX_STALE_HOURS = 720
+/** Écart toléré par défaut entre deux sources (en %), appliqué par le serveur quand la source n'a pas de valeur propre (NOTES_H.md §11.1). */
+export const DEFAULT_DRIFT_TOLERANCE = 15
+/** Période des chiffres affichés : les 7 derniers jours (comme le bilan du panneau de détail). */
+export const PERIOD_DAYS = 7
+const EPS = 1e-9
+
+// ----------------------------------------------------------------------------- nombres saisis
+/** Nombre saisi à la main (virgule ou point décimal, espaces ignorés) ; null si vide ou illisible (jamais 0 par défaut). */
+export function parseNumber(text: string): number | null {
+  const s = text.replace(/[\s  ]/g, '').replace(',', '.')
+  if (!/^-?(\d+(\.\d*)?|\.\d+)$/.test(s)) return null
+  const n = Number(s)
+  return Number.isFinite(n) ? n : null
+}
+
+/** Nombre positif ou nul (quantité, ratio, seuil...) ; null sinon. */
+export function parseNonNegative(text: string): number | null {
+  const n = parseNumber(text)
+  return n !== null && n >= 0 ? n : null
+}
+
+export function parseIntegerIn(text: string, min: number, max: number): number | null {
+  const n = parseNumber(text)
+  return n !== null && Number.isInteger(n) && n >= min && n <= max ? n : null
+}
+
+/** Nombre écrit pour un champ de saisie (sans zéros inutiles). */
+export function numberText(v: unknown): string {
+  return typeof v === 'number' && Number.isFinite(v) ? String(Math.round(v * 1e6) / 1e6) : ''
+}
+
+// ----------------------------------------------------------------------------- 24 poids (profil horaire)
+export type WeightsError = 'count' | 'invalid' | 'negative'
+export type WeightsParse = { ok: true; values: number[] } | { ok: false; error: WeightsError; count: number; bad?: string }
+
+/**
+ * Texte collé -> 24 nombres. Séparateurs acceptés : espaces, tabulations, retours à la ligne, point-virgule, virgule suivie d'un espace
+ * ou liste « 0,0,1,3 » sans espace ; crochets ignorés (liste JSON). Une virgule collée à un chiffre dans une liste espacée (« 0,5 1 2 ») est décimale.
+ */
+export function parseWeights(text: string, expected = 24): WeightsParse {
+  const s = text.replace(/[[\]]/g, ' ').replace(/,(?=\s)/g, ' ').trim()
+  if (s === '') return { ok: false, error: 'count', count: 0 }
+  let tokens = s.split(/[\s;]+/).filter(Boolean)
+  if (tokens.length === 1 && tokens[0].includes(',')) tokens = tokens[0].split(',').filter((x) => x !== '')
+  const values: number[] = []
+  for (const tok of tokens) {
+    const n = parseNumber(tok)
+    if (n === null) return { ok: false, error: 'invalid', count: tokens.length, bad: tok }
+    values.push(n)
+  }
+  if (values.length !== expected) return { ok: false, error: 'count', count: values.length }
+  if (values.some((v) => v < 0)) return { ok: false, error: 'negative', count: values.length }
+  return { ok: true, values }
+}
+
+/** Cases du tableau de 24 heures -> poids. Une case vide compte pour 0 ; `bad` = indices des cases illisibles ou négatives. */
+export function cellWeights(cells: readonly string[]): { values: number[]; bad: number[] } {
+  const values: number[] = []
+  const bad: number[] = []
+  cells.forEach((c, i) => {
+    if (c.trim() === '') { values.push(0); return }
+    const n = parseNonNegative(c)
+    if (n === null) { bad.push(i); values.push(0) } else values.push(n)
+  })
+  return { values, bad }
+}
+
+export const emptyCells = (): string[] => Array.from({ length: 24 }, () => '')
+export const weightsToCells = (values: readonly number[]): string[] => values.map((v) => numberText(v))
+
+// ----------------------------------------------------------------------------- formulaire
+export interface ScheduleRow { days: number[]; from: string; to: string }
+
+export interface SourceForm {
+  kind: SourceKind
+  name: NameFields
+  priority: string
+  /** Statut d'une estimation ou d'une source manuelle (pour un capteur, il se déduit de l'état du matériel). */
+  status: 'active' | 'planned'
+  validFrom: string
+  validTo: string
+  staleAfterHours: string
+  /** Écart toléré en % : vide = valeur par défaut (15 %) ; 0 = pas de contrôle ; sinon 1 à 100. */
+  driftTolerance: string
+  // capteur
+  protocol: string
+  model: string
+  hardwareStatus: string
+  // estimation
+  method: SourceMethod
+  quantityPerHour: string
+  schedule: ScheduleRow[]
+  ratioFlow: string
+  ratio: string
+  offsetPerHour: string
+  powerPerHour: string
+  runningFlow: string
+  runningThreshold: string
+  /** Charge en POURCENT (0 à 100) : le contrat attend 0..1, la conversion se fait à la construction du corps. */
+  loadPercent: string
+  idlePerHour: string
+  totalMode: 'daily' | 'anchor'
+  totalPerDay: string
+  anchor: string
+  // profil horaire (estimation « profil » ET source manuelle répartie selon un profil)
+  weekday: string[]
+  weekend: string[]
+  // manuel
+  distribute: 'flat' | 'profile'
+}
+
+export function emptyForm(kind: SourceKind, priority: number): SourceForm {
+  return {
+    kind, name: { en: '', fr: '', it: '' }, priority: String(priority), status: 'active', validFrom: '', validTo: '', staleAfterHours: String(DEFAULT_STALE_HOURS), driftTolerance: '',
+    protocol: '', model: '', hardwareStatus: 'installed',
+    method: 'fixed_rate', quantityPerHour: '', schedule: [], ratioFlow: '', ratio: '', offsetPerHour: '',
+    powerPerHour: '', runningFlow: '', runningThreshold: '0', loadPercent: '100', idlePerHour: '0',
+    totalMode: 'daily', totalPerDay: '', anchor: '', weekday: emptyCells(), weekend: emptyCells(), distribute: 'flat',
+  }
+}
+
+/** Plage horaire ajoutée par défaut : du lundi au vendredi, de 6 h à 18 h. */
+export const newScheduleRow = (): ScheduleRow => ({ days: [1, 2, 3, 4, 5], from: '6', to: '18' })
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+const asString = (v: unknown): string => (typeof v === 'string' ? v : '')
+const asCells = (v: unknown): string[] => (Array.isArray(v) && v.length === 24 && v.every((x) => typeof x === 'number') ? weightsToCells(v as number[]) : emptyCells())
+
+/** Formulaire prérempli depuis une source existante. Des paramètres inattendus donnent des champs vides, jamais une erreur. */
+export function formFromSource(s: FlowSource): SourceForm {
+  const f = emptyForm(s.kind, s.priority)
+  f.name = nameFields(s.names ?? s.name)
+  f.status = s.status === 'planned' ? 'planned' : 'active'
+  f.validFrom = (s.valid_from ?? '').slice(0, 10)
+  f.validTo = (s.valid_to ?? '').slice(0, 10)
+  f.staleAfterHours = String(s.stale_after_hours ?? DEFAULT_STALE_HOURS)
+  f.driftTolerance = numberText(s.drift_tolerance_pct)
+  const p: Record<string, unknown> = isRecord(s.params) ? s.params : {}
+  if (s.kind === 'sensor' && s.sensor) {
+    f.protocol = s.sensor.protocol
+    f.model = s.sensor.model ?? ''
+    f.hardwareStatus = s.sensor.status
+  }
+  if (s.kind === 'estimate' && s.method) {
+    f.method = s.method
+    f.quantityPerHour = numberText(p.quantity_per_hour)
+    f.schedule = Array.isArray(p.schedule)
+      ? p.schedule.filter(isRecord).map((r) => ({
+        days: Array.isArray(r.days) ? r.days.filter((d): d is number => typeof d === 'number') : [], from: numberText(r.from), to: numberText(r.to),
+      }))
+      : []
+    f.ratioFlow = asString(p.flow)
+    f.ratio = numberText(p.ratio)
+    f.offsetPerHour = typeof p.offset_per_hour === 'number' && p.offset_per_hour !== 0 ? numberText(p.offset_per_hour) : ''
+    f.powerPerHour = numberText(p.power_per_hour)
+    f.runningFlow = asString(p.running_flow)
+    f.runningThreshold = typeof p.running_threshold === 'number' ? numberText(p.running_threshold) : '0'
+    f.loadPercent = typeof p.load === 'number' ? numberText(Math.round(p.load * 1e4) / 100) : '100'
+    f.idlePerHour = typeof p.idle_per_hour === 'number' ? numberText(p.idle_per_hour) : '0'
+    f.weekday = asCells(p.weekday)
+    f.weekend = asCells(p.weekend)
+    if (typeof p.anchor === 'string' && p.anchor) { f.totalMode = 'anchor'; f.anchor = p.anchor } else f.totalPerDay = numberText(p.total_per_day)
+  }
+  if (s.kind === 'manual') {
+    f.distribute = p.distribute === 'profile' ? 'profile' : 'flat'
+    f.weekday = asCells(p.weekday)
+    f.weekend = asCells(p.weekend)
+  }
+  return f
+}
+
+// ----------------------------------------------------------------------------- validation
+export type FieldKey =
+  | 'name' | 'priority' | 'validFrom' | 'validTo' | 'stale' | 'tolerance' | 'protocol'
+  | 'quantity' | 'schedule' | 'ratioFlow' | 'ratio' | 'offset' | 'power' | 'runningFlow' | 'threshold' | 'load' | 'idle'
+  | 'weekday' | 'weekend' | 'total' | 'anchor'
+
+export type ProblemCode =
+  | 'name_required' | 'priority_invalid' | 'date_invalid' | 'dates_order' | 'stale_invalid' | 'tolerance_invalid' | 'protocol_required'
+  | 'quantity_invalid' | 'schedule_days' | 'schedule_hours' | 'flow_required' | 'flow_same' | 'flow_unknown' | 'ratio_invalid' | 'offset_invalid'
+  | 'power_invalid' | 'threshold_invalid' | 'load_invalid' | 'idle_invalid' | 'weights_invalid' | 'weights_zero' | 'total_invalid' | 'anchor_required'
+
+export interface Problem { field: FieldKey; code: ProblemCode; /** Rang de la plage horaire fautive (champ `schedule`). */ index?: number }
+
+export interface FormContext {
+  /** Code du flux qui porte la source (une estimation ne peut pas s'appuyer sur lui-même). */
+  flow: string
+  /** Codes des flux proposés dans les listes ; vide = liste pas encore chargée (on ne vérifie pas l'existence). */
+  flowCodes: ReadonlySet<string>
+  /** Sources manuelles du même flux (ancrage d'un profil horaire). */
+  anchors: ReadonlySet<string>
+}
+
+const isDate = (s: string): boolean => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false
+  const { y, m, d } = parseDate(s)
+  const t = new Date(Date.UTC(y, m - 1, d))
+  return t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === d
+}
+
+function scheduleProblems(rows: readonly ScheduleRow[]): Problem[] {
+  const out: Problem[] = []
+  rows.forEach((r, index) => {
+    if (r.days.length === 0) out.push({ field: 'schedule', code: 'schedule_days', index })
+    const a = parseIntegerIn(r.from, 0, 24), b = parseIntegerIn(r.to, 0, 24)
+    if (a === null || b === null || a >= b) out.push({ field: 'schedule', code: 'schedule_hours', index })
+  })
+  return out
+}
+
+function profileProblems(f: SourceForm): Problem[] {
+  const out: Problem[] = []
+  const wd = cellWeights(f.weekday), we = cellWeights(f.weekend)
+  if (wd.bad.length) out.push({ field: 'weekday', code: 'weights_invalid' })
+  if (we.bad.length) out.push({ field: 'weekend', code: 'weights_invalid' })
+  if (!wd.bad.length && !we.bad.length) {
+    const sum = (v: number[]) => v.reduce((a, b) => a + b, 0)
+    // Un type de jour entièrement à 0 est permis (usine fermée le week-end) ; les deux à 0 ne produiraient jamais rien.
+    if (sum(wd.values) <= EPS && sum(we.values) <= EPS) out.push({ field: 'weekday', code: 'weights_zero' })
+  }
+  return out
+}
+
+/**
+ * Écart toléré saisi : null = champ vide (valeur par défaut du serveur), 0 = contrôle désactivé, sinon un nombre de 1 à 100 ;
+ * undefined = illisible ou hors bornes (un écart de 0,5 % n'a pas de sens : le bruit des mesures le dépasse).
+ */
+export function parseTolerance(text: string): number | null | undefined {
+  if (text.trim() === '') return null
+  const n = parseNumber(text)
+  if (n === null) return undefined
+  return n === 0 || (n >= 1 && n <= 100) ? n : undefined
+}
+
+/** Problèmes d'un formulaire, au bon champ. Liste vide = on peut envoyer. */
+export function validateForm(f: SourceForm, ctx: FormContext): Problem[] {
+  const out: Problem[] = []
+  if (!namePayload(f.name)) out.push({ field: 'name', code: 'name_required' })
+  if (parseIntegerIn(f.priority, 1, 9999) === null) out.push({ field: 'priority', code: 'priority_invalid' })
+  const from = f.validFrom.trim(), to = f.validTo.trim()
+  if (from && !isDate(from)) out.push({ field: 'validFrom', code: 'date_invalid' })
+  if (to && !isDate(to)) out.push({ field: 'validTo', code: 'date_invalid' })
+  if (from && to && isDate(from) && isDate(to) && to <= from) out.push({ field: 'validTo', code: 'dates_order' })
+  if (f.kind !== 'estimate' && parseIntegerIn(f.staleAfterHours, 0, MAX_STALE_HOURS) === null) out.push({ field: 'stale', code: 'stale_invalid' })
+  if (parseTolerance(f.driftTolerance) === undefined) out.push({ field: 'tolerance', code: 'tolerance_invalid' })
+
+  if (f.kind === 'sensor') {
+    if (!f.protocol.trim()) out.push({ field: 'protocol', code: 'protocol_required' })
+  } else if (f.kind === 'manual') {
+    if (f.distribute === 'profile') out.push(...profileProblems(f))
+  } else {
+    const flowProblem = (field: 'ratioFlow' | 'runningFlow', code: string): Problem | null => {
+      if (!code) return { field, code: 'flow_required' }
+      if (code === ctx.flow) return { field, code: 'flow_same' }
+      if (ctx.flowCodes.size > 0 && !ctx.flowCodes.has(code)) return { field, code: 'flow_unknown' }
+      return null
+    }
+    if (f.method === 'fixed_rate') {
+      if (parseNonNegative(f.quantityPerHour) === null) out.push({ field: 'quantity', code: 'quantity_invalid' })
+      out.push(...scheduleProblems(f.schedule))
+    } else if (f.method === 'flow_ratio') {
+      const p = flowProblem('ratioFlow', f.ratioFlow)
+      if (p) out.push(p)
+      if (parseNonNegative(f.ratio) === null) out.push({ field: 'ratio', code: 'ratio_invalid' })
+      if (f.offsetPerHour.trim() !== '' && parseNumber(f.offsetPerHour) === null) out.push({ field: 'offset', code: 'offset_invalid' })
+    } else if (f.method === 'nominal_power') {
+      if (parseNonNegative(f.powerPerHour) === null) out.push({ field: 'power', code: 'power_invalid' })
+      const p = flowProblem('runningFlow', f.runningFlow)
+      if (p) out.push(p)
+      if (f.runningThreshold.trim() !== '' && parseNonNegative(f.runningThreshold) === null) out.push({ field: 'threshold', code: 'threshold_invalid' })
+      const load = f.loadPercent.trim() === '' ? 100 : parseNumber(f.loadPercent)
+      if (load === null || load < 0 || load > 100) out.push({ field: 'load', code: 'load_invalid' })
+      if (f.idlePerHour.trim() !== '' && parseNonNegative(f.idlePerHour) === null) out.push({ field: 'idle', code: 'idle_invalid' })
+    } else {
+      out.push(...profileProblems(f))
+      if (f.totalMode === 'daily') {
+        if (parseNonNegative(f.totalPerDay) === null) out.push({ field: 'total', code: 'total_invalid' })
+      } else if (!f.anchor || !ctx.anchors.has(f.anchor)) out.push({ field: 'anchor', code: 'anchor_required' })
+    }
+  }
+  return out
+}
+
+/** Premier problème d'un champ (ou null) : ce que le formulaire affiche sous le champ. */
+export const problemFor = (problems: readonly Problem[], field: FieldKey, index?: number): Problem | null =>
+  problems.find((p) => p.field === field && (index === undefined || p.index === index)) ?? null
+
+// ----------------------------------------------------------------------------- corps de la requête
+/** État du matériel d'un capteur -> statut de la source (même règle que le chargement du fichier d'usine : NOTES_H.md §5). */
+export function statusFromHardware(hw: string): SourceStatus {
+  if (hw === 'planned') return 'planned'
+  if (hw === 'faulty') return 'faulty'
+  if (hw === 'removed') return 'retired'
+  return 'active' // installed, simulated
+}
+
+/** États du matériel proposés : les quatre habituels, plus `simulated` si le capteur l'a déjà (on ne le perd pas à la modification). */
+export function hardwareStatusChoices(current: string): string[] {
+  return current && !(HARDWARE_STATUSES as readonly string[]).includes(current) ? [...HARDWARE_STATUSES, current] : [...HARDWARE_STATUSES]
+}
+
+/** Protocoles proposés ; un protocole inconnu déjà enregistré reste proposé. */
+export function protocolChoices(current: string): string[] {
+  return current && !(SENSOR_PROTOCOLS as readonly string[]).includes(current) ? [...SENSOR_PROTOCOLS, current] : [...SENSOR_PROTOCOLS]
+}
+
+/** Code d'une nouvelle source : préfixe du type + nom, unique parmi les codes déjà pris (cpt_ / est_ / rel_ comme dans les exemples du contrat). */
+export function newSourceCode(kind: SourceKind, name: NameFields, taken: ReadonlySet<string>): string {
+  const prefix = kind === 'sensor' ? 'cpt' : kind === 'estimate' ? 'est' : 'rel'
+  const base = codeFromName(name.en || name.fr || name.it).replace(/^x_/, '')
+  return uniqueCode(base ? `${prefix}_${base}`.slice(0, 48) : prefix, taken)
+}
+
+function profileParams(f: SourceForm): { weekday: number[]; weekend: number[] } {
+  return { weekday: cellWeights(f.weekday).values, weekend: cellWeights(f.weekend).values }
+}
+
+function estimateParams(f: SourceForm): Record<string, unknown> {
+  if (f.method === 'fixed_rate') {
+    const params: Record<string, unknown> = { quantity_per_hour: parseNonNegative(f.quantityPerHour) }
+    if (f.schedule.length > 0) {
+      params.schedule = f.schedule.map((r) => ({ days: [...r.days].sort((a, b) => a - b), from: parseIntegerIn(r.from, 0, 24), to: parseIntegerIn(r.to, 0, 24) }))
+    }
+    return params
+  }
+  if (f.method === 'flow_ratio') {
+    const params: Record<string, unknown> = { flow: f.ratioFlow, ratio: parseNonNegative(f.ratio) }
+    if (f.offsetPerHour.trim() !== '') params.offset_per_hour = parseNumber(f.offsetPerHour)
+    return params
+  }
+  if (f.method === 'nominal_power') {
+    const params: Record<string, unknown> = { power_per_hour: parseNonNegative(f.powerPerHour), running_flow: f.runningFlow }
+    if (f.runningThreshold.trim() !== '') params.running_threshold = parseNonNegative(f.runningThreshold)
+    if (f.loadPercent.trim() !== '') params.load = Math.round((parseNumber(f.loadPercent) ?? 100) * 1e4) / 1e6
+    if (f.idlePerHour.trim() !== '') params.idle_per_hour = parseNonNegative(f.idlePerHour)
+    return params
+  }
+  return { ...profileParams(f), ...(f.totalMode === 'anchor' ? { anchor: f.anchor } : { total_per_day: parseNonNegative(f.totalPerDay) }) }
+}
+
+/**
+ * Corps de POST / PUT. À n'appeler que si `validateForm` ne renvoie rien. `code` : seulement à la création.
+ * Les dates vides sont envoyées en `null` (une modification peut ainsi les effacer) ; le délai de bascule n'existe que pour un capteur ou une source manuelle.
+ */
+export function buildInput(f: SourceForm, code?: string): SourceInput {
+  const names = namePayload(f.name)
+  const body: SourceInput = {
+    ...(code ? { code } : {}),
+    kind: f.kind,
+    name: f.name.en.trim() || f.name.fr.trim() || f.name.it.trim() || null,
+    ...(names ? { names } : {}),
+    priority: parseIntegerIn(f.priority, 1, 9999) ?? 1,
+    status: f.kind === 'sensor' ? statusFromHardware(f.hardwareStatus) : f.status,
+    valid_from: f.validFrom.trim() || null,
+    valid_to: f.validTo.trim() || null,
+  }
+  if (f.kind !== 'estimate') body.stale_after_hours = parseIntegerIn(f.staleAfterHours, 0, MAX_STALE_HOURS) ?? DEFAULT_STALE_HOURS
+  // Toujours envoyé : un champ vidé remet la valeur par défaut (null) au lieu de laisser l'ancienne tolérance.
+  body.drift_tolerance_pct = parseTolerance(f.driftTolerance) ?? null
+  if (f.kind === 'sensor') {
+    body.sensor = { protocol: f.protocol.trim(), model: f.model.trim() || null, status: f.hardwareStatus }
+  } else if (f.kind === 'estimate') {
+    body.method = f.method
+    body.params = estimateParams(f)
+  } else {
+    body.params = f.distribute === 'profile' ? { distribute: 'profile', ...profileParams(f) } : { distribute: 'flat' }
+  }
+  return body
+}
+
+// ----------------------------------------------------------------------------- liste et ordre de priorité
+/** Les sources à afficher : par priorité (puis code), les sources retirées à la fin. */
+export function sortSources<T extends Pick<FlowSource, 'code' | 'priority' | 'status'>>(list: readonly T[]): T[] {
+  const retired = (s: T) => (s.status === 'retired' ? 1 : 0)
+  return [...list].sort((a, b) => retired(a) - retired(b) || a.priority - b.priority || a.code.localeCompare(b.code))
+}
+
+const movable = (s: Pick<FlowSource, 'status'>) => s.status === 'active' || s.status === 'planned'
+
+/** Codes réordonnables (actives et prévues), dans l'ordre affiché : c'est ce que PUT .../order attend, dans le nouvel ordre. */
+export function movableCodes(list: readonly Pick<FlowSource, 'code' | 'priority' | 'status'>[]): string[] {
+  return sortSources(list).filter(movable).map((s) => s.code)
+}
+
+/** Nouvel ordre après avoir monté (-1) ou descendu (+1) une source ; null si impossible (bord de la liste, source non déplaçable). */
+export function moveCode(codes: readonly string[], code: string, dir: -1 | 1): string[] | null {
+  const i = codes.indexOf(code)
+  const j = i + dir
+  if (i < 0 || j < 0 || j >= codes.length) return null
+  const out = [...codes]
+  ;[out[i], out[j]] = [out[j], out[i]]
+  return out
+}
+
+/** Priorité proposée pour une nouvelle source : après toutes les autres (sources retirées exclues). */
+export function nextPriority(list: readonly Pick<FlowSource, 'priority' | 'status'>[]): number {
+  return list.filter((s) => s.status !== 'retired').reduce((m, s) => Math.max(m, s.priority), 0) + 1
+}
+
+/** Retirer cette source laisse-t-il le flux sans aucune source en service ou prévue ? */
+export function isLastActive(list: readonly Pick<FlowSource, 'code' | 'status'>[], code: string): boolean {
+  return !list.some((s) => s.code !== code && movable(s))
+}
+
+// ----------------------------------------------------------------------------- états
+export type StateTone = 'good' | 'warn' | 'bad' | 'idle'
+
+/** Ton d'un état (la couleur n'est jamais seule : le libellé et l'icône l'accompagnent). */
+export const STATE_TONE: Record<SourceState, StateTone> = { ok: 'good', silent: 'warn', planned: 'idle', faulty: 'bad', retired: 'idle' }
+
+/** Part (0..1) des heures de référence de la période qui reviennent à cette source ; null si la période n'a aucune référence. */
+export function referenceShare(list: readonly Pick<FlowSource, 'code' | 'stats'>[], code: string): number | null {
+  const total = list.reduce((a, s) => a + (s.stats?.reference_hours ?? 0), 0)
+  const mine = list.find((s) => s.code === code)?.stats?.reference_hours ?? 0
+  return total > 0 ? mine / total : null
+}
+
+/** Répartition de la valeur de référence : les types qui comptent, dans l'ordre capteur, estimation, manuel. */
+export function shareParts(shares: FlowSourcesResponse['reference_shares']): { kind: SourceKind; share: number }[] {
+  return KINDS.map((kind) => ({ kind, share: shares?.[kind] ?? 0 })).filter((p) => p.share > 0.0005)
+}
+
+/**
+ * Écart moyen à la référence, avec signe explicite : « +3,2 % », « −1,5 % », « 0 % ». `gap_pct` est déjà en POURCENT (convention de l'API : `*_pct`).
+ * null = rien à comparer (c'est la référence elle-même, ou aucune heure commune).
+ */
+export function fmtGap(gapPct: number | null | undefined): string | null {
+  if (gapPct === null || gapPct === undefined || !Number.isFinite(gapPct)) return null
+  const rounded = Math.round(gapPct * 10) / 10
+  if (rounded === 0) return '0 %'
+  const body = new Intl.NumberFormat(getLocale(), { maximumFractionDigits: 1, useGrouping: 'always' }).format(Math.abs(rounded))
+  return `${rounded > 0 ? '+' : '−'}${body} %`
+}
+
+// ----------------------------------------------------------------------------- événements
+export interface FallbackAlert {
+  id: number
+  sourceCode: string
+  sourceName: string
+  sourceKind: SourceKind | null
+  since: string
+  toCode: string | null
+  toName: string | null
+}
+
+/** Bascules automatiques EN COURS (événement `fallback` sans fin) : « le capteur X ne fournit plus de valeur depuis... ». */
+export function openFallbacks(events: readonly SourceEvent[], sources: readonly Pick<FlowSource, 'code' | 'name' | 'kind'>[]): FallbackAlert[] {
+  const byCode = new Map(sources.map((s) => [s.code, s]))
+  return events
+    .filter((e) => e.kind === 'fallback' && e.ended_at === null)
+    .sort((a, b) => Date.parse(a.started_at) - Date.parse(b.started_at) || a.id - b.id)
+    .map((e) => {
+      const src = byCode.get(e.source_code)
+      const to = e.fallback_to ? byCode.get(e.fallback_to) : undefined
+      return {
+        id: e.id, sourceCode: e.source_code, sourceName: src?.name || e.source_name || e.source_code, sourceKind: src?.kind ?? null, since: e.started_at,
+        toCode: e.fallback_to, toName: e.fallback_to ? (to?.name || e.fallback_to) : null,
+      }
+    })
+}
+
+export interface DriftAlert {
+  id: number
+  sourceCode: string
+  sourceName: string
+  againstCode: string | null
+  againstName: string
+  /** Écart signé en % (source - comparaison) ; null si le serveur ne l'a pas donné. */
+  gapPct: number | null
+  tolerancePct: number | null
+  since: string
+}
+
+/** Dérives EN COURS (événement `drift` sans fin) : « écart de 22 % entre A et B depuis le... ». Le libellé reste neutre : on ne dit pas laquelle des deux sources se trompe. */
+export function openDrifts(events: readonly SourceEvent[], sources: readonly Pick<FlowSource, 'code' | 'name'>[]): DriftAlert[] {
+  const byCode = new Map(sources.map((s) => [s.code, s]))
+  const nameOf = (code: string | null, fallback: string | null): string => (code ? (byCode.get(code)?.name || fallback || code) : (fallback ?? ''))
+  return events
+    .filter((e) => e.kind === 'drift' && e.ended_at === null)
+    .sort((a, b) => Date.parse(a.started_at) - Date.parse(b.started_at) || a.id - b.id)
+    .map((e) => ({
+      id: e.id, sourceCode: e.source_code, sourceName: nameOf(e.source_code, e.source_name), againstCode: e.against ?? null, againstName: nameOf(e.against ?? null, null),
+      gapPct: e.gap_pct ?? null, tolerancePct: e.tolerance_pct ?? null, since: e.started_at,
+    }))
+}
+
+/** Écart sans signe pour une phrase neutre (« 22,4 % ») ; null si absent. */
+export function fmtGapAbs(gapPct: number | null | undefined): string | null {
+  if (gapPct === null || gapPct === undefined || !Number.isFinite(gapPct)) return null
+  return `${new Intl.NumberFormat(getLocale(), { maximumFractionDigits: 1, useGrouping: 'always' }).format(Math.abs(Math.round(gapPct * 10) / 10))} %`
+}
+
+/** Tolérance effective d'une source : la sienne, sinon la valeur par défaut ; `off` quand le contrôle est désactivé (0). */
+export function effectiveTolerance(s: Pick<FlowSource, 'drift_tolerance_pct'>): { pct: number; custom: boolean; off: boolean } {
+  const v = s.drift_tolerance_pct
+  if (v === null || v === undefined) return { pct: DEFAULT_DRIFT_TOLERANCE, custom: false, off: false }
+  return { pct: v, custom: true, off: v === 0 }
+}
+
+// ----------------------------------------------------------------------------- période et choix de flux
+/** Les `days` derniers jours locaux, aujourd'hui compris (`to` exclu : demain). */
+export function defaultPeriod(now: number, timezone: string, days = PERIOD_DAYS): { from: string; to: string } {
+  const today = localDate(now, timezone)
+  return { from: addDays(today, -(days - 1)), to: addDays(today, 1) }
+}
+
+export interface FlowChoice { code: string; label: string; unit: string }
+
+/** Flux proposés pour « l'autre flux » d'une estimation : « Ressource : Origine → Destination », sans le flux courant. */
+export function flowChoices(graph: Pick<GraphResponse, 'edges' | 'nodes' | 'resources'> | null | undefined, exclude: string): FlowChoice[] {
+  if (!graph) return []
+  const nodes = new Map(graph.nodes.map((n) => [n.code, n.name]))
+  const resources = new Map(graph.resources.map((r) => [r.code, r]))
+  return graph.edges
+    .filter((e) => e.code !== exclude)
+    .map((e) => {
+      const r = resources.get(e.resource)
+      return { code: e.code, unit: r?.unit ?? '', label: `${r?.name ?? e.resource} : ${nodes.get(e.from_entity) ?? e.from_entity} → ${nodes.get(e.to_entity) ?? e.to_entity}` }
+    })
+    .sort((a, b) => a.label.localeCompare(b.label))
+}
+
+// ----------------------------------------------------------------------------- relevés d'index
+/** Du plus récent au plus ancien. */
+export function sortReadings(list: readonly SourceReading[]): SourceReading[] {
+  return [...list].sort((a, b) => Date.parse(b.ts) - Date.parse(a.ts) || b.id - a.id)
+}
+
+/** Identifiants des relevés dont l'index est PLUS BAS que celui du relevé précédent (remise à zéro du compteur : l'intervalle est ignoré). */
+export function resetReadingIds(list: readonly SourceReading[]): Set<number> {
+  const asc = [...list].sort((a, b) => Date.parse(a.ts) - Date.parse(b.ts) || a.id - b.id)
+  const out = new Set<number>()
+  for (let i = 1; i < asc.length; i++) if (asc[i].index_value < asc[i - 1].index_value) out.add(asc[i].id)
+  return out
+}
+
+/** Le relevé à ajouter casserait-il la suite croissante des index (plus bas que le précédent, ou plus haut que le suivant) ? */
+export function readingDrops(list: readonly SourceReading[], ts: number, index: number): boolean {
+  const before = list.filter((r) => Date.parse(r.ts) < ts).sort((a, b) => Date.parse(b.ts) - Date.parse(a.ts))[0]
+  const after = list.filter((r) => Date.parse(r.ts) > ts).sort((a, b) => Date.parse(a.ts) - Date.parse(b.ts))[0]
+  return (before !== undefined && index < before.index_value) || (after !== undefined && index > after.index_value)
+}
+
+/** « AAAA-MM-JJTHH:mm » (champ datetime-local) pour un instant, en heure LOCALE de l'usine. */
+export function toLocalInput(epoch: number, timezone: string): string {
+  const p = zonedParts(epoch, timezone)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${p.y}-${pad(p.m)}-${pad(p.d)}T${pad(p.h)}:${pad(p.min)}`
+}
+
+/** Champ datetime-local (heure de l'usine) -> instant en ms ; null si illisible. */
+export function fromLocalInput(text: string, timezone: string): number | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(text.trim())
+  if (!m) return null
+  const [y, mo, d, h, min] = m.slice(1).map(Number)
+  if (mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || min > 59) return null
+  const epoch = zonedToEpoch({ y, m: mo, d, h, min }, timezone)
+  const back = zonedParts(epoch, timezone)
+  return back.d === d && back.m === mo ? epoch : null
+}
+
+export type ReadingProblem = 'when_invalid' | 'when_future' | 'index_invalid'
+export interface ReadingForm { when: string; index: string }
+
+export function readingProblems(f: ReadingForm, now: number, timezone: string): Partial<Record<'when' | 'index', ReadingProblem>> {
+  const out: Partial<Record<'when' | 'index', ReadingProblem>> = {}
+  const at = fromLocalInput(f.when, timezone)
+  if (at === null) out.when = 'when_invalid'
+  else if (at > now + 60_000) out.when = 'when_future'
+  if (parseNonNegative(f.index) === null) out.index = 'index_invalid'
+  return out
+}
+
+/** Corps de POST /sources/{code}/readings ; null si le formulaire est invalide. */
+export function readingBody(f: ReadingForm, timezone: string): { ts: string; index_value: number } | null {
+  const at = fromLocalInput(f.when, timezone)
+  const index = parseNonNegative(f.index)
+  return at === null || index === null ? null : { ts: toApiTime(at), index_value: index }
+}
+
+// ----------------------------------------------------------------------------- comparaison des séries
+export interface ComparisonSeries { code: string; name: string; isReference: boolean; values: (number | null)[] }
+export interface Comparison { times: string[]; series: ComparisonSeries[] }
+
+/**
+ * Référence et sources sur un même axe : l'union des instants, dans l'ordre. Un instant sans valeur est un TROU (null), jamais zéro.
+ * Une source sans aucune valeur n'est pas dessinée.
+ */
+export function buildComparison(data: FlowSourcesSeriesResponse, nameOf: (code: string) => string, referenceName: string): Comparison {
+  const stamp = (t: string) => Date.parse(t)
+  // Un même instant peut arriver écrit de deux façons (+01:00 ou Z) : on le garde une seule fois.
+  const byInstant = new Map<number, string>()
+  for (const p of [...data.reference, ...data.sources.flatMap((s) => s.points)]) if (!byInstant.has(stamp(p.t))) byInstant.set(stamp(p.t), p.t)
+  const times = [...byInstant.entries()].sort((a, b) => a[0] - b[0]).map(([, t]) => t)
+  const line = (points: { t: string; v: number | null }[]): (number | null)[] => {
+    const byTime = new Map(points.map((p) => [stamp(p.t), p.v]))
+    return times.map((t) => byTime.get(stamp(t)) ?? null)
+  }
+  const series: ComparisonSeries[] = [{ code: '', name: referenceName, isReference: true, values: line(data.reference) }]
+  for (const s of data.sources) {
+    const values = line(s.points)
+    if (values.some((v) => v !== null)) series.push({ code: s.code, name: nameOf(s.code), isReference: false, values })
+  }
+  return { times, series }
+}
+
+/** Y a-t-il de quoi comparer : au moins deux lignes avec des valeurs (la référence et une source, ou deux sources) ? */
+export function hasComparison(c: Comparison): boolean {
+  return c.series.filter((s) => s.values.some((v) => v !== null)).length >= 2
+}
+
+// ----------------------------------------------------------------------------- invalidations
+/** Première clé des requêtes que change une écriture de sources ou de relevés : valeurs de référence, graphe, séries, coûts, couverture, qualité. */
+const AFFECTED_HEADS = new Set([
+  'sources', 'flows', 'graph', 'series', 'entity-series', 'entity-flows', 'balance', 'bill', 'costs', 'coverage', 'quality', 'data-quality', 'consistency',
+])
+
+export function isAffectedKey(queryKey: readonly unknown[]): boolean {
+  return typeof queryKey[0] === 'string' && AFFECTED_HEADS.has(queryKey[0])
+}
+
+/** Pour les noms de séries : nom affiché d'une source, à défaut son code. */
+export const sourceLabel = (s: Pick<FlowSource, 'code' | 'name'>): string => s.name || s.code
+
+/** Un jour de la semaine (1 à 7) écrit dans la liste, trié et sans doublon. */
+export function toggleDay(days: readonly number[], day: number): number[] {
+  return days.includes(day) ? days.filter((d) => d !== day) : [...days, day].sort((a, b) => a - b)
+}

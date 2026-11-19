@@ -197,6 +197,16 @@ def test_missing_or_broken_files_give_a_clear_error(tmp_path):
         prepare_settings(config, sim, days=-1)
 
 
+def test_a_broken_sensor_section_of_the_simulation_file_is_refused_before_the_first_hour(tmp_path):
+    """Pannes et bruit des capteurs simulés (sources de valeur) : une erreur du fichier se voit au démarrage, pas à la première heure écrite."""
+    config, sim = default_config_paths()
+    broken = tmp_path / "sim.yaml"
+    broken.write_text(sim.read_text(encoding="utf-8").replace("bias: 0.004\n    noise: 0.003", "bias: 0.004\n    noise: -1", 1), encoding="utf-8")
+    with pytest.raises(LiveUnavailable) as exc:
+        prepare_settings(config, broken)
+    assert "sensors.cpt_reseau" in str(exc.value)
+
+
 def test_simulation_that_does_not_match_the_factory_is_refused(monkeypatch):
     config, sim = default_config_paths()
     real = read_config(config)
@@ -217,7 +227,8 @@ def test_settings_from_env_can_switch_the_simulation_off_or_degrade_gracefully(t
 
 def sim_flows(cfg):
     """Flux qui ont un modèle de simulation : tous sauf la livraison de mazout, déduite du niveau de la citerne (storage.py)."""
-    return [f for f in cfg["flows"] if f["to"] != "citerne_mazout"]
+    deliveries = {("fournisseur_mazout", "citerne_mazout"), ("fournisseur_pse", "silo_pse_brut"), ("fournisseur_sel", "stock_sel")}
+    return [f for f in cfg["flows"] if (f["from"], f["to"]) not in deliveries]
 
 
 # --------------------------------------------------------------------- DÉTERMINISME : heure par heure = lot

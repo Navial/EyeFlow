@@ -1,4 +1,4 @@
-"""Citerne de mazout : niveau relevé, détection des pleins, prix (coût moyen pondéré) et cohérence niveau / débit.
+"""Stocks livrés (citerne de mazout, silo de billes brutes) : niveau relevé, détection des pleins, prix (coût moyen pondéré) et cohérence niveau / débit.
 
 La partie « pure » (simulation du niveau) ne demande pas de base ; le reste utilise TEST_DATABASE_URL (la base est vidée,
 son nom doit finir par `_test`, comme dans test_api.py).
@@ -23,6 +23,8 @@ UTC = dt.timezone.utc
 TZ = ZoneInfo("Europe/Brussels")
 HOUR = dt.timedelta(hours=1)
 TANK = "citerne_mazout"
+SILO = "silo_pse_brut"                  # second stock livré (autre ressource : kg de polystyrène)
+INTERNAL_SILO = "silo_pse"              # rempli par le prémousseur : jamais de plein
 START = dt.datetime(2026, 9, 1, tzinfo=TZ).astimezone(UTC)           # mardi 1er septembre, minuit local
 
 
@@ -117,16 +119,24 @@ def conn(cfg, sim):
         yield c
 
 
-def fill(conn, cfg, sim, days, start=START):
+def fill(conn, cfg, sim, days, start=START, stock=TANK):
     ts, series = generate(cfg, sim, start, start + dt.timedelta(days=days))
     write_measurements(conn, ts, series)
     with conn.transaction():
-        return advance_tanks(conn, cfg, sim)[TANK]
+        return advance_tanks(conn, cfg, sim)[stock]
 
 
-def refills(conn):
+def refills(conn, stock=TANK):
     return conn.execute("""SELECT refill_id, ts, quantity, hours, level_before, status, unit_price::float, origin
-                           FROM storage_refill ORDER BY ts""").fetchall()
+                           FROM storage_refill WHERE entity_code = %s ORDER BY ts""", (stock,)).fetchall()
+
+
+def all_pending(conn):
+    """Tous les pleins de tous les stocks à chiffrer, tarifs dérivés effacés (les tests chiffrent ensuite à la main)."""
+    conn.execute("UPDATE storage_refill SET status = 'pending', unit_price = NULL")
+    with conn.transaction():
+        for stock, resource in ((TANK, "mazout"), (SILO, "polystyrene")):
+            storage.rebuild_fill_tariffs(conn, stock, resource)
 
 
 @needs_db
@@ -151,13 +161,13 @@ def test_readings_and_refills_are_produced_then_the_oldest_are_priced_as_history
 @needs_db
 def test_running_again_or_in_two_steps_gives_exactly_the_same_readings(conn, cfg, sim):
     fill(conn, cfg, sim, 30)
-    whole = conn.execute("SELECT ts, level FROM storage_reading ORDER BY ts").fetchall()
+    whole = conn.execute("SELECT ts, level FROM storage_reading WHERE entity_code = %s ORDER BY ts", (TANK,)).fetchall()
     whole_refills = [(r[1], round(r[2], 3)) for r in refills(conn)]
     conn.execute("TRUNCATE storage_refill, storage_reading, measurement RESTART IDENTITY")
     fill(conn, cfg, sim, 12)                                                      # 12 premiers jours...
     fill(conn, cfg, sim, 30)                                                      # ...puis la suite (reprise après le dernier relevé)
     assert [(ts, pytest.approx(lv, abs=0.01)) for ts, lv in whole] == conn.execute(
-        "SELECT ts, level FROM storage_reading ORDER BY ts").fetchall()
+        "SELECT ts, level FROM storage_reading WHERE entity_code = %s ORDER BY ts", (TANK,)).fetchall()
     assert [(r[1], round(r[2], 3)) for r in refills(conn)] == whole_refills
     with conn.transaction():
         again = advance_tanks(conn, cfg, sim)[TANK]                               # rien de neuf : rien n'est écrit
@@ -167,9 +177,7 @@ def test_running_again_or_in_two_steps_gives_exactly_the_same_readings(conn, cfg
 @needs_db
 def test_pricing_a_refill_derives_the_weighted_average_price_of_the_stock(conn, cfg, sim):
     fill(conn, cfg, sim, 25)                                                      # aucun historique (< 14 jours de recul impossible)
-    conn.execute("UPDATE storage_refill SET status = 'pending', unit_price = NULL")  # tout à chiffrer, à la main
-    with conn.transaction():
-        storage.rebuild_fill_tariffs(conn, TANK, "mazout")
+    all_pending(conn)                                                             # tout à chiffrer, à la main
     assert conn.execute("SELECT count(*) FROM tariff WHERE code LIKE 'plein\\_%' OR code LIKE 'achat\\_%'").fetchone()[0] == 0
     rows = refills(conn)
     first, second = rows[0], rows[1]
@@ -206,7 +214,7 @@ def test_pricing_a_refill_derives_the_weighted_average_price_of_the_stock(conn, 
 @needs_db
 def test_an_unpriced_refill_has_no_tariff_and_does_not_move_the_average(conn, cfg, sim):
     fill(conn, cfg, sim, 25)
-    conn.execute("UPDATE storage_refill SET status = 'pending', unit_price = NULL")
+    all_pending(conn)
     rows = refills(conn)
     with conn.transaction():
         storage.price_refill(conn, rows[1][0], 0.70)                              # le 2e est chiffré, pas le 1er
@@ -224,7 +232,7 @@ def test_an_unpriced_refill_has_no_tariff_and_does_not_move_the_average(conn, cf
 @needs_db
 def test_dismissing_a_refill_removes_its_delivery_and_its_tariffs_and_it_is_never_asked_again(conn, cfg, sim):
     fill(conn, cfg, sim, 25)
-    conn.execute("UPDATE storage_refill SET status = 'pending', unit_price = NULL")
+    all_pending(conn)
     target = refills(conn)[0]
     with conn.transaction():
         storage.price_refill(conn, target[0], 0.9)
@@ -289,7 +297,7 @@ def test_the_consistency_check_accepts_the_small_meter_bias_and_raises_an_alert_
     fill(conn, cfg, sim, 30)
     end = START + dt.timedelta(days=30)
     ok = storage.consistency(conn, TANK, "mazout", START, end, TZ)
-    assert ok["status"] == "ok" and 0.5 < ok["difference_pct"] < 3.0              # le débitmètre lit 1,5 % trop bas dans la simulation
+    assert ok["status"] == "warning" and 3.0 < ok["difference_pct"] <= 8.0        # le débitmètre de la démo lit 6 % trop bas (cas d'usage « écart niveau/débitmètre », NOTES_K.md)
     assert ok["flow_out"] > 5000 and ok["hours"] > 600
     assert ok["difference"] == pytest.approx(ok["level_drop"] - ok["flow_out"])
     assert sum(d["flow_out"] for d in ok["days"]) == pytest.approx(ok["flow_out"])
@@ -308,3 +316,93 @@ def test_a_tank_with_no_simulation_model_or_no_delivery_flow_is_left_alone(conn,
     with conn.transaction():
         assert advance_tanks(conn, cfg, no_model) == {}
     assert conn.execute("SELECT count(*) FROM storage_reading").fetchone()[0] == 0
+
+
+# =============================================================================== tout stock livré, quelle que soit la ressource
+@needs_db
+def test_every_delivered_stock_gets_its_refills_whatever_the_resource_and_the_internal_silo_gets_none(conn, cfg, sim):
+    assert {(s["entity"], s["resource"]) for s in storage.tracked_stocks(conn)} == set()          # pas encore de relevé
+    ts, series = generate(cfg, sim, START, START + dt.timedelta(days=40))
+    write_measurements(conn, ts, series)
+    with conn.transaction():
+        report = advance_tanks(conn, cfg, sim)
+    assert set(report) == {TANK, SILO, "stock_sel"}                                               # silo_pse (interne) n'a pas de modèle de livraison ; stock_sel : opérateur (livraisons + jauge)
+    assert {(s["entity"], s["resource"]) for s in storage.tracked_stocks(conn)} == {(TANK, "mazout"), (SILO, "polystyrene")}
+    rows = refills(conn, SILO)
+    assert len(rows) >= 2 and all(r[7] == "simulated" and 0 < r[2] <= 12000 for r in rows)       # kg, pas des litres
+    assert conn.execute("SELECT count(*) FROM storage_refill WHERE entity_code = %s", (INTERNAL_SILO,)).fetchone()[0] == 0
+    assert conn.execute("SELECT count(*) FROM storage_reading WHERE entity_code = %s", (INTERNAL_SILO,)).fetchone()[0] == 0
+    # chaque stock a ses propres tarifs dérivés, dans sa propre ressource
+    stock_tariffs = {(r[0], r[1]) for r in conn.execute("SELECT entity_code, resource_code FROM tariff WHERE origin = 'delivery' AND entity_code IS NOT NULL")}
+    assert stock_tariffs == {(TANK, "mazout"), (SILO, "polystyrene"), ("stock_sel", "sel")}
+    flow_tariffs = {r[0] for r in conn.execute("""SELECT f.to_entity FROM tariff t JOIN flow f USING (flow_id) WHERE t.origin = 'delivery'""")}
+    assert flow_tariffs == {TANK, SILO, "stock_sel"}
+    # le plein du silo devient la mesure de son flux de livraison (fournisseur → silo), et seulement la sienne
+    delivered = conn.execute("""SELECT count(*), sum(m.quantity) FROM measurement m JOIN flow f USING (flow_id)
+                                WHERE f.to_entity = %s AND f.resource_code = 'polystyrene' AND m.origin = 'computed'""", (SILO,)).fetchone()
+    assert delivered[0] == len(rows) and delivered[1] == pytest.approx(sum(r[2] for r in rows))
+    # un plein du silo se chiffre comme celui de la citerne (en €/kg)
+    pending = [r for r in rows if r[5] == "pending"]
+    assert pending
+    with conn.transaction():
+        out = storage.price_refill(conn, pending[0][0], 1.72)
+    assert out["status"] == "priced" and float(out["unit_price"]) == pytest.approx(1.72)
+
+
+@needs_db
+def test_a_stock_filled_by_another_equipment_never_records_a_refill_even_if_its_inflow_is_marked_computed(conn, cfg, sim):
+    """Le cas du silo de stockage : son niveau monte parce que le prémousseur produit, pas parce qu'un camion livre."""
+    ts, series = generate(cfg, sim, START, START + dt.timedelta(days=3))
+    write_measurements(conn, ts, series)
+    assert storage.refill_flow_id(conn, INTERNAL_SILO, "polystyrene_preexpanse") is None
+    rise = [(INTERNAL_SILO, "polystyrene_preexpanse", t, 1000.0 + (2000.0 if i >= 10 else 0.0)) for i, t in enumerate(ts)]
+    conn.cursor().executemany("INSERT INTO storage_reading (entity_code, resource_code, ts, level, origin) VALUES (%s, %s, %s, %s, 'sensor')", rise)
+    with conn.transaction():
+        assert storage.detect_refills(conn, INTERNAL_SILO, "polystyrene_preexpanse") == []           # forte hausse, mais pas de livraison possible
+    conn.execute("UPDATE flow SET measurement_mode = 'computed' WHERE to_entity = %s AND from_entity = 'premousseur'", (INTERNAL_SILO,))
+    assert storage.refill_flow_id(conn, INTERNAL_SILO, "polystyrene_preexpanse") is None            # déduit du niveau, mais vient d'un équipement interne
+    with conn.transaction():
+        assert storage.detect_refills(conn, INTERNAL_SILO, "polystyrene_preexpanse") == []
+    assert conn.execute("SELECT count(*) FROM storage_refill").fetchone()[0] == 0
+    assert INTERNAL_SILO not in {s["entity"] for s in storage.tracked_stocks(conn)}
+    # contrôle positif : la même hausse sur le silo livré par le fournisseur (zone frontière) est bien un plein
+    conn.execute("DELETE FROM storage_reading")
+    out = {r[0]: float(r[1]) for r in conn.execute("""SELECT m.ts, m.quantity FROM measurement m JOIN flow f USING (flow_id)
+                                               WHERE f.from_entity = %s""", (SILO,))}
+    level, rows = 9000.0, []
+    for i, t in enumerate(ts):
+        level += (3000.0 if i == 10 else 0.0) - out.get(t, 0.0)
+        rows.append((SILO, "polystyrene", t, level))
+    conn.cursor().executemany("INSERT INTO storage_reading (entity_code, resource_code, ts, level, origin) VALUES (%s, %s, %s, %s, 'sensor')", rows)
+    with conn.transaction():
+        assert len(storage.detect_refills(conn, SILO, "polystyrene")) == 1
+
+
+@needs_db
+def test_a_stock_with_a_delivery_and_an_internal_inflow_only_records_the_excess_as_a_refill(conn, cfg, sim):
+    ts, series = generate(cfg, sim, START, START + dt.timedelta(days=2))
+    write_measurements(conn, ts, series)
+    flow_id = conn.execute("""INSERT INTO flow (code, from_entity, to_entity, resource_code, name, measurement_mode, usage)
+                              VALUES ('retour_billes', 'premousseur', %s, 'polystyrene', 'Billes recyclées', 'measured', 'consumption')
+                              RETURNING flow_id""", (SILO,)).fetchone()[0]
+    conn.cursor().executemany("INSERT INTO measurement (ts, flow_id, quantity, origin) VALUES (%s, %s, 500, 'sensor')", [(t, flow_id) for t in ts])
+    out = {r[0]: float(r[1]) for r in conn.execute("""SELECT m.ts, m.quantity FROM measurement m JOIN flow f USING (flow_id)
+                                               WHERE f.from_entity = %s""", (SILO,))}
+    level, rows = 7000.0, []
+    for i, t in enumerate(ts):
+        level += 500.0 - out.get(t, 0.0) + (3500.0 if i == 12 else 0.0)                          # 500 kg/h de retour interne en continu + un camion
+        rows.append((SILO, "polystyrene", t, level))
+    conn.cursor().executemany("INSERT INTO storage_reading (entity_code, resource_code, ts, level, origin) VALUES (%s, %s, %s, %s, 'sensor')", rows)
+    with conn.transaction():
+        created = storage.detect_refills(conn, SILO, "polystyrene")
+    assert len(created) == 1                                                                      # le retour interne seul (4 % de la capacité) n'en fait pas un
+    got = refills(conn, SILO)[0]
+    assert got[1] == ts[12] and got[2] == pytest.approx(3500.0)                                   # seul l'excédent compte, pas les 500 kg/h
+
+
+@needs_db
+def test_the_consistency_check_works_for_the_second_resource(conn, cfg, sim):
+    fill(conn, cfg, sim, 20)
+    end = START + dt.timedelta(days=20)
+    res = storage.consistency(conn, SILO, "polystyrene", START, end, TZ)
+    assert res["status"] in ("ok", "warning", "alert") and res["flow_out"] > 1000 and res["hours"] > 300

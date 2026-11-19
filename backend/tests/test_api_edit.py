@@ -65,7 +65,7 @@ def test_editing_is_announced(setup):
     client, _ = setup
     assert call(client, "GET", "/site")["editing"] == {"enabled": True}
     model = call(client, "GET", "/config/editable")
-    assert model["enabled"] and model["file"] == "usine.yaml" and len(model["entities"]) == 21 and len(model["flows"]) == 34
+    assert model["enabled"] and model["file"] == "usine.yaml" and len(model["entities"]) == 24 and len(model["flows"]) == 37
     assert any(f["code"] == "injection_pv" for f in model["flows"])
 
 

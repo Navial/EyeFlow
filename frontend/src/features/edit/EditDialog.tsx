@@ -21,10 +21,9 @@ const TITLE: Record<EditTarget['type'], [TKey, TKey]> = {
   resource: ['edit.title.newResource', 'edit.title.editResource'],
   zone: ['edit.title.newZone', 'edit.title.editZone'],
   entity: ['edit.title.newEntity', 'edit.title.editEntity'],
-  flow: ['edit.title.newFlow', 'edit.title.newFlow'],     // un flux se crée ici ; il se modifie depuis la fiche de son équipement
 }
 
-const USAGE_OPTIONS: { value: FlowUsage; label: TKey; hint: TKey }[] = [
+export const USAGE_OPTIONS: { value: FlowUsage; label: TKey; hint: TKey }[] = [
   { value: 'consumption', label: 'edit.usage.consumption', hint: 'edit.usage.consumption.hint' },
   { value: 'transit', label: 'edit.usage.transit', hint: 'edit.usage.transit.hint' },
   { value: 'storage', label: 'edit.usage.storage', hint: 'edit.usage.storage.hint' },
@@ -66,7 +65,7 @@ export function EditDialog({ target, onClose, onSaved }: Props) {
     )
   } else {
     const props = { model: q.data, code: target.code, onCancel: onClose, onSaved }
-    body = target.type === 'resource' ? <ResourceForm {...props} /> : target.type === 'zone' ? <ZoneForm {...props} /> : target.type === 'flow' ? <FlowForm {...props} /> : <EntityForm {...props} />
+    body = target.type === 'resource' ? <ResourceForm {...props} /> : target.type === 'zone' ? <ZoneForm {...props} /> : <EntityForm {...props} />
   }
 
   return (
@@ -87,7 +86,8 @@ export function EditDialog({ target, onClose, onSaved }: Props) {
 
 interface FormProps { model: EditableModel; code: string | null; onCancel: () => void; onSaved: (n: Notice) => void }
 
-function Field({ label, hint, children, wide }: { label: string; hint?: ReactNode; children: ReactNode; wide?: boolean }) {
+/** Champ étiqueté des formulaires d'édition (réutilisé par la fiche d'un flux, page « Flux »). */
+export function Field({ label, hint, children, wide }: { label: string; hint?: ReactNode; children: ReactNode; wide?: boolean }) {
   return (
     <label className={`ffield${wide ? ' is-wide' : ''}`}>
       <span className="ffield-label">{label}</span>
@@ -154,7 +154,7 @@ function useSubmit(kind: SaveKind, code: string | null, onSaved: (n: Notice) => 
   const submit = (newCode: string, body: Record<string, unknown>, what: string, problems: string[] = [], after?: (savedCode: string) => Promise<unknown>) => {
     setLocal(problems)
     if (problems.length) return
-    save.mutate({ kind, code, body: code || kind === 'flows' ? body : { code: newCode, ...body } }, {
+    save.mutate({ kind, code, body: code ? body : { code: newCode, ...body } }, {
       onSuccess: async (r: SaveResult) => {
         const lines = [...r.warnings]
         if (r.deactivated.flows.length) lines.unshift(t('edit.saved.deactivated', { codes: r.deactivated.flows.join(', ') }))
@@ -343,76 +343,6 @@ function ZoneForm({ model, code, onCancel, onSaved }: FormProps) {
   )
 }
 
-/* ------------------------------------------------------------------ flux seul */
-
-/** Création d'un flux entre deux équipements existants (sans passer par la fiche d'un équipement). */
-function FlowForm({ model, onCancel, onSaved }: FormProps) {
-  const t = useT()
-  const { lang } = useLang()
-  const s = useSubmit('flows', null, onSaved)
-  const [source, setSource] = useState('')
-  const [target, setTarget] = useState('')
-  const [resource, setResource] = useState(model.resources[0]?.code ?? '')
-  const [loss, setLoss] = useState(false)
-  const [usage, setUsage] = useState<FlowUsage>('consumption')
-  const [max, setMax] = useState('')
-  const [description, setDescription] = useState('')
-  const entities = useMemo(() => model.entities.map((e) => ({ code: e.code, name: displayName(e.name, lang, e.code) }))
-    .sort((a, b) => a.name.localeCompare(b.name, lang)), [model, lang])
-  const resourceName = (code: string) => displayName(model.resources.find((r) => r.code === code)?.name ?? code, lang, code)
-  const unit = model.resources.find((r) => r.code === resource)?.unit ?? ''
-
-  const onSubmit = (e: FormEvent) => {
-    e.preventDefault()
-    const problems: string[] = []
-    if (!source || !target || !resource) problems.push(t('edit.problem.flowEnds'))
-    else if (source === target) problems.push(t('edit.problem.flowSame'))
-    const maxValue = parseQuantity(max)
-    if (!loss && max.trim() !== '' && !(maxValue > 0)) problems.push(t('edit.problem.max'))
-    s.submit('', {
-      from_entity: source, to_entity: target, resource, loss,
-      ...(!loss && usage !== 'consumption' ? { usage } : {}), ...(!loss && usage !== 'transit' && maxValue > 0 ? { max: maxValue } : {}),
-      ...(orNull(description) ? { description: orNull(description) } : {}),
-    }, `${resourceName(resource)}: ${entities.find((x) => x.code === source)?.name ?? source} → ${entities.find((x) => x.code === target)?.name ?? target}`, problems)
-  }
-
-  const picker = (value: string, set: (v: string) => void, label: TKey) => (
-    <Field label={t(label)}>
-      <select value={value} onChange={(e) => set(e.target.value)}>
-        <option value="">{t('edit.flowChoose')}</option>
-        {entities.map((x) => <option key={x.code} value={x.code}>{x.name}</option>)}
-      </select>
-    </Field>
-  )
-  return (
-    <form className="modal-form" onSubmit={onSubmit}>
-      <div className="modal-body form-grid">
-        <Field label={t('edit.flowResource')}>
-          <select value={resource} onChange={(e) => setResource(e.target.value)}>
-            {model.resources.map((r) => <option key={r.code} value={r.code}>{resourceName(r.code)}</option>)}
-          </select>
-        </Field>
-        <div className="ffield">
-          <span className="ffield-label">{t('edit.flowKind')}</span>
-          <LossCheck checked={loss} onChange={setLoss} />
-          {loss && <span className="ffield-hint">{t('edit.flowLossHint')}</span>}
-        </div>
-        {picker(source, setSource, 'edit.flowFromField')}
-        {picker(target, setTarget, 'edit.flowToField')}
-        {!loss && (
-          <div className="ffield is-wide">
-            <span className="ffield-label">{t('edit.flowUsageField')}</span>
-            <UsageControls usage={usage} max={max} unit={unit} onUsage={setUsage} onMax={setMax} />
-            <span className="ffield-hint">{t('edit.flowUsageHint')}</span>
-          </div>
-        )}
-        <Field label={t('edit.description')} wide><input type="text" value={description} onChange={(e) => setDescription(e.target.value)} /></Field>
-      </div>
-      <Footer s={s} onCancel={onCancel} />
-    </form>
-  )
-}
-
 /* ------------------------------------------------------------------ entité (machine, source...) et ses flux */
 
 interface NewFlow { id: number; direction: 'in' | 'out'; resource: string; other: string; loss: boolean; usage: FlowUsage; max: string }
@@ -431,7 +361,7 @@ function lineSummary(t: (k: TKey, v?: Record<string, string | number>) => string
 }
 
 /** Usage d'une ligne Input (consommation par défaut, transit, stockage) et son maximum : par heure, ou capacité du stock. */
-function UsageControls({ usage, max, unit, onUsage, onMax }: {
+export function UsageControls({ usage, max, unit, onUsage, onMax }: {
   usage: FlowUsage; max: string; unit: string; onUsage: (u: FlowUsage) => void; onMax: (m: string) => void
 }) {
   const t = useT()
@@ -452,7 +382,7 @@ function UsageControls({ usage, max, unit, onUsage, onMax }: {
 }
 
 /** Case « Perte » d'une sortie : ce qui sort sans être utilisé (chaleur perdue, rejets). */
-function LossCheck({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) {
+export function LossCheck({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) {
   const t = useT()
   return (
     <label className="fe-loss" title={t('edit.flowLossHint')}>

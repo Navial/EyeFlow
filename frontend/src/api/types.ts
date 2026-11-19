@@ -42,6 +42,8 @@ export interface SiteInfo {
     end_exclusive: string | null
     rows: number
     current_hour: string | null
+    /** Au moins une mesure simulée en base (démo) : l'écran le dit (absent d'une ancienne API). */
+    simulated?: boolean
   } | null
   /** État de la simulation en continu (absent d'une ancienne API). */
   live?: LiveInfo
@@ -74,8 +76,20 @@ export interface TreeNodeDto {
 
 export interface GraphZone { code: string; name: string; names?: NameMap; parent_code: string | null; boundary?: ZoneBoundary | null }
 
-/** `measured` : niveau relevé par un capteur de niveau (citerne) ; faux = niveau calculé (entrées - sorties). */
-export interface StorageLevel { resource: string; level: number | null; capacity: number | null; measured?: boolean }
+/**
+ * `measured` : niveau relevé par un capteur de niveau (citerne, silo...). `estimated` : niveau DÉDUIT (stock livré sans capteur : dernier relevé de
+ * jauge + livraisons - sorties), affiché avec « ≈ ». Ni l'un ni l'autre = niveau calculé (entrées - sorties). `source` : sensor | deduced | computed ;
+ * `since` : instant du relevé de jauge dont part la déduction. Stock sans capteur et sans relevé de jauge : `level` null.
+ */
+export interface StorageLevel {
+  resource: string
+  level: number | null
+  capacity: number | null
+  measured?: boolean
+  estimated?: boolean
+  source?: 'sensor' | 'deduced' | 'computed'
+  since?: string | null
+}
 
 export interface GraphNode {
   code: string
@@ -114,11 +128,21 @@ export interface GraphEdge {
    * ou achat évité (autoconsommation solaire). Null hors des sources et des ressources valorisées.
    */
   gain?: number | null
+  /** Part (0..1) de la quantité de la période / de l'heure qui vient d'une ESTIMATION (qualité 1) ; absent = 0. Voir NOTES_H.md. */
+  estimated_share?: number
+  /** Provenance de la valeur de référence : un seul type, « mixed » si plusieurs sur la période, null = flux sans source déclarée. */
+  source_kind?: SourceKind | 'mixed' | null
 }
 
 export interface GraphResponse {
-  /** Heure affichée (ISO) ; null tant que le projet n'a reçu aucune mesure. */
+  /** Heure affichée (ISO) ; null tant que le projet n'a reçu aucune mesure. En mode journée : minuit de la journée affichée. */
   at: string | null
+  /** `hour` : les valeurs d'une heure ; `day` : le cumul des heures mesurées de la journée. */
+  span?: 'hour' | 'day'
+  /** Mode journée : fin (exclue) des heures cumulées ; avant minuit tant que la journée est en cours. */
+  to?: string
+  /** Mode journée : nombre d'heures mesurées dans la journée. */
+  hours?: number
   timezone: string
   currency: string
   level: string
@@ -143,10 +167,12 @@ export interface SeriesFlow {
   /** Comment la destination utilise ce flux. */
   usage: FlowUsage
   points: SeriesPoint[]
+  /** Part (0..1) de la quantité estimée sur la période demandée ; absent = 0. */
+  estimated_share?: number
 }
 
 export interface SeriesResponse {
-  meta: { from: string; to: string; granularity: string; agg: string }
+  meta: { from: string; to: string; granularity: string; agg: string; value?: 'quantity' | 'cost'; currency?: string }
   series: SeriesFlow[]
 }
 
@@ -191,6 +217,8 @@ export interface EntityFlowRow {
   cost: number | null
   unit_price_avg: number | null
   uncosted_hours: number | null
+  /** Part (0..1) de `total` estimée ; absent = 0. */
+  estimated_share?: number
 }
 
 export interface EntityFlowsResponse {
@@ -245,22 +273,29 @@ export interface SaveResult {
 }
 /* ------------------------------------------------------------------ écran Coûts (GET /costs/bill, /costs/by-entity) */
 
-export interface CostBillRow { t: string | null; resource: string; quantity: number | null; cost: number | null; uncosted_hours: number }
+export interface CostBillRow { t: string | null; resource: string; quantity: number | null; cost: number | null; uncosted_hours: number; /** Part (0..1) du MONTANT (valeur absolue) calculée sur des quantités estimées ; absent = 0. */ estimated_share?: number }
 export interface CostBillResponse {
-  meta: { from: string; to: string; currency: string; net_total: number }
+  /** `estimated_share` : part (0..1) du montant total de la facture calculée sur des quantités estimées. */
+  meta: { from: string; to: string; currency: string; net_total: number; estimated_share?: number }
   rows: CostBillRow[]
 }
 
-export interface CostEntityRow { entity: string; entity_name: string; entity_names?: NameMap; resource: string; quantity: number | null; cost: number | null }
+export interface CostEntityRow { entity: string; entity_name: string; entity_names?: NameMap; resource: string; quantity: number | null; cost: number | null; /** Part (0..1) du montant estimée ; absent = 0. */ estimated_share?: number }
 export interface CostEntityResponse { meta: { from: string; to: string; currency: string }; rows: CostEntityRow[] }
 
 
-// ----------------------------------------------------------------------------- citerne : pleins à chiffrer, cohérence niveau / débit
+// ----------------------------------------------------------------------------- stocks livrés : pleins à chiffrer, cohérence niveau / débit
 export type RefillStatus = 'pending' | 'priced' | 'dismissed'
 
-/** Un remplissage détecté (le niveau a monté) ; `unit_price` en devise du site par unité de la ressource. */
+/** `refill` : remplissage détecté par le capteur de niveau ; `delivery` : livraison saisie à la main (les deux séries d'identifiants sont distinctes). */
+export type RefillKind = 'refill' | 'delivery'
+
+/** Un remplissage détecté (le niveau a monté) ou une livraison saisie ; `unit_price` en devise du site par unité de la ressource. */
 export interface Refill {
   id: number
+  kind: RefillKind
+  /** Nom de la personne qui a saisi la livraison (null pour un plein détecté ou simulé). */
+  entered_by?: string | null
   entity: string
   entity_name: string
   entity_names?: NameMap
@@ -276,7 +311,7 @@ export interface Refill {
   unit_price: number | null
   total_price: number | null
   priced_at: string | null
-  priced_by: number | null
+  priced_by: number | string | null
   /** Plein produit par le simulateur (prix d'historique fictif compris). */
   simulated: boolean
 }
@@ -285,9 +320,15 @@ export interface RefillsResponse { meta: { currency: string; pending: number }; 
 
 export type ConsistencyStatus = 'ok' | 'warning' | 'alert' | 'unknown'
 
+/** Un relevé de jauge et ce que la déduction annonçait juste avant : `difference` = déduit - lu (positif = le stock est plus bas que prévu). */
+export interface GaugeCheck { t: string; level: number; deduced: number | null; difference: number | null; flow_out: number; delivered: number; difference_pct: number | null }
+
 export interface ConsistencyResponse {
-  meta: { from: string; to: string; entity: string; resource?: string; unit?: string }
+  meta: { from: string; to: string; entity: string; resource?: string; unit?: string; mode?: StockMode }
   available: boolean
+  /** `sensor` : niveau relevé contre sortie mesurée ; `gauge` : niveau déduit contre relevés de jauge. */
+  mode?: 'sensor' | 'gauge'
+  gauges?: GaugeCheck[]
   hours?: number
   /** Baisse du niveau relevé et sortie mesurée par le débitmètre, sur les heures sans remplissage. */
   level_drop?: number
@@ -298,6 +339,49 @@ export interface ConsistencyResponse {
   tolerance_pct?: number
   alert_pct?: number
   days?: { date: string; level_drop: number; flow_out: number; difference: number }[]
+}
+
+/** Comment le niveau d'un stock est connu : `sensor` = capteur de niveau, `deduced` = déduit (livré sans capteur), null = stock rempli par un équipement. */
+export type StockMode = 'sensor' | 'deduced' | null
+
+/** Un stock de l'usine (liste des formulaires de saisie) : GET /storage/stocks. */
+export interface StockInfo {
+  entity: string
+  entity_name: string
+  entity_names?: NameMap
+  resource: string
+  unit: string
+  capacity: number | null
+  mode: StockMode
+  /** Une livraison peut y être saisie (entrée depuis l'extérieur de l'usine). */
+  delivered: boolean
+  sensor: { code: string; model: string | null } | null
+}
+
+/** GET /storage/{code}/state : comment le niveau est connu, dernier relevé de jauge, dernière livraison. */
+export interface StockState {
+  entity: string
+  resource: string
+  unit: string | null
+  capacity: number | null
+  mode: StockMode
+  delivered: boolean
+  sensor: { code: string; model: string | null; protocol: string; status: string } | null
+  last_gauge: { t: string; level: number } | null
+  last_delivery: { t: string; quantity: number; kind: RefillKind } | null
+}
+
+/** Un relevé de jauge saisi (ou simulé). */
+export interface GaugeRow {
+  id: number
+  entity: string
+  entity_name: string
+  resource: string
+  unit: string
+  t: string
+  level: number
+  simulated: boolean
+  entered_by: string | null
 }
 
 /** Un projet = une usine. Le projet par défaut est celui d'avant les projets (le fichier d'usine du serveur). */
@@ -494,3 +578,145 @@ export interface PriceVersionBody {
   adder?: number
 }
 export interface PriceVersionCreate extends PriceVersionBody { resource: string; entity?: string | null; flow?: string | null; is_revenue: boolean }
+
+/* ------------------------------------------------------------------ sources de valeur d'un flux (capteurs, estimations, relevés manuels) : NOTES_H.md */
+export type SourceKind = 'sensor' | 'estimate' | 'manual'
+export type SourceMethod = 'fixed_rate' | 'flow_ratio' | 'nominal_power' | 'hourly_profile'
+export type SourceStatus = 'planned' | 'active' | 'faulty' | 'retired'
+/** État CALCULÉ : ok = fournit des valeurs ; silent = actif mais sans valeur récente (la référence a basculé) ; les autres = son statut. */
+export type SourceState = 'ok' | 'silent' | 'planned' | 'faulty' | 'retired'
+
+export interface SourceStats {
+  /** Heures avec une valeur de cette source dans la période. */
+  hours: number
+  total: number
+  /** Heures où cette source EST la valeur de référence. */
+  reference_hours: number
+  /** Écart moyen à la référence sur les heures communes : (source - référence) / référence ; null si rien à comparer ou si c'est la référence elle-même. */
+  gap_pct: number | null
+  last_ts: string | null
+}
+
+export interface FlowSource {
+  code: string
+  kind: SourceKind
+  name: string | null
+  names?: NameMap
+  method: SourceMethod | null
+  /** Paramètres de la méthode (voir NOTES_H.md §4) ; pour un capteur : null. */
+  params: Record<string, unknown>
+  priority: number
+  status: SourceStatus
+  state: SourceState
+  valid_from: string | null
+  valid_to: string | null
+  stale_after_hours: number
+  /** Écart toléré (%) avant une alerte de dérive : null = défaut (15 %), 0 = contrôle désactivé, sinon 1..100. */
+  drift_tolerance_pct?: number | null
+  origin: 'file' | 'app'
+  /** Matériel (kind = sensor). */
+  sensor: { code: string; model: string | null; protocol: string; status: string; connection: Record<string, unknown> } | null
+  stats: SourceStats
+}
+
+export interface SourceEvent {
+  id: number
+  flow_code: string
+  flow_name: string | null
+  source_code: string
+  source_name: string | null
+  kind: 'fallback' | 'drift'
+  started_at: string
+  /** null = en cours. */
+  ended_at: string | null
+  hours: number
+  fallback_to: string | null
+  /** Dérive : code de la source de comparaison (null pour une bascule). */
+  against?: string | null
+  /** Dérive : écart signé en % (source de l'événement - source de comparaison) ; null pour une bascule. */
+  gap_pct?: number | null
+  /** Dérive : tolérance appliquée (%) ; null pour une bascule. */
+  tolerance_pct?: number | null
+}
+
+export interface FlowSourcesResponse {
+  flow: { code: string; name: string | null; names?: NameMap; resource: string; unit: string; from_entity: string; to_entity: string }
+  period: { from: string; to: string }
+  /** Source de la dernière heure de la période (null = aucune valeur). */
+  current_reference: string | null
+  /** Parts (0..1) de la quantité de référence par type de source sur la période. */
+  reference_shares: { sensor: number; estimate: number; manual: number }
+  sources: FlowSource[]
+  events: SourceEvent[]
+}
+
+export interface SourceSeries { code: string; points: SeriesPoint[] }
+export interface FlowSourcesSeriesResponse {
+  flow: { code: string; unit: string }
+  period: { from: string; to: string }
+  granularity: 'hour' | 'day'
+  reference: SeriesPoint[]
+  sources: SourceSeries[]
+}
+
+export interface SourceReading { id: number; ts: string; index_value: number }
+
+/** Corps de POST /flows/{code}/sources et de PUT /sources/{code} (champs absents = inchangés pour PUT). */
+export interface SourceInput {
+  code?: string
+  kind: SourceKind
+  name?: string | null
+  names?: NameMap
+  method?: SourceMethod | null
+  params?: Record<string, unknown>
+  priority?: number
+  status?: SourceStatus
+  valid_from?: string | null
+  valid_to?: string | null
+  stale_after_hours?: number
+  /** Écart toléré (%) : absent = inchangé (PUT) / défaut ; null = défaut (15 %) ; 0 = contrôle désactivé ; sinon 1..100. */
+  drift_tolerance_pct?: number | null
+  sensor?: { code?: string; model?: string | null; protocol: string; status?: string; connection?: Record<string, unknown> } | null
+}
+
+export interface CoverageResponse {
+  period: { from: string; to: string }
+  /** Parts (0..1) de la quantité de référence : mesurée (capteur / manuel direct) et estimée. Flux sans source déclarée : comptés « mesurés » sauf qualité 1. */
+  measured_share: number
+  estimated_share: number
+  by_resource: { resource: string; name: string; measured_share: number; estimated_share: number }[]
+}
+
+/* ------------------------------------------------------------------ page « Flux » (GET /flows/overview, PATCH /flows/{code}) : NOTES_H.md §11.2 */
+export interface FlowOverview {
+  code: string
+  resource: string
+  from: string
+  to: string
+  from_name: string | null
+  to_name: string | null
+  /** Traductions des noms (même principe que `names` ailleurs : `names[lang] ?? name`). */
+  from_names?: NameMap | null
+  to_names?: NameMap | null
+  loss: boolean
+  usage: FlowUsage
+  max: number | null
+  description: string | null
+  descriptions?: NameMap | null
+  mode: 'measured' | 'computed'
+  unit: string
+  /** Sources non retirées / sources actives. */
+  sources_count: number
+  active_sources_count: number
+  /** Type de la source de référence de la dernière heure ; null = flux sans source (ou sans valeur). */
+  reference_kind: SourceKind | null
+  reference_source: string | null
+  /** La valeur de référence vient d'un capteur au protocole « simulated » (démo) : badge « Simulé » (absent d'une ancienne API = faux). */
+  simulated?: boolean
+  /** Part (0..1) de la quantité des 7 derniers jours de qualité estimée ; absent de données = 0. */
+  estimated_share: number
+  /** Événements en cours. */
+  open_events: { fallback: number; drift: number }
+  /** Au moins une mesure en base pour ce flux. */
+  has_data: boolean
+}

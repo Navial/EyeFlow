@@ -1,7 +1,9 @@
 import { BaseEdge, EdgeLabelRenderer, type Edge, type EdgeProps } from '@xyflow/react'
 import { useContext } from 'react'
+import { Prov, ShareNote } from '../../components/Provenance'
 import { useT } from '../../i18n'
 import { fmtGain, fmtMoney, fmtQty } from '../../lib/format'
+import { estimateTitle, fmtEstQty, hasEstimate, isMixed, provenanceDash } from '../../lib/provenance'
 import { FactoryContext } from './context'
 import type { EdgeShape } from './geometry'
 import { MONEY_EPS } from './model'
@@ -15,6 +17,8 @@ export type FlowEdgeData = {
   unit: string
   isLoss: boolean
   count: number
+  /** Part (0..1) de la quantité estimée : > 0 = trait en pointillés et « ≈ » devant les valeurs (voir lib/provenance.ts). */
+  estimatedShare: number
   dimmed: boolean
   highlighted: boolean
   shape: EdgeShape
@@ -36,14 +40,18 @@ export function FlowEdge({ id, data, selected }: EdgeProps<FlowEdgeType>) {
   // Coût négatif = argent reçu (surplus solaire racheté par le réseau) : écrit « +0,60 € », en vert.
   const earned = data.valued && data.cost !== null && data.cost < -MONEY_EPS
   const money = earned ? <span className="gain">{fmtGain(data.cost, currency)}</span> : fmtMoney(data.cost, currency)
+  // Provenance : estimé = tirets, mixte = tirets plus courts et plus espacés ; mesuré (part nulle ou absente) = trait plein, comme avant.
+  const share = data.estimatedShare
+  const estimated = hasEstimate(share)
 
   return (
     <>
+      {estimated && <title>{estimateTitle(share)}</title>}
       <BaseEdge
         id={id}
         path={shape.d}
         interactionWidth={18}
-        style={{ stroke: data.color, strokeWidth: w, opacity, strokeLinecap: 'butt', strokeDasharray: zero ? '5 5' : undefined, fill: 'none' }}
+        style={{ stroke: data.color, strokeWidth: w, opacity, strokeLinecap: 'butt', strokeDasharray: provenanceDash(share, w, zero), fill: 'none' }}
       />
       <polygon points={shape.arrow} fill={data.color} opacity={opacity} className="edge-arrow" />
       {animate && !zero && !data.dimmed && (
@@ -53,9 +61,10 @@ export function FlowEdge({ id, data, selected }: EdgeProps<FlowEdgeType>) {
         <EdgeLabelRenderer>
           <div className={`edge-label${data.isLoss ? ' is-loss' : ''}`} style={{ transform: `translate(-50%, -50%) translate(${shape.mid.x}px, ${shape.mid.y}px)` }}>
             <span className="dot" style={{ background: data.color }} />
-            {asEuro ? money : fmtQty(data.quantity, data.unit)}
-            {data.valued && !asEuro && active && <em>{money}</em>}
-            {asEuro && active && <em>{fmtQty(data.quantity, data.unit)}</em>}
+            <Prov share={share}>{asEuro ? money : fmtQty(data.quantity, data.unit)}</Prov>
+            {data.valued && !asEuro && active && <em><Prov share={share}>{money}</Prov></em>}
+            {asEuro && active && <em>{fmtEstQty(data.quantity, data.unit, share)}</em>}
+            {active && isMixed(share) && <em><ShareNote share={share} /></em>}
             {data.isLoss && <em>{t('edge.loss')}</em>}
             {data.count > 1 && <em>{t('edge.flows', { n: data.count })}</em>}
           </div>

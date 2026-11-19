@@ -3,9 +3,9 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from .auth_deps import COST_KEYS, costs_visible, hide_costs
+from .auth_deps import COST_KEYS, costs_visible, error, hide_costs
 from .i18n import Names, get_names
-from .queries import SERIES_COLUMNS, compute_series, series_rows
+from .queries import SERIES_COLUMNS, check_value, compute_series, series_rows
 from .util import (Period, floor_hour, format_param, get_conn, get_site, granularity_param, local_iso, parse_time,
                    period_params, select_flows, table_response)
 
@@ -24,11 +24,17 @@ def flow_selector(flows: str | None = Query(None, description="codes de flux sé
 @router.get("/series", summary="Courbes de plusieurs flux (sélection par flux, entité ou zone)")
 def series(selected: list[dict] = Depends(flow_selector), period: Period = Depends(period_params),
            granularity: str = Depends(granularity_param), agg: str = Query("sum", description="sum | avg (moyenne par heure)"),
-           fmt: str = Depends(format_param), conn=Depends(get_conn)):
-    result = compute_series(conn, selected, period, granularity, agg)
+           value: str = Query("quantity", description="quantity = quantités ; cost = valeur en euros au tarif (flux de ressources valorisées, rôles `finance.read`)"),
+           fmt: str = Depends(format_param), conn=Depends(get_conn), site=Depends(get_site), costs: bool = Depends(costs_visible)):
+    if check_value(value) == "cost" and not costs:
+        raise error("forbidden")
+    result = compute_series(conn, selected, period, granularity, agg, value)
+    meta = {**period.meta(), "granularity": granularity, "agg": agg, "value": value}
+    if value == "cost":
+        meta["currency"] = site["currency"]
     if fmt == "csv":
-        return table_response(series_rows(result), SERIES_COLUMNS, fmt, filename="series")
-    return {"meta": {**period.meta(), "granularity": granularity, "agg": agg}, "series": result}
+        return table_response(series_rows(result, site["currency"] if value == "cost" else None), SERIES_COLUMNS, fmt, filename="series")
+    return {"meta": meta, "series": result}
 
 
 def _totals(conn, ids, start, end) -> dict[int, dict]:

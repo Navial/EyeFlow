@@ -12,6 +12,7 @@ import { Icon } from '../../components/Icon'
 import { RichText, useLang, useT } from '../../i18n'
 import { useFilters } from '../../state/filters'
 import { useTheme } from '../../state/theme'
+import { hasEstimate } from '../../lib/provenance'
 import { FactoryContext, type Lod } from './context'
 import { useProject } from '../../state/project'
 import { useRoute } from '../../state/route'
@@ -40,9 +41,9 @@ function structureKey(g: GraphResponse, lang: string): string {
 function Canvas({ site, onOpenLayers }: { site: SiteInfo; onOpenLayers: (target: LayersTarget) => void }) {
   const t = useT()
   const { lang } = useLang()
-  const { at, hiddenEntities, setHiddenEntities, hiddenResources, showLosses, animate, schematic, setSchematic, direction, setDirection, euro, setEuro } = useFilters()
+  const { at, span, hiddenEntities, setHiddenEntities, hiddenResources, showLosses, animate, schematic, setSchematic, direction, setDirection, euro, setEuro } = useFilters()
   const { project } = useProject()
-  const graphQ = useGraph(at)
+  const graphQ = useGraph(at, span)
   const graph = graphQ.data
   const rf = useReactFlow()
   const { resolved } = useTheme()
@@ -174,7 +175,7 @@ function Canvas({ site, onOpenLayers }: { site: SiteInfo; onOpenLayers: (target:
       return [{
         id: e.id, type: 'flow', source: e.source, target: e.target, zIndex: 500, selected: isSel,
         data: {
-          color: e.color, width, quantity: e.quantity, cost: e.cost, valued: e.valued, unit: e.unit, isLoss: e.isLoss, count: e.count,
+          color: e.color, width, quantity: e.quantity, cost: e.cost, valued: e.valued, unit: e.unit, isLoss: e.isLoss, count: e.count, estimatedShare: e.estimatedShare,
           dimmed: (focusNode !== null || focusEdge !== undefined) && !connected && !isSel,
           highlighted: connected || isSel, shape,
         },
@@ -249,14 +250,17 @@ function Canvas({ site, onOpenLayers }: { site: SiteInfo; onOpenLayers: (target:
   }, [structure, rf, entityShown])
   const currency = graph?.currency ?? site.currency
   const ctx = useMemo(
-    () => ({ lod, animate, schematic, euro: euro && valued.size > 0, currency, resources: resourceMap, onToggleGroup: toggleGroup, onFocusGroup: focusGroup }),
-    [lod, animate, schematic, euro, valued, currency, resourceMap, toggleGroup, focusGroup],
+    () => ({ lod, animate, schematic, euro: euro && valued.size > 0, byDay: span === 'day', currency, resources: resourceMap, onToggleGroup: toggleGroup, onFocusGroup: focusGroup }),
+    [lod, animate, schematic, euro, valued, span, currency, resourceMap, toggleGroup, focusGroup],
   )
+
+  // Au moins un flux affiché est estimé (en tout ou en partie) : la note du bas explique « ≈ » et les pointillés.
+  const anyEstimated = shown.some((e) => hasEstimate(e.estimatedShare))
 
   const nothing = graph && graph.edges.length === 0
   // Hors des heures de production (dimanche, nuit) presque tous les flux sont à zéro : on le dit, pour que ça ne ressemble pas à une panne.
   const activeShare = allEdges.length === 0 ? 1 : allEdges.filter((e) => (e.quantity ?? 0) > 0).length / allEdges.length
-  const quiet = !!graph && graph.at !== null && !nothing && activeShare < 0.4   // sans mesure (projet neuf) : pas d'heure à changer
+  const quiet = !!graph && graph.at !== null && !nothing && activeShare < 0.4 && span === 'hour'   // sans mesure (projet neuf) : pas d'heure à changer ; une journée entière n'est jamais « à l'arrêt » faute d'heure choisie
 
   return (
     <div className={`factory lod-${lod}${schematic ? ' is-schematic' : ''}${hasStrip ? ' has-strip' : ''}`}>
@@ -315,7 +319,7 @@ function Canvas({ site, onOpenLayers }: { site: SiteInfo; onOpenLayers: (target:
       {graph && graph.at !== null && <CostStrip graph={graph} site={site} />}
 
       <div className="legend-note" aria-hidden="true">
-        {schematic ? `${t('factory.note.activeOnly')} ` : ''}{euro && valued.size > 0 ? `${t('factory.note.euro')} ` : ''}{t('factory.note.width')}
+        {schematic ? `${t('factory.note.activeOnly')} ` : ''}{euro && valued.size > 0 ? `${t(span === 'day' ? 'factory.note.euroDay' : 'factory.note.euro')} ` : ''}{t('factory.note.width')}{anyEstimated ? ` ${t('prov.legend')}` : ''}
       </div>
 
       {!layout && !nothing && <div className="overlay-msg">{t('factory.computing')}</div>}

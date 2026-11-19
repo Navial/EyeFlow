@@ -23,6 +23,17 @@ DEFAULT_GROUP_ORDER = ("energy", "utility", "water", "material")     # ordre des
 FLOW_MODES = {"measured", "estimated", "computed"}
 SENSOR_PROTOCOLS = {"simulated", "manual", "modbus", "mqtt", "mbus", "api", "pulse", "other"}
 SENSOR_STATUSES = {"planned", "installed", "simulated", "faulty", "removed"}
+# Sources de valeur d'un flux (lot H, NOTES_H.md)
+SOURCE_KINDS = ("sensor", "estimate", "manual")
+SOURCE_STATUSES = {"planned", "active", "faulty", "retired"}                # statuts d'une source (estimation, manuel) ; pour un capteur : celui du matériel
+ESTIMATE_METHODS = ("fixed_rate", "flow_ratio", "nominal_power", "hourly_profile")
+DEFAULT_STALE_AFTER_HOURS = 3
+DEFAULT_DRIFT_TOLERANCE_PCT = 15          # écart toléré par défaut (%) entre une source et la source de comparaison (NOTES_H.md §11.1) ; 0 = contrôle désactivé
+SOURCE_CODE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")                # le code sert dans les URL (/sources/{code}) : ni espace ni barre
+# Capteur d'une source : le statut du YAML est celui du MATÉRIEL ; `active` / `retired` (vocabulaire des sources) sont acceptés comme `installed` / `removed`.
+SENSOR_STATUS_ALIASES = {"active": "installed", "retired": "removed"}
+# Statut de la SOURCE déduit de celui du matériel d'un capteur (NOTES_H.md §5)
+SENSOR_TO_SOURCE_STATUS = {"installed": "active", "simulated": "active", "planned": "planned", "faulty": "faulty", "removed": "retired"}
 ALL_DAYS = [1, 2, 3, 4, 5, 6, 7]
 COLOR_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
 ICON_RE = re.compile(r"^[a-z0-9-]+$")
@@ -152,7 +163,7 @@ def normalize(data: dict) -> dict:
             f.setdefault("usage", "consumption")
             f.setdefault("mode", "measured")
         flows.append(f)
-    cfg["flows"] = flows
+    cfg["flows"] = [_normalize_flow_sources(f) for f in flows]
 
     tariffs = []
     cfg["_ignored_scenario_tariffs"] = []
@@ -175,6 +186,109 @@ def normalize(data: dict) -> dict:
         tariffs.append(t)
     cfg["tariffs"] = tariffs
     return cfg
+
+
+def _normalize_flow_sources(f):
+    """Normalise la liste `sources:` d'un flux (valeurs par défaut). Un flux sans `sources` est rendu tel quel.
+
+    Chaque source garde son rang d'origine (`rank`, de 1 à n) et reçoit `priority` = rang si elle n'en donne pas (une priorité
+    explicite l'emporte), `status` (`active` ; `installed` pour un capteur, statut du matériel), `stale_after_hours` (3) et `params` ({}).
+    """
+    if not isinstance(f, dict) or "sources" not in f:
+        return f
+    f = dict(f)
+    items = f["sources"]
+    if items is None:
+        f["sources"] = []
+        return f
+    if not isinstance(items, list):
+        return f                                                # erreur signalée à la validation
+    sources = []
+    for rank, s in enumerate(items, start=1):
+        if isinstance(s, dict):
+            s = dict(s)
+            s["rank"] = rank
+            if s.get("priority") is None:
+                s["priority"] = rank
+            if s.get("status") is None:
+                s["status"] = "installed" if s.get("kind") == "sensor" else "active"
+            elif s.get("kind") == "sensor":
+                s["status"] = SENSOR_STATUS_ALIASES.get(s["status"], s["status"])
+            if s.get("stale_after_hours") is None:
+                s["stale_after_hours"] = DEFAULT_STALE_AFTER_HOURS
+            if s.get("params") is None:
+                s["params"] = {}
+        sources.append(s)
+    f["sources"] = sources
+    return f
+
+
+def source_status_of(source: dict) -> str:
+    """Statut de la SOURCE (planned|active|faulty|retired) d'une source normalisée du fichier ; pour un capteur, il se déduit du matériel."""
+    if source.get("kind") == "sensor":
+        return SENSOR_TO_SOURCE_STATUS.get(source.get("status"), "planned")
+    return source.get("status", "active")
+
+
+def stock_resources(cfg: dict, entity: str) -> list[str]:
+    """Ressources stockées par un équipement : celles de ses flux d'entrée d'usage `storage` (triées)."""
+    return sorted({f.get("resource") for f in cfg.get("flows") or []
+                   if isinstance(f, dict) and f.get("to") == entity and f.get("usage") == "storage" and f.get("resource")})
+
+
+def level_sensor_target(cfg: dict, entity: dict) -> str | None:
+    """Ressource suivie par le capteur de niveau d'un équipement (`level_sensor.resource`, sinon l'unique ressource stockée), None si indéterminée."""
+    sensor = entity.get("level_sensor")
+    if not isinstance(sensor, dict):
+        return None
+    if sensor.get("resource"):
+        return sensor["resource"]
+    stored = stock_resources(cfg, entity.get("code"))
+    return stored[0] if len(stored) == 1 else None
+
+
+def level_sensor_config_errors(cfg: dict, flow_sensor_codes) -> list[str]:
+    """Erreurs de `level_sensor:` des équipements (capteur de niveau d'un stock, NOTES_L.md §B).
+
+    `level_sensor: { code, protocol, model, status, connection, resource }` : le matériel qui relève le niveau d'un stock (citerne, silo).
+    L'équipement doit être un stock (entrée d'usage `storage`) ; `resource` n'est nécessaire que s'il en stocke plusieurs. Le code est partagé avec
+    les autres capteurs (table `sensor`) et avec les codes de sources : il doit être unique dans toute l'usine.
+    """
+    errors: list[str] = []
+    taken = set(flow_sensor_codes)
+    for f in cfg.get("flows") or []:
+        if isinstance(f, dict) and isinstance(f.get("sources"), list):
+            taken.update(s.get("code") for s in f["sources"] if isinstance(s, dict) and s.get("code"))
+    for e in cfg.get("entities") or []:
+        if not isinstance(e, dict) or e.get("level_sensor") is None:
+            continue
+        where = f"entité '{e.get('code')}' : `level_sensor`"
+        s = e["level_sensor"]
+        if not isinstance(s, dict) or not s.get("code") or not isinstance(s.get("code"), str):
+            errors.append(f"{where} doit être un dictionnaire avec un `code`")
+            continue
+        code = s["code"]
+        if code in taken:
+            errors.append(f"{where} : le code '{code}' est déjà celui d'un autre capteur ou d'une source")
+        taken.add(code)
+        if s.get("protocol") not in SENSOR_PROTOCOLS:
+            errors.append(f"{where} : protocole '{s.get('protocol')}' invalide (attendu : {', '.join(sorted(SENSOR_PROTOCOLS))})")
+        if s.get("status", "installed") not in SENSOR_STATUSES:
+            errors.append(f"{where} : statut '{s.get('status')}' invalide (attendu : {', '.join(sorted(SENSOR_STATUSES))})")
+        if "connection" in s and not isinstance(s["connection"], dict):
+            errors.append(f"{where} : `connection` doit être un dictionnaire")
+        if s.get("model") is not None and not isinstance(s["model"], str):
+            errors.append(f"{where} : `model` doit être un texte")
+        stored = stock_resources(cfg, e.get("code"))
+        if not stored and not cfg.get("flows"):
+            continue  # squelette sans flux (équipements repris d'un autre projet) : le capteur attend les flux, le chargeur l'ignore
+        if not stored:
+            errors.append(f"{where} : '{e.get('code')}' n'est pas un stock (aucun flux d'entrée d'usage `storage`)")
+        elif s.get("resource") is not None and s["resource"] not in stored:
+            errors.append(f"{where} : la ressource '{s['resource']}' n'est pas stockée par '{e.get('code')}' ({', '.join(stored)})")
+        elif s.get("resource") is None and len(stored) > 1:
+            errors.append(f"{where} : '{e.get('code')}' stocke plusieurs ressources ({', '.join(stored)}) : préciser `resource`")
+    return errors
 
 
 def _index(items, label, errors):
@@ -331,6 +445,9 @@ def validate(cfg: dict):
                     err(f"capteur '{sensor['code']}' : statut '{sensor.get('status')}' invalide")
                 if "connection" in sensor and not isinstance(sensor["connection"], dict):
                     err(f"capteur '{sensor['code']}' : `connection` doit être un dictionnaire")
+    from .sources import value_sources_config_errors      # import tardif : sources.py importe ce module
+    errors.extend(value_sources_config_errors(cfg))
+    errors.extend(level_sensor_config_errors(cfg, sensor_codes))
     capacity_given = {}
     for code, f in flows.items():
         if f.get("usage") == "storage" and f.get("max") is not None:
@@ -339,6 +456,30 @@ def validate(cfg: dict):
                 err(f"flux '{code}' : la capacité du stock '{key[0]}' ({key[1]}) est déjà donnée par '{capacity_given[key]}' : "
                     f"plusieurs entrées « stockage » d'une même ressource alimentent le même stock, la capacité n'est donnée qu'une fois")
             capacity_given[key] = code
+    # --- remplissages : une livraison est un flux déduit du niveau (`computed`) qui vient de l'extérieur (zone frontière `in`)
+    def comes_from_outside(f):
+        zone = (entities.get(f.get("from")) or {}).get("zone")
+        return (zones.get(zone) or {}).get("boundary") == "in"
+    deliveries = {}
+    for code, f in flows.items():
+        if f.get("mode") != "computed" or f.get("loss") or (entities.get(f.get("to")) is None):
+            continue
+        stock = any(g.get("to") == f["to"] and g.get("resource") == f.get("resource") and g.get("usage") == "storage"
+                    for g in flows.values())
+        if not stock:
+            continue
+        if not comes_from_outside(f):
+            warnings.append(f"flux '{code}' : déduit du bilan mais ne vient pas d'une zone frontière `in` : ce n'est pas une "
+                            f"livraison, il ne donnera jamais de remplissage à chiffrer")
+        else:
+            deliveries.setdefault((f["to"], f["resource"]), []).append(code)
+    for (stock, resource), codes in deliveries.items():
+        if len(codes) > 1:
+            warnings.append(f"stock '{stock}' ({resource}) : plusieurs flux de livraison déduits du niveau ({', '.join(codes)}) : "
+                            f"seul le premier est utilisé pour les remplissages")
+        if (resources.get(resource) or {}).get("valuation") != "tariff":
+            warnings.append(f"stock '{stock}' : la ressource '{resource}' reçoit des remplissages mais n'a pas `valuation: tariff` : "
+                            f"le prix saisi à chaque plein n'apparaîtra pas en euros")
     for code in entities:
         if code not in touched:
             warnings.append(f"entité '{code}' : reliée à aucun flux")

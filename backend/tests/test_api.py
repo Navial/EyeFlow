@@ -79,7 +79,7 @@ def j(client, url, status=200):
 def test_health_and_site(client):
     assert j(client, "/health")["status"] == "ok"
     site = j(client, "/site")
-    assert site["counts"] == {"entities": 21, "flows": 34, "zones": 6, "resources": 12}
+    assert site["counts"] == {"entities": 24, "flows": 37, "zones": 6, "resources": 13}
     assert site["measurements"]["current_hour"] == "2026-10-25T23:00:00+01:00"
     assert site["measurements"]["end_exclusive"] == "2026-10-26T00:00:00+01:00"
     assert site["prices"][0]["series"] == "spot_be"
@@ -97,7 +97,7 @@ def test_tree_contains_every_entity_once_in_its_zone(client):
             else:
                 walk(child, trail + [node["code"]])
     walk(tree, [])
-    assert len(leaves) == 21 and len(set(leaves)) == 21
+    assert len(leaves) == 24 and len(set(leaves)) == 24
     assert path["compresseur"][-2:] == ["usine", "utilites"] or path["compresseur"][-1] == "utilites"
     assert path["formeuse"][-1] == "production"
 
@@ -122,7 +122,7 @@ def test_entities_filters_and_detail(client):
 # --------------------------------------------------------------------- vue d'usine
 def test_graph_default_is_last_complete_hour_with_all_flows(client):
     g = j(client, "/graph")
-    assert g["at"] == "2026-10-25T23:00:00+01:00" and len(g["nodes"]) == 21 and len(g["edges"]) == 34
+    assert g["at"] == "2026-10-25T23:00:00+01:00" and len(g["nodes"]) == 24 and len(g["edges"]) == 37
     assert all(e["quantity"] is not None for e in g["edges"])
     silo = next(n for n in g["nodes"] if n["code"] == "silo_pse")
     assert silo["storage"][0]["capacity"] == 8000 and silo["storage"][0]["measured"] is False
@@ -157,7 +157,8 @@ def test_graph_values_only_the_resources_marked_for_euros(client):
     res = {r["code"]: r for r in g["resources"]}
     assert res["elec"]["valuation"] == "tariff" and res["elec"]["icon"] == "zap" and res["mazout"]["valuation"] == "tariff"
     for e in g["edges"]:
-        if e["resource"] == "elec" or e["code"] == "citerne_mazout>chaudiere:mazout":      # le mazout est valorisé à la sortie de la citerne
+        if e["resource"] == "elec" or e["code"] in ("citerne_mazout>chaudiere:mazout", "silo_pse_brut>premousseur:polystyrene",
+                                "premousseur>dechets_matiere:polystyrene", "stock_sel>adoucisseur:sel"):      # un stock livré est valorisé à sa sortie ; les billes ont un prix de contrat (rebuts compris)
             assert e["unit_price"] is not None and e["cost"] is not None
         else:
             assert e["unit_price"] is None and e["cost"] is None
@@ -173,7 +174,7 @@ def test_graph_values_only_the_resources_marked_for_euros(client):
 def test_resources_expose_icon_and_valuation(client):
     rows = j(client, "/resources")
     assert all(r["icon"] for r in rows)
-    assert {r["code"] for r in rows if r["valuation"]} == {"elec", "mazout"}
+    assert {r["code"] for r in rows if r["valuation"]} == {"elec", "mazout", "polystyrene", "sel"}
 
 
 def test_graph_gain_of_solar_is_avoided_purchase_plus_injection_revenue(client):
@@ -201,6 +202,81 @@ def test_graph_at_matches_series_value(client):
     assert edge["quantity"] > 100
 
 
+def test_graph_day_is_the_sum_of_the_hours_of_the_day(client):
+    day = j(client, "/graph?at=2026-10-21T10:00&span=day")
+    assert day["span"] == "day" and day["at"] == "2026-10-21T00:00:00+02:00" and day["to"] == "2026-10-22T00:00:00+02:00" and day["hours"] == 24
+    hourly = [j(client, f"/graph?at=2026-10-21T{h:02d}:00") for h in range(24)]
+    assert len(day["edges"]) == len(hourly[0]["edges"]) == 37
+    for e in day["edges"]:
+        rows = [next(x for x in g["edges"] if x["code"] == e["code"]) for g in hourly]
+        assert e["quantity"] == pytest.approx(sum(x["quantity"] or 0 for x in rows))
+        if e["cost"] is None:
+            assert all(x["cost"] is None for x in rows)
+        else:
+            assert e["cost"] == pytest.approx(sum(x["cost"] or 0 for x in rows))
+            assert e["price_period"] is None                                       # la plage change dans la journée
+            if e["quantity"] > 0:                                                  # prix moyen pondéré par les quantités
+                assert e["unit_price"] == pytest.approx(sum((x["quantity"] or 0) * x["unit_price"] for x in rows) / e["quantity"])
+        if e["gain"] is not None:
+            assert e["gain"] == pytest.approx(sum(x["gain"] or 0 for x in rows))
+    assert j(client, "/graph?at=2026-10-21T23:00&span=day")["edges"] == day["edges"]    # n'importe quelle heure du jour donne la même journée
+
+
+def test_graph_day_of_the_clock_change_has_25_hours_and_zones_level_works(client):
+    day = j(client, "/graph?at=2026-10-25T12:00&span=day")
+    assert day["hours"] == 25 and day["to"] == "2026-10-26T00:00:00+01:00"
+    zones = j(client, "/graph?at=2026-10-25T12:00&span=day&level=zones")
+    assert zones["span"] == "day" and zones["edges"] and all(e["from_zone"] != e["to_zone"] for e in zones["edges"])
+    j(client, "/graph?span=week", 422)
+
+
+def test_graph_day_in_progress_stops_at_the_last_complete_hour(client, monkeypatch):
+    from flowmon.api import routes_graph
+    monkeypatch.setattr(routes_graph, "latest_complete_hour", lambda conn: dt.datetime(2026, 10, 21, 9, tzinfo=dt.timezone.utc))   # 11 h locales
+    now = j(client, "/graph?at=2026-10-21T10:00&span=day")
+    assert now["hours"] == 12 and now["to"] == "2026-10-21T12:00:00+02:00"
+    full = j(client, "/graph?at=2026-10-20T10:00&span=day")                    # la veille est complète
+    assert full["hours"] == 24
+    code = "chaudiere>formeuse:vapeur"
+    expected = sum(next(e for e in j(client, f"/graph?at=2026-10-21T{h:02d}:00")["edges"] if e["code"] == code)["quantity"] for h in range(12))
+    assert next(e for e in now["edges"] if e["code"] == code)["quantity"] == pytest.approx(expected)
+
+
+def test_series_in_euros_match_the_graph_and_only_cover_valued_resources(client):
+    s = j(client, "/series?resource=elec,eau_douce&from=2026-10-21&to=2026-10-22&granularity=day&value=cost")
+    assert s["meta"]["value"] == "cost" and s["meta"]["currency"] == "EUR"
+    assert {x["resource"] for x in s["series"]} == {"elec"}                    # l'eau n'a pas de prix : pas de série
+    day = j(client, "/graph?at=2026-10-21T10:00&span=day")
+    for x in s["series"]:
+        edge = next(e for e in day["edges"] if e["code"] == x["flow_code"])
+        assert x["points"][0]["v"] == pytest.approx(edge["cost"] or 0) and x["points"][0]["hours"] == 24
+    hourly = j(client, "/series?flows=reseau_elec>tableau_elec:elec&from=2026-10-21T10:00&to=2026-10-21T12:00&value=cost".replace(">", "%3E"))
+    grid = [e for e in j(client, "/graph?at=2026-10-21T11:00")["edges"] if e["code"] == "reseau_elec>tableau_elec:elec"][0]
+    assert hourly["series"][0]["points"][1]["v"] == pytest.approx(grid["cost"])
+    q = j(client, "/series?resource=elec&from=2026-10-21&to=2026-10-22&granularity=day")
+    assert q["meta"]["value"] == "quantity" and "currency" not in q["meta"]
+    j(client, "/series?value=price", 422)
+
+
+def test_entity_series_in_euros_and_csv_uses_the_currency(client):
+    s = j(client, "/entities/chaudiere/series?from=2026-10-19&to=2026-10-26&granularity=day&value=cost")
+    assert {x["resource"] for x in s["series"]} <= {"elec", "mazout"} and s["series"]
+    assert all(len(x["points"]) == 7 for x in s["series"])
+    lines = get(client, "/series?resource=elec&from=2026-10-21&to=2026-10-22&granularity=day&value=cost&format=csv").content.decode("utf-8-sig").splitlines()
+    assert lines[0] == "t;flow_code;resource;unit;is_loss;value;hours" and all(line.split(";")[3] == "EUR" for line in lines[1:])
+
+
+def test_ouvrier_cannot_ask_for_euros_in_series_but_gets_the_day_without_euros(client):
+    ouvrier = _browser_as(client, "ouvrier")
+    for url in ("/series?resource=elec&from=2026-10-21&to=2026-10-22&value=cost", "/entities/chaudiere/series?from=2026-10-21&to=2026-10-22&value=cost"):
+        r = ouvrier.get("/api/v1" + url)
+        assert r.status_code == 403 and r.json()["code"] == "forbidden", url
+        assert ouvrier.get("/api/v1" + url.replace("value=cost", "value=quantity")).status_code == 200
+    day = j(ouvrier, "/graph?at=2026-10-21T10:00&span=day")
+    assert day["span"] == "day" and any(e["quantity"] for e in day["edges"])
+    assert not (_all_keys(day) & {"cost", "unit_price", "price_period", "gain"})
+
+
 def test_graph_zone_level_only_has_flows_between_zones(client):
     g = j(client, "/graph?level=zones&at=2026-10-21T10:00")
     assert g["edges"] and all(e["from_zone"] != e["to_zone"] for e in g["edges"])
@@ -211,7 +287,7 @@ def test_graph_zone_level_only_has_flows_between_zones(client):
 
 def test_graph_hours_lists_each_hour_once(client):
     rows = j(client, "/graph/hours?from=2026-10-25&to=2026-10-26")["rows"]
-    assert len(rows) == 25 and all(r["flows"] == 33 for r in rows)                         # 25 h : passage à l'heure d'hiver
+    assert len(rows) == 25 and all(r["flows"] == 34 for r in rows)                         # 25 h : passage à l'heure d'hiver
 
 
 # --------------------------------------------------------------------- détail machine
@@ -418,7 +494,7 @@ def test_config_and_sensors(client):
     assert c["site"]["code"] == "usine_demo" and len(c["sha256"]) == 64 and c["content"]
     assert len(j(client, "/config/loads")) == 1
     sensors = j(client, "/sensors")
-    assert len(sensors) == 3 and all(s["last_ts"] for s in sensors)
+    assert len(sensors) >= 3 and all(s["last_ts"] for s in sensors)       # le matériel des `sources:` de la démo s'ajoute aux capteurs du raccourci `sensor:`
 
 
 def test_data_quality_detects_a_gap_then_is_restored(client):
@@ -447,7 +523,7 @@ def test_site_and_resources_carry_names_and_name_stays_english(client):
     site = j(client, "/site")
     assert site["name"] == "Demo plant (fictitious)" and site["names"]["fr"] == "Usine démo (fictive)"
     res = {r["code"]: r for r in j(client, "/resources")}
-    assert len(res) == 12 and all(set(r["names"]) == LANGS for r in res.values())
+    assert len(res) == 13 and all(set(r["names"]) == LANGS for r in res.values())
     assert res["mazout"]["name"] == "Heating oil" and res["mazout"]["names"] == {
         "en": "Heating oil", "fr": "Mazout", "it": "Olio combustibile"}
     zones = {z["code"]: z for z in j(client, "/zones")}
@@ -464,7 +540,7 @@ def test_tree_nodes_carry_names(client):
         for c in node.get("children", []):
             walk(c)
     walk(tree)
-    assert len(seen) == 1 + 6 + 21 and all(set(n["names"]) == LANGS for n in seen)
+    assert len(seen) == 1 + 6 + 24 and all(set(n["names"]) == LANGS for n in seen)
     chaudiere = next(n for n in seen if n["code"] == "chaudiere")
     assert chaudiere["name"] == "Boiler" and chaudiere["names"]["it"] == "Caldaia"
 
@@ -476,10 +552,10 @@ def test_graph_nodes_edges_resources_and_zones_carry_names(client):
     formeuse = next(n for n in g["nodes"] if n["code"] == "formeuse")
     assert formeuse["name"] == "Moulding machine" and formeuse["names"] == {
         "en": "Moulding machine", "fr": "Formeuse", "it": "Stampatrice"}
-    # les flux de la démo n'ont pas de nom, mais 17 ont une description traduite
+    # les flux de la démo n'ont pas de nom, mais 20 ont une description traduite
     assert all(e["names"] is None and e["name"] is None for e in g["edges"])
     described = [e for e in g["edges"] if e["descriptions"]]
-    assert len(described) == 17 and all(set(e["descriptions"]) == LANGS for e in described)
+    assert len(described) == 20 and all(set(e["descriptions"]) == LANGS for e in described)
     retour = next(e for e in g["edges"] if e["code"] == "formeuse>radiateur:eau_douce")
     assert retour["description"] == "Return" and retour["descriptions"]["it"] == "Ritorno"
     assert next(e for e in g["edges"] if e["code"] == "tableau_elec>formeuse:elec")["descriptions"] is None
@@ -564,7 +640,7 @@ def test_migration_003_adds_the_columns_to_an_existing_database(client):
             apply_config(conn, read_config(ROOT / "config" / "usine_demo.yaml"))   # remet les traductions effacées par le DROP
         found = {r[0] for r in conn.execute(
             "SELECT table_name FROM information_schema.columns WHERE column_name = 'name_i18n' AND table_schema = 'public'")}
-        assert found == set(cols)
+        assert found - {"flow_source"} == set(cols)                # `flow_source` (migration 014) a aussi un `name_i18n`
         assert conn.execute("SELECT count(*) FROM information_schema.columns WHERE table_name = 'flow' "
                             "AND column_name = 'description_i18n'").fetchone()[0] == 1
     assert next(r for r in j(client, "/resources") if r["code"] == "mazout")["names"]["it"] == "Olio combustibile"
@@ -648,13 +724,19 @@ def _post(c, url, body=None):
     return c.post("/api/v1" + url, json=body or {})
 
 
+def _silo_pending(client):
+    """Pleins du silo de billes brutes encore à chiffrer (le compteur `meta.pending` compte tous les stocks)."""
+    return len(j(client, "/storage/refills?entity=silo_pse_brut&status=pending")["rows"])
+
+
 def test_the_detected_refill_waits_for_a_price_and_only_those_who_may_can_enter_it(client):
-    rows = j(client, "/storage/refills")["rows"]
+    rows = j(client, "/storage/refills?entity=citerne_mazout")["rows"]
+    silo = _silo_pending(client)
     assert len(rows) == 1 and rows[0]["status"] == "pending" and rows[0]["entity"] == "citerne_mazout" and rows[0]["unit"] == "L"
     assert rows[0]["t"] == "2026-10-16T08:00:00+02:00" and 3000 < rows[0]["quantity"] < 8000
     assert rows[0]["unit_price"] is None and rows[0]["total_price"] is None and rows[0]["simulated"] is True
-    assert j(client, "/storage/refills")["meta"] == {"currency": "EUR", "pending": 1}
-    assert j(client, "/storage/refills?status=priced")["rows"] == []
+    assert j(client, "/storage/refills")["meta"] == {"currency": "EUR", "pending": 1 + silo}
+    assert j(client, "/storage/refills?entity=citerne_mazout&status=priced")["rows"] == []
     j(client, "/storage/refills?status=nimporte", 422)
     ouvrier, viewer, manager = (_browser_as(client, r) for r in ("ouvrier", "viewer", "manager"))
     assert ouvrier.get("/api/v1/storage/refills").status_code == 403                    # pas d'euros pour l'ouvrier
@@ -662,7 +744,7 @@ def test_the_detected_refill_waits_for_a_price_and_only_those_who_may_can_enter_
     refill = rows[0]["id"]
     assert _post(viewer, f"/storage/refills/{refill}/price", {"unit_price": 1}).status_code == 403    # ...mais ne chiffre pas
     assert _post(ouvrier, f"/storage/refills/{refill}/dismiss").status_code == 403
-    assert j(client, "/storage/refills")["meta"]["pending"] == 1                          # rien n'a bougé
+    assert j(client, "/storage/refills")["meta"]["pending"] == 1 + silo                   # rien n'a bougé
     assert _post(client, f"/storage/refills/{refill}/price", {}).status_code == 422                       # ni prix ni total
     assert _post(client, f"/storage/refills/{refill}/price", {"unit_price": 1, "total_price": 5}).status_code == 422
     assert _post(client, f"/storage/refills/{refill}/price", {"unit_price": -1}).status_code == 422
@@ -670,11 +752,11 @@ def test_the_detected_refill_waits_for_a_price_and_only_those_who_may_can_enter_
     assert _post(client, "/storage/refills/99999/price", {"unit_price": 1}).status_code == 404
     done = _post(manager, f"/storage/refills/{refill}/price", {"unit_price": 0.9}).json()          # le gestionnaire chiffre
     assert done["status"] == "priced" and done["unit_price"] == 0.9 and done["total_price"] == pytest.approx(done["quantity"] * 0.9, abs=0.1)
-    assert j(client, "/storage/refills")["meta"]["pending"] == 0
+    assert j(client, "/storage/refills")["meta"]["pending"] == silo
 
 
 def test_a_price_given_as_a_total_is_converted_and_the_euros_follow_everywhere(client):
-    refill = j(client, "/storage/refills")["rows"][0]
+    refill = j(client, "/storage/refills?entity=citerne_mazout")["rows"][0]
     total = round(refill["quantity"] * 1.05, 2)
     got = _post(client, f"/storage/refills/{refill['id']}/price", {"total_price": total}).json()
     assert got["unit_price"] == pytest.approx(total / refill["quantity"], rel=1e-3)
@@ -698,10 +780,11 @@ def test_a_price_given_as_a_total_is_converted_and_the_euros_follow_everywhere(c
 
 
 def test_dismissing_and_pricing_again_through_the_api(client):
-    refill = j(client, "/storage/refills")["rows"][0]
+    refill = j(client, "/storage/refills?entity=citerne_mazout")["rows"][0]
+    silo = _silo_pending(client)
     out = _post(client, f"/storage/refills/{refill['id']}/dismiss").json()
     assert out["status"] == "dismissed" and out["unit_price"] is None
-    assert j(client, "/storage/refills")["meta"]["pending"] == 0
+    assert j(client, "/storage/refills")["meta"]["pending"] == silo
     again = _post(client, f"/storage/refills/{refill['id']}/price", {"unit_price": 0.88}).json()                        # on peut revenir dessus
     assert again["status"] == "priced" and again["simulated"] is False                                                 # prix saisi : plus « fictif »
     assert _post(client, f"/storage/refills/{refill['id']}/price", {"unit_price": 0}).status_code == 422             # 0 = faute de frappe
@@ -710,10 +793,15 @@ def test_dismissing_and_pricing_again_through_the_api(client):
 def test_consistency_compares_the_level_with_the_outgoing_flow_meter(client):
     c = j(client, "/storage/citerne_mazout/consistency?from=2026-10-12&to=2026-10-26")
     assert c["available"] is True and c["meta"]["unit"] == "L" and c["meta"]["resource"] == "mazout"
-    assert c["status"] == "ok" and abs(c["difference_pct"]) < 3 and c["hours"] > 200
+    assert c["status"] == "warning" and 3 < abs(c["difference_pct"]) <= 8 and c["hours"] > 200     # démo : compteur de sortie qui lit 6 % de trop (UC « écart niveau/débitmètre »)
     assert c["difference"] == pytest.approx(c["level_drop"] - c["flow_out"]) and len(c["days"]) >= 10
     assert _browser_as(client, "ouvrier").get("/api/v1/storage/citerne_mazout/consistency").status_code == 200      # pas d'euros dedans
     assert j(client, "/storage/silo_pse/consistency?from=2026-10-12&to=2026-10-26")["available"] is False
+    pse = j(client, "/storage/silo_pse_brut/consistency?from=2026-10-12&to=2026-10-26")                              # second stock livré : kg
+    assert pse["available"] is True and pse["meta"]["unit"] == "kg" and pse["meta"]["resource"] == "polystyrene"
+    assert pse["status"] == "ok" and abs(pse["difference_pct"]) < 3                                                  # l'autre stock reste cohérent
+    assert j(client, "/storage/silo_pse_brut/consistency?resource=polystyrene")["available"] is True
+    j(client, "/storage/silo_pse_brut/consistency?resource=mazout", 422)
     j(client, "/storage/chaudiere/consistency", 422)
     j(client, "/storage/fantome/consistency", 404)
 
@@ -745,8 +833,12 @@ def test_pricing_overview_says_where_each_price_is_defined_and_its_value(client)
     ov = _send(client, "GET", "/pricing/overview")
     elec = next(r for r in ov["resources"] if r["code"] == "elec")
     site_line = next(ln for ln in elec["lines"] if ln["entity"] is None and ln["flow"] is None and not ln["is_revenue"])
-    assert site_line["rhythm"] == "schedule" and site_line["origin"] == "file" and site_line["now"]["unit_price"] in (0.28, 0.19)
-    assert site_line["range"] == {"min": 0.19, "max": 0.28} and site_line["next"]["reason"] in ("next_period", "new_version")
+    assert site_line["origin"] == "file"
+    if site_line["rhythm"] == "schedule":                                              # avant le 1er novembre 2026 : HP/HC
+        assert site_line["now"]["unit_price"] in (0.28, 0.19) and site_line["range"] == {"min": 0.19, "max": 0.28}
+        assert site_line["next"]["reason"] in ("next_period", "new_version")
+    else:                                                                              # depuis : contrat dynamique (série du marché + marge)
+        assert site_line["rhythm"] == "market" and site_line["next"]["reason"] == "new_version"
     assert any(ln["is_revenue"] for ln in elec["lines"])                              # l'injection du surplus est un revenu
     assert next(r for r in ov["resources"] if r["code"] == "air")["priced"] is False   # ressource sans prix : le dit
     mazout = next(r for r in ov["resources"] if r["code"] == "mazout")
@@ -892,3 +984,173 @@ def test_migration_013_can_be_replayed(client):
         assert {"rhythm", "origin", "status", "label", "created_by"} <= cols and "scenario" not in cols
         assert conn.execute("SELECT count(*) FROM tariff WHERE origin = 'delivery' AND code NOT LIKE 'plein%' AND code NOT LIKE 'achat%'").fetchone()[0] == 0
     assert _send(client, "GET", "/pricing/overview")["resources"]
+
+
+# --------------------------------------------------------------------- stocks : capteur de niveau déclaré, livraisons saisies, relevé de jauge (NOTES_L.md §B)
+SALT = "stock_sel"                                           # livré, SANS capteur de niveau : niveau déduit (≈)
+
+
+def _sel_cleanup():
+    with psycopg.connect(URL, autocommit=True) as conn:
+        conn.execute("DELETE FROM storage_gauge WHERE origin = 'manual' AND entity_code = %s", (SALT,))
+        conn.execute("DELETE FROM storage_delivery WHERE origin = 'manual' AND entity_code = %s", (SALT,))
+        from flowmon import storage as _storage
+        _storage.rebuild_fill_tariffs(conn, SALT, "sel")
+
+
+def test_the_state_of_a_stock_says_how_its_level_is_known(client):
+    cit = j(client, "/storage/citerne_mazout/state")
+    assert cit["mode"] == "sensor" and cit["delivered"] is True and cit["sensor"]["code"] == "niv_citerne_mazout"
+    assert cit["sensor"]["protocol"] == "simulated" and cit["last_gauge"] is None
+    silo = j(client, "/storage/silo_pse_brut/state")
+    assert silo["mode"] == "sensor" and silo["sensor"]["code"] == "niv_silo_pse_brut"
+    sel = j(client, f"/storage/{SALT}/state")
+    assert sel["mode"] == "deduced" and sel["delivered"] is True and sel["sensor"] is None and sel["unit"] == "kg" and sel["capacity"] == 800
+    internal = j(client, "/storage/silo_pse/state")
+    assert internal["mode"] is None and internal["delivered"] is False and internal["sensor"] is None
+    j(client, "/storage/fantome/state", 404)
+    j(client, "/storage/fournisseur_sel/state", 422)
+
+
+def test_the_list_of_stocks_tells_how_each_level_is_known(client):
+    rows = {r["entity"]: r for r in j(client, "/storage/stocks")["rows"]}
+    assert set(rows) == {"citerne_mazout", "silo_pse_brut", "silo_pse", SALT}
+    assert [rows[c]["mode"] for c in ("citerne_mazout", "silo_pse_brut", "silo_pse", SALT)] == ["sensor", "sensor", None, "deduced"]
+    assert [rows[c]["delivered"] for c in ("citerne_mazout", "silo_pse_brut", "silo_pse", SALT)] == [True, True, False, True]
+    assert rows[SALT]["unit"] == "kg" and rows[SALT]["capacity"] == 800 and rows[SALT]["sensor"] is None and rows[SALT]["entity_names"]["fr"] == "Stock de sel"
+    assert rows["citerne_mazout"]["sensor"]["code"] == "niv_citerne_mazout"
+    assert _browser_as(client, "ouvrier").get("/api/v1/storage/stocks").status_code == 200        # ni prix ni euros
+
+
+def test_the_declared_level_sensors_are_listed_with_their_stock(client):
+    rows = {s["code"]: s for s in j(client, "/sensors") if s["code"].startswith("niv_")}
+    assert set(rows) == {"niv_citerne_mazout", "niv_silo_pse_brut"}
+    assert rows["niv_citerne_mazout"]["flow_code"] is None and rows["niv_citerne_mazout"]["level_entity"] == "citerne_mazout"
+    assert rows["niv_citerne_mazout"]["level_resource"] == "mazout" and rows["niv_citerne_mazout"]["last_ts"] is not None
+
+
+def test_a_stock_with_a_sensor_has_no_gauge_but_a_stock_without_one_does(client):
+    body = {"t": "2026-10-20T08:00", "level": 400}
+    r = _post(client, "/storage/citerne_mazout/gauges", body)
+    assert r.status_code == 409 and r.json()["code"] == "has_level_sensor"
+    assert _post(client, "/storage/silo_pse/gauges", body).status_code == 422                     # stock interne : pas une livraison
+    try:
+        r = _post(client, f"/storage/{SALT}/gauges", body)
+        assert r.status_code == 201, r.text
+        assert r.json()["level"] == 400 and r.json()["t"].startswith("2026-10-20T08:00")
+        again = _post(client, f"/storage/{SALT}/gauges", body)
+        assert again.status_code == 409 and again.json()["code"] == "gauge_exists"
+        assert _post(client, f"/storage/{SALT}/gauges", {"t": "2026-10-20T09:00", "level": 5000}).json()["code"] == "level_above_capacity"
+        assert _post(client, f"/storage/{SALT}/gauges", {"t": "2099-01-01T09:00", "level": 10}).json()["code"] == "future_instant"
+        assert _post(client, f"/storage/{SALT}/gauges", {"t": "2026-10-20T09:00", "level": -3}).status_code == 422
+        assert _post(client, f"/storage/{SALT}/gauges", {"t": "pas une date", "level": 3}).status_code == 422
+        rows = j(client, f"/storage/{SALT}/gauges")["rows"]
+        assert any(g["level"] == 400 and g["simulated"] is False for g in rows)
+    finally:
+        _sel_cleanup()
+
+
+def test_the_deduced_level_is_the_gauge_plus_deliveries_minus_the_measured_outflow(client):
+    try:
+        assert _post(client, f"/storage/{SALT}/gauges", {"t": "2026-10-20T08:00", "level": 400}).status_code == 201
+        flow = j(client, f"/series?flows=stock_sel>adoucisseur:sel&from=2026-10-20T08:00&to=2026-10-21T08:00".replace(">", "%3E"))["series"][0]["points"]
+        out = sum(p["v"] for p in flow)
+        assert _post(client, f"/storage/{SALT}/deliveries", {"t": "2026-10-20T12:30", "quantity": 100}).status_code == 201
+        level = j(client, f"/storage/{SALT}/level?from=2026-10-20T08:00&to=2026-10-21T08:00&granularity=hour")
+        assert level["meta"]["mode"] == "deduced" and level["meta"]["estimated"] is True
+        assert all(r["estimated"] is True for r in level["rows"])
+        assert level["rows"][-1]["level"] == pytest.approx(400 + 100 - out, abs=0.01)             # 400 lus + 100 livrés - sortie mesurée
+        g = j(client, "/graph?at=2026-10-20T12:00")
+        item = next(n for n in g["nodes"] if n["code"] == SALT)["storage"][0]
+        assert item["resource"] == "sel" and item["estimated"] is True and item["measured"] is False and item["capacity"] == 800
+        assert item["source"] == "deduced" and item["level"] is not None and item["since"].startswith("2026-10-20T08:00")
+        cit = next(n for n in g["nodes"] if n["code"] == "citerne_mazout")["storage"][0]
+        assert cit["estimated"] is False and cit["measured"] is True and cit["source"] == "sensor"
+    finally:
+        _sel_cleanup()
+
+
+def test_a_stock_without_a_gauge_reading_shows_no_level_rather_than_a_made_up_one(client):
+    with psycopg.connect(URL, autocommit=True) as conn:
+        conn.execute("DELETE FROM storage_gauge WHERE entity_code = %s", (SALT,))          # y compris le relevé simulé de l'opérateur
+        try:
+            g = j(client, "/graph?at=2026-10-20T12:00")
+            item = next(n for n in g["nodes"] if n["code"] == SALT)["storage"][0]
+            assert item["level"] is None and item["estimated"] is False and item["capacity"] == 800
+            level = j(client, f"/storage/{SALT}/level?from=2026-10-20&to=2026-10-21")
+            assert level["rows"] == []
+            cons = j(client, f"/storage/{SALT}/consistency?from=2026-10-12&to=2026-10-26")
+            assert cons["available"] is False and cons["mode"] == "deduced"
+        finally:
+            conn.execute("TRUNCATE storage_gauge")                                         # ce que l'opérateur simulé en avait écrit est recréé par advance_tanks si besoin
+
+
+def test_a_manual_delivery_is_counted_once_and_priced_never_at_zero(client):
+    try:
+        r = _post(client, f"/storage/{SALT}/deliveries", {"t": "2026-10-21T10:00", "quantity": 500})
+        assert r.status_code == 201, r.text
+        d = r.json()
+        assert d["kind"] == "delivery" and d["status"] == "pending" and d["unit_price"] is None and d["quantity"] == 500
+        rows = j(client, "/storage/refills?entity=stock_sel")["rows"]
+        assert any(x["kind"] == "delivery" and x["id"] == d["id"] for x in rows)
+        assert j(client, "/storage/refills")["meta"]["pending"] >= 1
+        assert _post(client, f"/storage/{SALT}/deliveries", {"t": "2026-10-21T10:00", "quantity": 500}).json()["code"] == "delivery_exists"
+        for bad in ({"quantity": 0}, {"quantity": -5}, {"quantity": 5, "unit_price": 0}, {"quantity": 5, "unit_price": -1}):
+            assert _post(client, f"/storage/{SALT}/deliveries", {"t": "2026-10-21T14:00", **bad}).status_code == 422, bad
+        assert _post(client, f"/storage/{SALT}/deliveries/{d['id']}/price", {"unit_price": 0}).status_code == 422
+        priced = _post(client, f"/storage/{SALT}/deliveries/{d['id']}/price", {"unit_price": 0.35})
+        assert priced.status_code == 200 and priced.json()["status"] == "priced" and priced.json()["unit_price"] == pytest.approx(0.35)
+        with psycopg.connect(URL, autocommit=True) as conn:
+            codes = {r[0] for r in conn.execute("SELECT code FROM tariff WHERE origin = 'delivery'")}
+        assert f"achat_d{d['id']}" in codes and f"plein_d{d['id']}" in codes
+        # la livraison saisie est AUSSI la mesure du flux de livraison de son heure (jamais en double)
+        got = j(client, "/series?flows=fournisseur_sel>stock_sel:sel&from=2026-10-21T10:00&to=2026-10-21T11:00".replace(">", "%3E"))["series"][0]["points"]
+        assert got and got[0]["v"] == pytest.approx(500)
+        assert client.request("DELETE", f"/api/v1/storage/{SALT}/deliveries/{d['id']}", json={}).status_code == 204
+        assert client.request("DELETE", f"/api/v1/storage/{SALT}/deliveries/{d['id']}", json={}).status_code == 404
+        got = j(client, "/series?flows=fournisseur_sel>stock_sel:sel&from=2026-10-21T10:00&to=2026-10-21T11:00".replace(">", "%3E"))["series"][0]["points"]
+        assert not got or got[0]["v"] in (None, 0)
+    finally:
+        _sel_cleanup()
+
+
+def test_a_delivery_is_refused_where_nothing_is_delivered_or_where_a_detected_refill_already_is(client):
+    assert _post(client, "/storage/silo_pse/deliveries", {"t": "2026-10-21T10:00", "quantity": 5}).status_code == 422
+    assert _post(client, "/storage/fantome/deliveries", {"t": "2026-10-21T10:00", "quantity": 5}).status_code == 404
+    refill = j(client, "/storage/refills?entity=citerne_mazout")["rows"][0]
+    r = _post(client, "/storage/citerne_mazout/deliveries", {"t": refill["t"], "quantity": 1000})
+    assert r.status_code == 409 and r.json()["code"] == "refill_exists"
+
+
+def test_only_those_who_may_enter_stock_data_can(client):
+    ouvrier, viewer = _browser_as(client, "ouvrier"), _browser_as(client, "viewer")
+    for url in (f"/storage/{SALT}/deliveries", f"/storage/{SALT}/gauges"):
+        assert ouvrier.get("/api/v1" + url).status_code == 403                                 # prix : finance.read
+        assert viewer.get("/api/v1" + url).status_code == 200
+    body = {"t": "2026-10-20T08:00", "level": 300}
+    assert _post(viewer, f"/storage/{SALT}/gauges", body).status_code == 403
+    assert _post(ouvrier, f"/storage/{SALT}/gauges", body).status_code == 403
+    assert _post(viewer, f"/storage/{SALT}/deliveries", {"t": "2026-10-20T08:00", "quantity": 5}).status_code == 403
+    assert viewer.request("DELETE", f"/api/v1/storage/{SALT}/gauges/1", json={}).status_code == 403
+    assert viewer.request("DELETE", f"/api/v1/storage/{SALT}/deliveries/1", json={}).status_code == 403
+    assert ouvrier.get(f"/api/v1/storage/{SALT}/state").status_code == 200                    # le niveau n'est pas une donnée financière
+    assert ouvrier.get(f"/api/v1/storage/{SALT}/level?from=2026-10-20&to=2026-10-21").status_code == 200
+
+
+def test_the_gauge_check_compares_the_deduction_with_the_reading_and_the_status_follows_the_gap(client):
+    try:
+        out = sum(p["v"] for p in j(client, "/series?flows=stock_sel>adoucisseur:sel&from=2026-10-19T00:00&to=2026-10-20T00:00".replace(">", "%3E"))["series"][0]["points"])
+        assert out > 1
+        assert _post(client, f"/storage/{SALT}/gauges", {"t": "2026-10-19T00:00", "level": 700}).status_code == 201
+        assert _post(client, f"/storage/{SALT}/gauges", {"t": "2026-10-20T00:00", "level": round(700 - out)}).status_code == 201
+        cons = j(client, f"/storage/{SALT}/consistency?from=2026-10-19&to=2026-10-21")
+        assert cons["mode"] == "gauge" and cons["available"] is True and len(cons["gauges"]) >= 1
+        last = [g for g in cons["gauges"] if g["t"].startswith("2026-10-20T00:00")][0]
+        assert last["deduced"] == pytest.approx(700 - out, abs=0.5) and abs(last["difference"]) < 1 and cons["status"] in ("ok", "unknown")
+        assert _post(client, f"/storage/{SALT}/gauges", {"t": "2026-10-21T00:00", "level": 100}).status_code == 201          # 200 kg de moins que prévu
+        wrong = j(client, f"/storage/{SALT}/consistency?from=2026-10-20&to=2026-10-22")
+        assert wrong["status"] in ("warning", "alert", "unknown")
+        # le recoupement d'un stock avec capteur reste celui du niveau et du débitmètre
+        assert j(client, "/storage/citerne_mazout/consistency?from=2026-10-19&to=2026-10-26")["mode"] == "sensor"
+    finally:
+        _sel_cleanup()

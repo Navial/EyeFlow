@@ -1,13 +1,17 @@
 """Écran 1 (vue d'usine) et écran 2 (détail d'un équipement)."""
 from __future__ import annotations
 
+import datetime as dt
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from .auth_deps import COST_KEYS, costs_visible, hide_costs
+from .. import storage
+from .auth_deps import COST_KEYS, costs_visible, error, hide_costs
 from .i18n import NO_ZONE_NAME, NO_ZONE_NAMES, Names, get_names
-from .queries import ENTITY_FLOWS_COLUMNS, SERIES_COLUMNS, compute_series, entity_flow_rows, series_rows
+from .queries import (ENTITY_FLOWS_COLUMNS, SERIES_COLUMNS, check_value, compute_series, entity_flow_rows, flow_cost_totals, series_rows,
+                      share_of)
 from .routes_core import latest_complete_hour
-from .util import (HOUR, Period, bucket_label, bucket_sql, floor_hour, format_param, get_conn, get_site, granularity_param,
+from .util import (HOUR, UTC, Period, bucket_label, bucket_sql, floor_hour, format_param, get_conn, get_site, granularity_param,
                    local_iso, parse_time, period_params, select_flows, table_response)
 
 router = APIRouter(tags=["Diagramme et équipements"])
@@ -58,39 +62,174 @@ def _add_gains(conn, site, ts, edges, valued):
             e["gain"] = e["quantity"] * grid[e["resource"]] - e["cost"]
 
 
-@router.get("/graph", summary="Graphe de l'usine et valeurs d'une heure (vue d'usine)")
+HOUR_EDGES_SQL = """SELECT g.flow_code AS code, g.flow_name AS name, g.from_entity, g.to_entity, g.from_zone, g.to_zone, g.resource_code AS resource,
+                  g.unit, g.color, g.is_loss, g.measurement_mode AS mode,
+                  -- livraison déduite du niveau (mode computed) : si le niveau a été relevé cette heure-là et qu'aucun plein n'est
+                  -- détecté, la livraison vaut 0 (et non « pas de donnée ») ; de même pour un stock sans capteur dès son premier relevé de jauge
+                  -- (les livraisons saisies sont alors complètes : aucune saisie = aucune livraison)
+                  COALESCE(m.quantity, CASE WHEN g.measurement_mode = 'computed' AND (EXISTS (
+                      SELECT 1 FROM storage_reading r WHERE r.entity_code = g.to_entity AND r.resource_code = g.resource_code
+                      AND r.ts = %(ts)s) OR EXISTS (
+                      SELECT 1 FROM storage_gauge sg WHERE sg.entity_code = g.to_entity AND sg.resource_code = g.resource_code
+                      AND sg.ts < %(ts)s + interval '1 hour')) THEN 0.0 END) AS quantity, m.quality,
+                  -- provenance : type de la source de référence de l'heure (NULL = mesure directe ou pas de valeur)
+                  fs.kind AS source_kind
+           FROM v_flow_graph g LEFT JOIN measurement m ON m.flow_id = g.flow_id AND m.ts = %(ts)s
+                LEFT JOIN flow_source fs ON fs.source_id = m.source_id ORDER BY g.flow_code"""
+
+
+def provenance(e: dict) -> dict:
+    """Ajoute `estimated_share` (0..1 : part de la quantité de qualité 1 = estimée) et `source_kind` (sensor | estimate | manual | mixed | null)
+    à une ligne de flux du graphe, puis retire les colonnes de travail. Une heure : 0 ou 1. Une journée : par quantité (par heures si le total est nul).
+    `source_kind` vaut null pour une mesure directe (sans source) ; une journée qui mêle mesure directe et source donne `mixed` si les types diffèrent."""
+    if "n_hours" in e:                                                  # cumul d'une journée
+        kinds = set(e.pop("kinds") or [])
+        n_direct = e.pop("n_direct")
+        if kinds and n_direct:
+            kinds.add("sensor")                                         # une mesure directe est une mesure de capteur
+        e["source_kind"] = None if not kinds else next(iter(kinds)) if len(kinds) == 1 else "mixed"
+        e["estimated_share"] = share_of(e.pop("est_quantity"), e["quantity"], e.pop("est_hours"), e.pop("n_hours"))
+    else:                                                               # une heure
+        e["estimated_share"] = 1.0 if e.get("quality") == 1 and e.get("quantity") is not None else 0.0
+    return e
+
+
+def day_window(conn, site, ts) -> tuple[dt.datetime, dt.datetime]:
+    """Journée locale (minuit à minuit) qui contient `ts`, UTC ; pour le jour en cours, arrêtée à la dernière heure complète :
+    `[début, fin[` couvre les heures déjà mesurées."""
+    tz = site["tz"]
+    day = ts.astimezone(tz).date()
+    start = dt.datetime.combine(day, dt.time(0), tzinfo=tz).astimezone(UTC)
+    end = dt.datetime.combine(day + dt.timedelta(days=1), dt.time(0), tzinfo=tz).astimezone(UTC)
+    latest = latest_complete_hour(conn)
+    return start, min(end, latest + HOUR) if latest is not None else end
+
+
+def day_edges(conn, site, start, end, valued: set[str]) -> list[dict]:
+    """Les flux sur la journée `[start, end[` : mêmes champs que pour une heure, mais en cumul. `quantity` = somme des heures mesurées
+    (vide s'il n'y en a aucune), `quality` = la pire de la journée, `unit_price` = prix moyen pondéré par les quantités, `cost` = somme
+    des heures tarifées (vide si aucune), `gain` = somme des gains horaires ; `price_period` est vide (la plage change dans la journée)."""
+    edges = conn.execute(
+        """SELECT g.flow_id, g.flow_code AS code, g.flow_name AS name, g.from_entity, g.to_entity, g.from_zone, g.to_zone, g.resource_code AS resource,
+                  g.unit, g.color, g.is_loss, g.measurement_mode AS mode, sum(m.quantity) AS quantity, max(m.quality) AS quality,
+                  -- provenance (voir `provenance`) : quantité et heures estimées (qualité 1), types des sources de référence
+                  sum(m.quantity) FILTER (WHERE m.quality = 1) AS est_quantity, count(m.ts) AS n_hours,
+                  count(m.ts) FILTER (WHERE m.quality = 1) AS est_hours, count(m.ts) FILTER (WHERE m.source_id IS NULL) AS n_direct,
+                  array_agg(DISTINCT fs.kind) FILTER (WHERE fs.kind IS NOT NULL) AS kinds
+           FROM v_flow_graph g LEFT JOIN measurement m ON m.flow_id = g.flow_id AND m.ts >= %(s)s AND m.ts < %(e)s
+                LEFT JOIN flow_source fs ON fs.source_id = m.source_id
+           GROUP BY g.flow_id, g.flow_code, g.flow_name, g.from_entity, g.to_entity, g.from_zone, g.to_zone, g.resource_code, g.unit, g.color,
+                    g.is_loss, g.measurement_mode
+           ORDER BY g.flow_code""", {"s": start, "e": end}).fetchall()
+    # Livraison déduite du niveau (mode computed) : un niveau relevé dans la journée sans plein détecté vaut 0 livraison, pas « pas de donnée ».
+    read = {(r["entity_code"], r["resource_code"]) for r in conn.execute(
+        "SELECT DISTINCT entity_code, resource_code FROM storage_reading WHERE ts >= %s AND ts < %s", (start, end)).fetchall()}
+    read |= {(r["entity_code"], r["resource_code"]) for r in conn.execute(                    # stock sans capteur : dès le premier relevé de jauge
+        "SELECT DISTINCT entity_code, resource_code FROM storage_gauge WHERE ts < %s", (end,)).fetchall()}
+    for e in edges:
+        if e["quantity"] is None and e["mode"] == "computed" and (e["to_entity"], e["resource"]) in read:
+            e["quantity"] = 0.0
+    ids = [e["flow_id"] for e in edges if e["resource"] in valued]
+    totals = flow_cost_totals(conn, ids, start, end)
+    for e in edges:
+        c = totals.get(e["flow_id"]) if e["resource"] in valued else None
+        e["unit_price"], e["price_period"], e["cost"] = (c["unit_price_avg"], None, c["cost"]) if c else (None, None, None)
+        e["gain"] = None
+    if valued:
+        hourly = conn.execute(
+            """SELECT ts, flow_code AS code, resource_code AS resource, from_entity, to_entity, quantity, cost
+               FROM v_flow_cost WHERE ts >= %s AND ts < %s AND resource_code = ANY(%s) ORDER BY ts""", (start, end, sorted(valued))).fetchall()
+        by_hour: dict[dt.datetime, list[dict]] = {}
+        for r in hourly:
+            by_hour.setdefault(r["ts"], []).append(r)
+        gain: dict[str, float] = {}
+        for ts, rows in by_hour.items():
+            _add_gains(conn, site, ts, rows, valued)
+            for r in rows:
+                if r["gain"] is not None:
+                    gain[r["code"]] = gain.get(r["code"], 0.0) + r["gain"]
+        for e in edges:
+            e["gain"] = gain.get(e["code"])
+    for e in edges:
+        e.pop("flow_id")
+        provenance(e)
+    return edges
+
+
+def _storage_levels(conn, site, level_ts) -> dict[str, list[dict]]:
+    """Niveau de chaque stock à l'heure `level_ts` (fin d'heure) : {équipement: [{resource, level, capacity, measured, estimated, source, since}]}.
+
+    Un stock = un équipement qui a une entrée d'usage « stockage ». Trois façons de connaître son niveau (flowmon/storage.py `level_mode`) :
+    * `sensor`  : relevé d'un capteur de niveau (citerne, silo livré...) -> `measured: true` ; sans relevé à cette heure, pas de niveau (jamais le niveau calculé) ;
+    * `deduced` : stock livré SANS capteur -> dernier relevé de jauge + livraisons saisies - sorties mesurées, `estimated: true` (≈) ; sans relevé de jauge, pas de niveau ;
+    * sinon (stock rempli par un équipement) : niveau calculé entrées - sorties de `v_storage_level` (comme avant).
+    """
+    if level_ts is None:
+        levels, readings = {}, {}
+    else:
+        levels = {(r["entity_code"], r["resource_code"]): r for r in conn.execute(
+            "SELECT entity_code, resource_code, level, capacity FROM v_storage_level WHERE ts = %s", (level_ts,)).fetchall()}
+        readings = {(r["entity_code"], r["resource_code"]): r["level"] for r in conn.execute(
+            "SELECT entity_code, resource_code, level FROM storage_reading WHERE ts = %s", (level_ts,)).fetchall()}
+    stocks = {(r["to_entity"], r["resource_code"]) for r in conn.execute(
+        "SELECT DISTINCT to_entity, resource_code FROM flow WHERE usage = 'storage' AND active").fetchall()} | set(levels) | set(readings)
+    out: dict[str, list[dict]] = {}
+    hour = None if level_ts is None else floor_hour(level_ts)
+    for (ent, res) in sorted(stocks):
+        mode = storage.level_mode(conn, ent, res)
+        capacity = levels[(ent, res)]["capacity"] if (ent, res) in levels else storage.capacity_of(conn, ent, res)
+        item = {"resource": res, "level": None, "capacity": capacity, "measured": False, "estimated": False, "source": "computed", "since": None}
+        if mode == "sensor":
+            item.update(level=readings.get((ent, res)), measured=True, source="sensor")
+        elif mode == "deduced":
+            got = None if hour is None else storage.deduced_levels(conn, ent, res, hour, hour + HOUR).get(hour)
+            item.update(level=None if got is None else got["level"], estimated=got is not None and got["level"] is not None, source="deduced",
+                        since=None if got is None else local_iso(got["since"], site["tz"]))
+        elif (ent, res) in levels:
+            item["level"] = levels[(ent, res)]["level"]
+        out.setdefault(ent, []).append(item)
+    return out
+
+
+@router.get("/graph", summary="Graphe de l'usine et valeurs d'une heure ou d'une journée (vue d'usine)")
 def graph(at: str | None = Query(None, description="heure affichée (AAAA-MM-JJTHH:00, heure locale) ; défaut : dernière heure complète"),
           level: str = Query("flows", description="flows = entités et flèches ; zones = zones et flux entre zones"),
+          span: str = Query("hour", description="hour = l'heure `at` ; day = cumul de la journée locale qui contient `at` (le jour en cours : depuis minuit jusqu'à la dernière heure complète)"),
           conn=Depends(get_conn), site=Depends(get_site), names: Names = Depends(get_names),
           costs: bool = Depends(costs_visible)):
     """Renvoie tout le graphe : le filtrage (ressources, zones, équipements, pertes) se fait côté navigateur."""
     if level not in ("flows", "zones"):
         raise HTTPException(422, "`level` doit être flows ou zones")
+    if span not in ("hour", "day"):
+        raise HTTPException(422, "`span` doit être hour ou day")
     tz = site["tz"]
     ts = _at(conn, site, at)
     resources = conn.execute("SELECT code, name, unit, category, color, icon, valuation FROM resource ORDER BY code").fetchall()
     zones = conn.execute("SELECT code, name, parent_code, boundary FROM zone ORDER BY code").fetchall()
-    edges = conn.execute(
-        """SELECT g.flow_code AS code, g.flow_name AS name, g.from_entity, g.to_entity, g.from_zone, g.to_zone, g.resource_code AS resource,
-                  g.unit, g.color, g.is_loss, g.measurement_mode AS mode,
-                  -- livraison déduite du niveau (mode computed) : si le niveau a été relevé cette heure-là et qu'aucun plein n'est
-                  -- détecté, la livraison vaut 0 (et non « pas de donnée »)
-                  COALESCE(m.quantity, CASE WHEN g.measurement_mode = 'computed' AND EXISTS (
-                      SELECT 1 FROM storage_reading r WHERE r.entity_code = g.to_entity AND r.resource_code = g.resource_code
-                      AND r.ts = %(ts)s) THEN 0.0 END) AS quantity, m.quality
-           FROM v_flow_graph g LEFT JOIN measurement m ON m.flow_id = g.flow_id AND m.ts = %(ts)s ORDER BY g.flow_code""", {"ts": ts}).fetchall()
-    # Valeur en euros (tarif réel de l'heure) des seules ressources valorisées par tarif ; NULL = pas de tarif ce jour-là.
     valued = {r["code"] for r in resources if r["valuation"] == "tariff"}
-    prices = {r["flow_code"]: r for r in conn.execute(
-        "SELECT flow_code, unit_price, period_name, cost FROM v_flow_cost WHERE ts = %s", (ts,)).fetchall()} if valued else {}
-    for e in edges:
-        p = prices.get(e["code"]) if e["resource"] in valued else None
-        e["unit_price"], e["price_period"], e["cost"] = (p["unit_price"], p["period_name"], p["cost"]) if p else (None, None, None)
-    _add_gains(conn, site, ts, edges, valued)
+    day = span == "day" and ts is not None
+    if day:
+        start, end = day_window(conn, site, ts)
+        edges = day_edges(conn, site, start, end, valued)
+        hours = conn.execute("SELECT count(DISTINCT ts) AS n, max(ts) AS last FROM measurement WHERE ts >= %s AND ts < %s", (start, end)).fetchone()
+        level_ts = hours["last"] or ts            # niveaux des stocks : ceux de la dernière heure de la journée
+    else:
+        edges = [provenance(e) for e in conn.execute(HOUR_EDGES_SQL, {"ts": ts}).fetchall()]
+        level_ts = ts
+        # Valeur en euros (tarif réel de l'heure) des seules ressources valorisées par tarif ; NULL = pas de tarif ce jour-là.
+        prices = {r["flow_code"]: r for r in conn.execute(
+            "SELECT flow_code, unit_price, period_name, cost FROM v_flow_cost WHERE ts = %s", (ts,)).fetchall()} if valued else {}
+        for e in edges:
+            p = prices.get(e["code"]) if e["resource"] in valued else None
+            e["unit_price"], e["price_period"], e["cost"] = (p["unit_price"], p["period_name"], p["cost"]) if p else (None, None, None)
+        _add_gains(conn, site, ts, edges, valued)
     names.add(resources, "resource")
     names.add(zones, "zone")
-    base = {"at": local_iso(ts, tz), "timezone": site["timezone"], "currency": site["currency"], "level": level,
-            "resources": resources, "zones": zones}
+    base = {"at": local_iso(start if day else ts, tz), "timezone": site["timezone"], "currency": site["currency"], "level": level,
+            "span": "day" if day else "hour", "resources": resources, "zones": zones}
+    if day:
+        # `to` : fin (exclue) des heures cumulées ; `hours` : nombre d'heures mesurées dans la journée.
+        base.update({"to": local_iso(end, tz), "hours": hours["n"]})
     if level == "zones":
         agg: dict[tuple, dict] = {}
         for e in edges:
@@ -112,18 +251,9 @@ def graph(at: str | None = Query(None, description="heure affichée (AAAA-MM-JJT
     nodes = conn.execute(
         """SELECT e.code, e.name, e.zone_code AS zone, e.display, e.description
            FROM entity e WHERE e.active ORDER BY e.code""").fetchall()
-    levels = {(r["entity_code"], r["resource_code"]): r for r in conn.execute(
-        "SELECT entity_code, resource_code, level, capacity FROM v_storage_level WHERE ts = %s", (ts,)).fetchall()}
-    # Niveau RELEVÉ par un capteur (citerne) : il remplace le niveau calculé (entrées - sorties) qui dérive avec le temps.
-    readings = {(r["entity_code"], r["resource_code"]): r["level"] for r in conn.execute(
-        "SELECT entity_code, resource_code, level FROM storage_reading WHERE ts = %s", (ts,)).fetchall()}
+    stocks_by_entity = _storage_levels(conn, site, level_ts)
     for n in nodes:
-        # Un stock = un équipement qui a une entrée d'usage « stockage » (donc des niveaux calculés) ou des relevés de niveau.
-        n["storage"] = [{"resource": res,
-                         "level": readings[(ent, res)] if (ent, res) in readings else levels[(ent, res)]["level"],
-                         "capacity": levels[(ent, res)]["capacity"] if (ent, res) in levels else None,
-                         "measured": (ent, res) in readings}
-                        for (ent, res) in sorted(set(levels) | set(readings)) if ent == n["code"]] or None
+        n["storage"] = stocks_by_entity.get(n["code"]) or None
     names.add(nodes, "entity")
     for e in edges:
         e.pop("from_zone"), e.pop("to_zone")
@@ -208,30 +338,70 @@ def entity_flows(code: str, period: Period = Depends(period_params),
 
 @router.get("/entities/{code}/series", summary="Courbes des flux entrants et sortants d'un équipement")
 def entity_series(code: str, direction: str = "both", resource: str | None = None, include_losses: bool = True, agg: str = "sum",
+                  value: str = Query("quantity", description="quantity | cost (valeur en euros, rôles `finance.read`)"),
                   period: Period = Depends(period_params), granularity: str = Depends(granularity_param),
-                  fmt: str = Depends(format_param), conn=Depends(get_conn)):
+                  fmt: str = Depends(format_param), conn=Depends(get_conn), site=Depends(get_site), costs: bool = Depends(costs_visible)):
     _entity_or_404(conn, code)
+    if check_value(value) == "cost" and not costs:
+        raise error("forbidden")
     flows = select_flows(conn, entity=code, direction=direction, resource=resource, include_losses=include_losses)
-    series = compute_series(conn, flows, period, granularity, agg)
+    series = compute_series(conn, flows, period, granularity, agg, value)
     if fmt == "csv":
-        return table_response(series_rows(series), SERIES_COLUMNS, fmt, filename=f"{code}_series")
-    return {"meta": {**period.meta(), "granularity": granularity, "agg": agg, "entity": code}, "series": series}
+        return table_response(series_rows(series, site["currency"] if value == "cost" else None), SERIES_COLUMNS, fmt, filename=f"{code}_series")
+    meta = {**period.meta(), "granularity": granularity, "agg": agg, "entity": code, "value": value}
+    if value == "cost":
+        meta["currency"] = site["currency"]
+    return {"meta": meta, "series": series}
 
 
-@router.get("/storage/{code}/level", summary="Niveau calculé d'un stock (silo) dans le temps")
+@router.get("/storage/{code}/level", summary="Niveau d'un stock dans le temps : relevé par le capteur, déduit (≈) ou calculé")
 def storage_level(code: str, period: Period = Depends(period_params), granularity: str = Depends(granularity_param),
-                  fmt: str = Depends(format_param), conn=Depends(get_conn)):
+                  fmt: str = Depends(format_param), resource: str | None = Query(None, description="ressource du stock (vide = la première)"),
+                  conn=Depends(get_conn)):
+    """Selon `storage.level_mode` : `sensor` = relevés du capteur de niveau ; `deduced` = niveau déduit (jauge + livraisons - sorties), `estimated: true` ;
+    sinon niveau calculé entrées - sorties (stock rempli par un équipement), comme avant. `net_change` = variation du niveau dans la période."""
     e = _entity_or_404(conn, code)
     if not conn.execute("SELECT 1 FROM flow WHERE to_entity = %s AND usage = 'storage' AND active", (code,)).fetchone():
         raise HTTPException(422, f"'{code}' n'est pas un stock (aucune entrée d'usage « stockage »)")
+    stored = storage.stock_resources(conn, code)
+    if resource is not None and resource not in stored:
+        raise HTTPException(422, f"'{code}' ne stocke pas la ressource '{resource}'")
+    resource = resource or stored[0]
+    mode = storage.level_mode(conn, code, resource)
+    params = {"c": code, "r": resource, "s": period.start, "e": period.end, "tz": period.tz.key}
     bucket = bucket_sql(granularity, "ts")
-    rows = conn.execute(
-        f"""SELECT {bucket} AS b, resource_code AS resource, min(level) AS level_min, max(level) AS level_max,
-                   (array_agg(level ORDER BY ts DESC))[1] AS level_end, sum(net_change) AS net_change, max(capacity) AS capacity
-            FROM v_storage_level WHERE entity_code = %(c)s AND ts >= %(s)s AND ts < %(e)s GROUP BY 1, 2 ORDER BY 1""",
-        {"c": code, "s": period.start, "e": period.end, "tz": period.tz.key}).fetchall()
-    out = [{"t": bucket_label(r["b"], granularity, period.tz), "resource": r["resource"], "level": r["level_end"],
-            "level_min": r["level_min"], "level_max": r["level_max"], "net_change": r["net_change"], "capacity": r["capacity"]} for r in rows]
-    cols = ["t", "resource", "level", "level_min", "level_max", "net_change", "capacity"]
-    return table_response(out, cols, fmt, {**period.meta(), "granularity": granularity, "entity": code,
-                                           "note": "niveau calculé (entrées - sorties), non mesuré"}, f"{code}_niveau")
+    capacity = storage.capacity_of(conn, code, resource)
+    if mode in ("sensor", "deduced"):
+        # série horaire (niveau en fin d'heure) + une heure avant la période pour la variation de la première heure
+        if mode == "sensor":
+            hourly = {r["ts"].astimezone(UTC): r["level"] for r in conn.execute(
+                "SELECT ts, level FROM storage_reading WHERE entity_code = %(c)s AND resource_code = %(r)s AND ts >= %(s)s - interval '1 hour' AND ts < %(e)s",
+                params).fetchall()}
+        else:
+            hourly = {h: v["level"] for h, v in storage.deduced_levels(conn, code, resource, floor_hour(period.start) - HOUR, period.end).items()
+                      if v["level"] is not None}
+        stamps = sorted(h for h in hourly if h >= period.start)
+        levels = [hourly[h] for h in stamps]
+        changes = [hourly[h] - hourly[h - HOUR] if (h - HOUR) in hourly else None for h in stamps]
+        rows = conn.execute(
+            f"""SELECT {bucket} AS b, min(level) AS level_min, max(level) AS level_max, (array_agg(level ORDER BY ts DESC))[1] AS level_end,
+                       sum(change) AS net_change
+                FROM unnest(%(ts)s::timestamptz[], %(lv)s::float8[], %(ch)s::float8[]) AS t(ts, level, change) GROUP BY 1 ORDER BY 1""",
+            {"tz": period.tz.key, "ts": stamps, "lv": levels, "ch": changes}).fetchall()
+        out = [{"t": bucket_label(r["b"], granularity, period.tz), "resource": resource, "level": r["level_end"], "level_min": r["level_min"],
+                "level_max": r["level_max"], "net_change": r["net_change"], "capacity": capacity, "estimated": mode == "deduced"} for r in rows]
+        note = ("niveau déduit (dernier relevé de jauge + livraisons - sorties mesurées), estimé" if mode == "deduced"
+                else "niveau relevé par le capteur de niveau")
+    else:
+        rows = conn.execute(
+            f"""SELECT {bucket} AS b, resource_code AS resource, min(level) AS level_min, max(level) AS level_max,
+                       (array_agg(level ORDER BY ts DESC))[1] AS level_end, sum(net_change) AS net_change, max(capacity) AS capacity
+                FROM v_storage_level WHERE entity_code = %(c)s AND resource_code = %(r)s AND ts >= %(s)s AND ts < %(e)s GROUP BY 1, 2 ORDER BY 1""",
+            params).fetchall()
+        out = [{"t": bucket_label(r["b"], granularity, period.tz), "resource": r["resource"], "level": r["level_end"],
+                "level_min": r["level_min"], "level_max": r["level_max"], "net_change": r["net_change"], "capacity": r["capacity"],
+                "estimated": False} for r in rows]
+        note = "niveau calculé (entrées - sorties), non mesuré"
+    cols = ["t", "resource", "level", "level_min", "level_max", "net_change", "capacity", "estimated"]
+    return table_response(out, cols, fmt, {**period.meta(), "granularity": granularity, "entity": code, "resource": resource, "mode": mode,
+                                           "estimated": mode == "deduced", "note": note}, f"{code}_niveau")

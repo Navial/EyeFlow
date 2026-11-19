@@ -5,9 +5,11 @@ import { useT, type TKey } from '../../i18n'
 import { useAuth } from '../../auth/AuthContext'
 import { canEditPrices } from '../../auth/model'
 import { AddPrice } from '../prices/AddPrice'
+import { routeHref } from '../../state/route'
 import { useEditor, type EditTarget } from './EditContext'
 
-const ITEMS: { type: EditTarget['type']; label: TKey; hint: TKey; icon: typeof Cog }[] = [
+/** `flow` n'est pas une fenêtre : « Flux » ouvre l'assistant de la page Flux (#/flux?new=1). */
+const ITEMS: { type: EditTarget['type'] | 'flow'; label: TKey; hint: TKey; icon: typeof Cog }[] = [
   { type: 'entity', label: 'edit.menu.entity', hint: 'edit.menu.entityHint', icon: Cog },
   { type: 'resource', label: 'edit.menu.resource', hint: 'edit.menu.resourceHint', icon: Boxes },
   { type: 'zone', label: 'edit.menu.zone', hint: 'edit.menu.zoneHint', icon: Layers },
@@ -39,7 +41,7 @@ export function AddMenu() {
       {shown && (
         <div className="popover menu" role="menu">
           {ITEMS.map((it) => (
-            <button key={it.type} role="menuitem" className="menu-item" onClick={() => { setShown(false); open({ type: it.type, code: null }) }}>
+            <button key={it.type} role="menuitem" className="menu-item" onClick={() => { setShown(false); if (it.type === 'flow') window.location.hash = routeHref('flux', { new: '1' }).slice(1); else open({ type: it.type, code: null }) }}>
               <Icon icon={it.icon} size={17} />
               <span><b>{t(it.label)}</b><em>{t(it.hint)}</em></span>
             </button>

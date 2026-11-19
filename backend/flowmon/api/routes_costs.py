@@ -21,6 +21,11 @@ def _bucket(granularity: str, column: str = "ts") -> str:
     return "NULL::date" if granularity == "total" else bucket_sql(granularity, column)
 
 
+def _amount_share(estimated, total) -> float:
+    """Part (0..1) d'un montant calculée sur des quantités estimées (montants en valeur absolue : un revenu compte comme une dépense)."""
+    return min(1.0, (estimated or 0.0) / total) if total and total > 0 else 0.0
+
+
 def _label(value, granularity, tz):
     return None if granularity == "total" or value is None else bucket_label(value, granularity, tz)
 
@@ -31,16 +36,21 @@ def bill(group_by: str = Query("resource", description="resource | flow"), granu
     if group_by not in ("resource", "flow"):
         raise HTTPException(422, "`group_by` doit être resource ou flow")
     key = "flow_code" if group_by == "flow" else "resource_code"
+    # Provenance : la vue de la facture n'a pas la qualité, on la lit dans `measurement` (clé primaire flux + heure). Part estimée = part du
+    # MONTANT (valeur absolue du coût) dont la quantité est de qualité 1 (estimée ou répartie).
     rows = conn.execute(
-        f"""SELECT {_bucket(granularity)} AS b, {key} AS k, max(resource_code) AS resource, sum(quantity) AS quantity, sum(cost) AS cost,
-                   count(*) FILTER (WHERE cost IS NULL) AS uncosted
-            FROM v_site_bill WHERE ts >= %(s)s AND ts < %(e)s
+        f"""SELECT {_bucket(granularity, 'sb.ts')} AS b, sb.{key} AS k, max(sb.resource_code) AS resource, sum(sb.quantity) AS quantity, sum(sb.cost) AS cost,
+                   count(*) FILTER (WHERE sb.cost IS NULL) AS uncosted, sum(abs(sb.cost)) AS abs_cost,
+                   sum(abs(sb.cost)) FILTER (WHERE m.quality = 1) AS abs_estimated
+            FROM v_site_bill sb JOIN flow f ON f.code = sb.flow_code JOIN measurement m ON m.flow_id = f.flow_id AND m.ts = sb.ts
+            WHERE sb.ts >= %(s)s AND sb.ts < %(e)s
             GROUP BY 1, 2 ORDER BY 1, 2""", {"s": period.start, "e": period.end, "tz": period.tz.key}).fetchall()
     out = [{"t": _label(r["b"], granularity, period.tz), group_by: r["k"], "resource": r["resource"], "quantity": r["quantity"],
-            "cost": r["cost"], "uncosted_hours": r["uncosted"]} for r in rows]
+            "cost": r["cost"], "uncosted_hours": r["uncosted"], "estimated_share": _amount_share(r["abs_estimated"], r["abs_cost"])} for r in rows]
     total = sum(r["cost"] for r in out if r["cost"] is not None)
     cols = (["t"] if granularity != "total" else []) + ([group_by] if group_by == "flow" else []) + ["resource", "quantity", "cost", "uncosted_hours"]
     return table_response(out, cols, fmt, {**period.meta(), "currency": site["currency"], "net_total": total,
+                                           "estimated_share": _amount_share(sum(r["abs_estimated"] or 0 for r in rows), sum(r["abs_cost"] or 0 for r in rows)),
                                            "note": "injection du surplus = revenu (coût négatif) ; coût vide = pas de tarif sur ces heures"}, "facture")
 
 
@@ -48,11 +58,15 @@ def bill(group_by: str = Query("resource", description="resource | flow"), granu
 def by_entity(period: Period = Depends(period_params), fmt: str = Depends(format_param),
               conn=Depends(get_conn), site=Depends(get_site), names: Names = Depends(get_names)):
     rows = conn.execute(
-        """SELECT c.to_entity AS entity, e.name AS entity_name, c.resource_code AS resource, sum(c.quantity) AS quantity, sum(c.cost) AS cost
+        """SELECT c.to_entity AS entity, e.name AS entity_name, c.resource_code AS resource, sum(c.quantity) AS quantity, sum(c.cost) AS cost,
+                  sum(abs(c.cost)) AS abs_cost, sum(abs(c.cost)) FILTER (WHERE m.quality = 1) AS abs_estimated
            FROM v_flow_cost c
            JOIN flow f ON f.flow_id = c.flow_id AND f.usage = 'consumption' AND NOT f.is_loss
+           JOIN measurement m ON m.flow_id = c.flow_id AND m.ts = c.ts
            JOIN entity e ON e.code = c.to_entity LEFT JOIN zone z ON z.code = e.zone_code
            WHERE z.boundary IS NULL AND c.ts >= %s AND c.ts < %s GROUP BY 1, 2, 3 ORDER BY 1, 3""", (period.start, period.end)).fetchall()
+    for r in rows:                                                       # part du montant calculée sur des quantités estimées (qualité 1)
+        r["estimated_share"] = _amount_share(r.pop("abs_estimated"), r.pop("abs_cost"))
     names.add(rows, "entity", "entity", "entity_names")
     return table_response(rows, ["entity", "entity_name", "resource", "quantity", "cost"], fmt,
                           {**period.meta(), "currency": site["currency"],

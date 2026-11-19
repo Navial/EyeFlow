@@ -2,7 +2,8 @@
  * Modèle du diagramme : structure (zones, machines), agrégation des flux quand une zone est repliée,
  * pastilles de quantités par nœud. Fonctions pures, testées sans navigateur.
  */
-import type { GraphEdge, GraphNode, GraphResponse, GraphZone, ZoneBoundary } from '../../api/types'
+import type { GraphEdge, GraphNode, GraphResponse, GraphZone, SourceKind, ZoneBoundary } from '../../api/types'
+import { mergeSourceKinds, normShare, weightedShare } from '../../lib/provenance'
 
 export const NODE_W = 178
 export const CHIP_ROW_H = 20
@@ -113,6 +114,10 @@ export interface DisplayEdge {
   valued: boolean
   /** Plus-value par rapport à un achat au réseau (flux sortant d'une source) ; null = sans objet. */
   gain: number | null
+  /** Part (0..1) de la quantité qui est ESTIMÉE (flux réunis : moyenne pondérée par la quantité) ; 0 = mesurée. */
+  estimatedShare: number
+  /** Type de la source de référence (« mixed » si les flux réunis diffèrent) ; null = flux sans source déclarée. */
+  sourceKind: SourceKind | 'mixed' | null
 }
 
 /** Réunit les flux qui relient les mêmes deux nœuds pour la même ressource ; supprime ceux internes à un groupe replié. */
@@ -121,6 +126,7 @@ export function aggregateEdges(
   valuedResources: ReadonlySet<string> = new Set(),
 ): DisplayEdge[] {
   const out = new Map<string, DisplayEdge>()
+  const members = new Map<string, GraphEdge[]>()
   for (const e of edges) {
     if (!accept(e)) continue
     const source = nodeIdFor(s, e.from_entity, collapsed)
@@ -131,17 +137,27 @@ export function aggregateEdges(
     if (cur) {
       cur.count++
       cur.codes.push(e.code)
+      members.get(key)!.push(e)
       if (e.quantity !== null) cur.quantity = (cur.quantity ?? 0) + e.quantity
       if (e.cost !== undefined && e.cost !== null) cur.cost = (cur.cost ?? 0) + e.cost
       if (e.gain !== undefined && e.gain !== null) cur.gain = (cur.gain ?? 0) + e.gain
       if (cur.mode !== e.mode) cur.mode = 'mixed'
     } else {
+      members.set(key, [e])
       out.set(key, {
         id: key, source, target, resource: e.resource, color: e.color, unit: e.unit, quantity: e.quantity,
         isLoss: e.is_loss, count: 1, codes: [e.code], mode: e.mode,
         cost: e.cost ?? null, valued: valuedResources.has(e.resource), gain: e.gain ?? null,
+        estimatedShare: normShare(e.estimated_share), sourceKind: e.source_kind ?? null,
       })
     }
+  }
+  // Provenance des flux réunis (zone repliée) : part estimée pondérée par la quantité, type de source commun ou « mixed ».
+  for (const [key, list] of members) {
+    if (list.length < 2) continue
+    const d = out.get(key)!
+    d.estimatedShare = weightedShare(list.map((e) => ({ weight: e.quantity, share: e.estimated_share })))
+    d.sourceKind = mergeSourceKinds(list.map((e) => e.source_kind))
   }
   return [...out.values()]
 }
@@ -157,11 +173,14 @@ export interface Chip {
   cost: number | null
   valued: boolean
   gain: number | null
+  /** Part (0..1) de la quantité estimée (pondérée par la quantité des flux réunis dans la pastille). */
+  estimatedShare: number
 }
 
 /** Pastilles « ressource + quantité » de chaque nœud : ce qui entre, puis ce qui sort. */
 export function chipsByNode(edges: DisplayEdge[]): Map<string, Chip[]> {
   const acc = new Map<string, Map<string, Chip>>()
+  const shares = new Map<Chip, { weight: number | null; share: number }[]>()
   const push = (node: string, dir: 'in' | 'out', e: DisplayEdge) => {
     const m = acc.get(node) ?? new Map<string, Chip>()
     acc.set(node, m)
@@ -171,8 +190,11 @@ export function chipsByNode(edges: DisplayEdge[]): Map<string, Chip[]> {
       if (e.quantity !== null) c.quantity = (c.quantity ?? 0) + e.quantity
       if (e.cost !== null) c.cost = (c.cost ?? 0) + e.cost
       if (e.gain !== null) c.gain = (c.gain ?? 0) + e.gain
+      shares.get(c)!.push({ weight: e.quantity, share: e.estimatedShare })
     } else {
-      m.set(key, { key, resource: e.resource, color: e.color, unit: e.unit, dir, quantity: e.quantity, isLoss: e.isLoss, cost: e.cost, valued: e.valued, gain: e.gain })
+      const chip: Chip = { key, resource: e.resource, color: e.color, unit: e.unit, dir, quantity: e.quantity, isLoss: e.isLoss, cost: e.cost, valued: e.valued, gain: e.gain, estimatedShare: e.estimatedShare }
+      m.set(key, chip)
+      shares.set(chip, [{ weight: e.quantity, share: e.estimatedShare }])
     }
   }
   for (const e of edges) {
@@ -181,6 +203,10 @@ export function chipsByNode(edges: DisplayEdge[]): Map<string, Chip[]> {
   }
   const result = new Map<string, Chip[]>()
   for (const [node, m] of acc) {
+    for (const c of m.values()) {
+      const list = shares.get(c)!
+      if (list.length > 1) c.estimatedShare = weightedShare(list)
+    }
     result.set(node, [...m.values()].sort((a, b) => (a.dir === b.dir ? a.resource.localeCompare(b.resource) : a.dir === 'in' ? -1 : 1)))
   }
   return result
@@ -262,6 +288,19 @@ export function hourBill(edges: readonly PricedEdge[], roles: Pick<NodeRoles, 'i
     .map((e) => e.cost ?? (e.quantity === 0 ? 0 : null))
     .filter((c): c is number => c !== null)
   return costs.length ? costs.reduce((a, c) => a + c, 0) : null
+}
+
+/**
+ * Part (0..1) de la facture de l'heure calculée sur des quantités estimées : même flux que `hourBill`, pondérés par la valeur absolue de leur coût
+ * (un revenu pèse comme une dépense). 0 si rien n'est chiffrable ou si rien n'est estimé.
+ */
+export function hourBillShare(edges: readonly (PricedEdge & Pick<GraphEdge, 'estimated_share'>)[], roles: Pick<NodeRoles, 'isIn'>): number {
+  return weightedShare(
+    edges
+      .filter((e) => roles.isIn(e.from_entity) || roles.isIn(e.to_entity))
+      .filter((e) => e.cost !== null && e.cost !== undefined)
+      .map((e) => ({ weight: e.cost, share: e.estimated_share })),
+  )
 }
 
 /**

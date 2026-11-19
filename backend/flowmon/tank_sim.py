@@ -7,11 +7,20 @@ heure après heure, ce qu'un capteur de niveau relèverait :
   que le contrôle de cohérence doit révéler) ;
 * un camion la remplit un jour ouvré à `refill_hour` quand le niveau est passé sous `refill_below` (ou en urgence sous
   `emergency_below`), jusqu'à une fraction aléatoire de la capacité ;
+* livraison TARDIVE (`delays`) : pendant ces dates le camion ne vient pas (grève, retard du fournisseur) ; le niveau continue de baisser, sous le seuil de
+  commande, jusqu'à la première livraison permise (ou l'urgence sous `emergency_below_fraction`) ;
+* plein PARTIEL (`refill_overrides`) : à une date donnée la livraison ne remonte le niveau qu'à une fraction précise de la capacité ;
 * le relevé porte un bruit de capteur (`reading_noise`, fraction de la capacité).
 
 Tout est déterministe : le tirage d'une heure ne dépend que de (graine, citerne, horodatage). L'état de la citerne se
 reprend à partir du dernier relevé en base (le bruit de CE relevé, connu, est retiré pour retrouver le vrai niveau), si
 bien qu'une simulation faite en un coup ou heure par heure donne les mêmes relevés.
+
+Stock SANS capteur de niveau (`operator: true`, NOTES_L.md §B) : même modèle physique (le niveau VRAI se déduit de la sortie mesurée), mais rien n'est relevé
+chaque heure. Un « opérateur » simulé saisit ce qu'une personne saisirait : chaque LIVRAISON (heure de `refill_hour` + `delivery_minute` minutes, quantité
+de la palette `delivery_quantity`, prix fictif d'historique comme pour les pleins) et un RELEVÉ DE JAUGE par mois (`gauge` : jour du mois, heure, bruit de lecture,
+arrondi) plus un relevé de départ. Le niveau affiché est alors déduit (dernier relevé + livraisons - sorties) et l'écart au relevé suivant donne le recoupement.
+Le niveau vrai se recalcule depuis la première sortie mesurée à chaque passage (fonction pure) : une simulation en un coup ou heure par heure donne les mêmes saisies.
 
 Les relevés sont ensuite lus par flowmon/storage.py comme s'ils venaient d'un vrai capteur : les remplissages sont DÉTECTÉS
 (rien n'est « annoncé » par le simulateur). Pour l'historique seulement, les pleins de plus de `history_days` jours reçoivent
@@ -27,6 +36,7 @@ from zoneinfo import ZoneInfo
 from psycopg.rows import dict_row
 
 from . import storage
+from .config import as_date
 
 HOUR = dt.timedelta(hours=1)
 DEFAULT_TANK = {
@@ -40,6 +50,12 @@ DEFAULT_TANK = {
     "price_base": 0.92,                   # prix fictif de l'historique, par unité
     "price_seasonal": 0.08,               # variation saisonnière relative (plus cher en hiver)
     "price_noise": 0.03,                  # variation relative d'un plein à l'autre
+    # --- stock SANS capteur de niveau (un opérateur saisit livraisons et relevés de jauge) ---
+    "operator": False,                    # True : pas de relevé horaire ; livraisons et jauge saisies par un opérateur simulé
+    "delivery_quantity": None,            # quantité fixe d'une livraison (palette) ; None = tirage de `refill_fraction`
+    "delivery_minute": 15,                # minute de saisie de la livraison dans l'heure `refill_hour`
+    "start_fraction": 0.5,                # niveau vrai de départ, en fraction de la capacité (premier relevé de jauge)
+    "gauge": {"day_of_month": 1, "hour": 8, "noise": 0.008, "round_to": 10.0},   # jauge mensuelle : jour, heure locale, bruit (fraction de la capacité), arrondi de lecture
 }
 
 
@@ -52,6 +68,31 @@ def tank_params(sim: dict, entity: str) -> dict | None:
     lo, hi = params["refill_fraction"]
     if not (0 < lo <= hi <= 1):
         raise ValueError(f"tanks.{entity}.refill_fraction doit être un intervalle dans ]0 ; 1]")
+    gauge = {**DEFAULT_TANK["gauge"], **((raw or {}).get("gauge") or {})}
+    if not (isinstance(gauge["day_of_month"], int) and 1 <= gauge["day_of_month"] <= 28 and isinstance(gauge["hour"], int) and 0 <= gauge["hour"] <= 23
+            and isinstance(gauge["noise"], (int, float)) and gauge["noise"] >= 0 and isinstance(gauge["round_to"], (int, float)) and gauge["round_to"] > 0):
+        raise ValueError(f"tanks.{entity}.gauge : `day_of_month` (1..28), `hour` (0..23), `noise` (>= 0) et `round_to` (> 0) attendus")
+    params["gauge"] = gauge
+    quantity = params.get("delivery_quantity")
+    if quantity is not None and not (isinstance(quantity, (int, float)) and not isinstance(quantity, bool) and quantity > 0):
+        raise ValueError(f"tanks.{entity}.delivery_quantity doit être un nombre positif")
+    if not (isinstance(params["start_fraction"], (int, float)) and 0 < params["start_fraction"] <= 1):
+        raise ValueError(f"tanks.{entity}.start_fraction doit être dans ]0 ; 1]")
+    if not (isinstance(params["delivery_minute"], int) and 0 <= params["delivery_minute"] <= 59):
+        raise ValueError(f"tanks.{entity}.delivery_minute doit être un entier de 0 à 59")
+    delays = []
+    for i, item in enumerate(params.get("delays") or []):
+        begin, end = as_date(item.get("from")) if isinstance(item, dict) else None, as_date(item.get("until")) if isinstance(item, dict) else None
+        if begin is None or end is None or end <= begin:
+            raise ValueError(f"tanks.{entity}.delays[{i}] : `from` et `until` (AAAA-MM-JJ, until exclu, après from) obligatoires")
+        delays.append((begin, end))
+    overrides = {}
+    for i, item in enumerate(params.get("refill_overrides") or []):
+        day, fraction = as_date(item.get("date")) if isinstance(item, dict) else None, item.get("fraction") if isinstance(item, dict) else None
+        if day is None or not isinstance(fraction, (int, float)) or isinstance(fraction, bool) or not 0 < fraction <= 1:
+            raise ValueError(f"tanks.{entity}.refill_overrides[{i}] : `date` (AAAA-MM-JJ) et `fraction` dans ]0 ; 1] obligatoires")
+        overrides[day] = float(fraction)
+    params["delays"], params["refill_overrides"] = delays, overrides
     return params
 
 
@@ -71,19 +112,33 @@ def history_price(seed, entity: str, ts: dt.datetime, params: dict) -> float:
 def simulate_levels(*, seed, entity: str, params: dict, capacity: float, tz: ZoneInfo, level: float,
                     hours: list[tuple[dt.datetime, float]]) -> list[tuple[dt.datetime, float]]:
     """Fonction pure : [(heure, sortie mesurée)] + niveau initial (VRAI, sans bruit) -> [(heure, niveau relevé fin d'heure)]."""
+    return [(ts, lv) for ts, lv, _ in simulate_levels_detail(seed=seed, entity=entity, params=params, capacity=capacity, tz=tz, level=level, hours=hours)]
+
+
+def simulate_levels_detail(*, seed, entity: str, params: dict, capacity: float, tz: ZoneInfo, level: float,
+                           hours: list[tuple[dt.datetime, float]]) -> list[tuple[dt.datetime, float, float]]:
+    """Comme `simulate_levels`, avec la quantité LIVRÉE pendant l'heure : [(heure, niveau fin d'heure, livraison)].
+
+    `delivery_quantity` (palette) remplace le tirage de `refill_fraction`, dans la limite de la capacité (sauf plein partiel imposé par `refill_overrides`)."""
     lo, hi = params["refill_fraction"]
+    quantity = params.get("delivery_quantity")
     out = []
     for ts, measured in hours:
         local = ts.astimezone(tz)
         consumption = measured * (1.0 + params["meter_bias"])
         delivery = 0.0
-        routine = local.hour == params["refill_hour"] and local.weekday() < 5 and level <= params["refill_below"]
+        late = any(a <= local.date() < b for a, b in params.get("delays", ()))
+        routine = local.hour == params["refill_hour"] and local.weekday() < 5 and level <= params["refill_below"] and not late
         urgent = level - consumption < params["emergency_below_fraction"] * capacity
         if routine or urgent:
-            target = capacity * random.Random(f"{seed}|tank|{entity}|{ts.isoformat()}").uniform(lo, hi)
-            delivery = max(0.0, target - level)
+            fraction = random.Random(f"{seed}|tank|{entity}|{ts.isoformat()}").uniform(lo, hi)
+            override = params.get("refill_overrides", {}).get(local.date())
+            if quantity and override is None:
+                delivery = max(0.0, min(float(quantity), capacity - level))
+            else:
+                delivery = max(0.0, capacity * (fraction if override is None else override) - level)
         level = min(capacity, max(0.0, level + delivery - consumption))
-        out.append((ts, level))
+        out.append((ts, level, delivery))
     return out
 
 
@@ -118,6 +173,9 @@ def advance_tanks(conn, cfg: dict, sim: dict, *, reset_from: dt.datetime | None 
         resource = resources[0]
         if storage.refill_flow_id(conn, code, resource) is None:
             continue                          # pas de flux de livraison : pas de détection possible
+        if params["operator"]:
+            report[code] = _advance_operator(conn, seed=seed, code=code, resource=resource, params=params, capacity=capacity, tz=tz, reset_from=reset_from)
+            continue
         if reset_from is not None:
             _reset(conn, code, resource, reset_from)
         with conn.cursor(row_factory=dict_row) as cur:
@@ -137,7 +195,7 @@ def advance_tanks(conn, cfg: dict, sim: dict, *, reset_from: dt.datetime | None 
         else:
             level = max(0.0, last["level"] - reading_noise(seed, code, last["ts"], capacity, params))
         levels = simulate_levels(seed=seed, entity=code, params=params, capacity=capacity, tz=tz, level=level, hours=hours)
-        rows = [(code, resource, ts, round(max(0.0, lv + reading_noise(seed, code, ts, capacity, params)), 3))
+        rows = [(code, resource, ts, round(max(0.0, lv + reading_noise(seed, code, ts, capacity, params)), 6))
                 for ts, lv in levels]
         with conn.cursor() as cur:
             cur.executemany("""INSERT INTO storage_reading (entity_code, resource_code, ts, level, origin)
@@ -175,3 +233,93 @@ def _price_history(conn, seed, entity: str, resource: str, params: dict, refill_
             done += 1
         cur.execute("UPDATE storage_refill SET origin = 'simulated' WHERE refill_id = ANY(%s)", (refill_ids,))
     return done
+
+
+# ============================================================================ stock sans capteur : l'opérateur simulé
+FAR_FUTURE = dt.datetime(2999, 1, 1, tzinfo=dt.timezone.utc)
+
+
+def gauge_reading(seed, entity: str, ts: dt.datetime, true_level: float, capacity: float, params: dict) -> float:
+    """Ce que l'opérateur lit sur la jauge à l'instant `ts` : niveau vrai + bruit de lecture (déterministe), arrondi, dans [0 ; capacité]."""
+    g = params["gauge"]
+    noise = random.Random(f"{seed}|tank-gauge|{entity}|{ts.isoformat()}").gauss(0.0, g["noise"] * capacity)
+    step = float(g["round_to"])
+    return min(capacity, max(0.0, round((true_level + noise) / step) * step))
+
+
+def operator_events(*, seed, entity: str, params: dict, capacity: float, tz: ZoneInfo,
+                    hours: list[tuple[dt.datetime, float]]) -> tuple[list[tuple[dt.datetime, float]], list[tuple[dt.datetime, float]]]:
+    """Fonction pure : ce qu'un opérateur saisit pour un stock sans capteur. Retourne (livraisons [(instant, quantité)], jauges [(instant, niveau lu)]).
+
+    Livraison : saisie `delivery_minute` minutes après le début de l'heure où le camion a vidé sa cargaison. Jauge : au départ (début de la première
+    heure), puis le `day_of_month` de chaque mois à l'heure `gauge.hour` (heure locale) ; le niveau lu est le niveau vrai à cet instant."""
+    detail = simulate_levels_detail(seed=seed, entity=entity, params=params, capacity=capacity, tz=tz,
+                                    level=capacity * params["start_fraction"], hours=hours)
+    g = params["gauge"]
+    deliveries, gauges = [], []
+    level_before = capacity * params["start_fraction"]
+    for i, (ts, level_end, delivery) in enumerate(detail):
+        local = ts.astimezone(tz)
+        if delivery > 0:
+            deliveries.append((ts + dt.timedelta(minutes=params["delivery_minute"]), round(delivery, 3)))
+        if i == 0 or (local.day == g["day_of_month"] and local.hour == g["hour"]):
+            gauges.append((ts, gauge_reading(seed, entity, ts, level_before, capacity, params)))
+        level_before = level_end
+    return deliveries, gauges
+
+
+def _reset_operator(conn, entity: str, resource: str, since: dt.datetime) -> None:
+    """Rejeu : retire les saisies SIMULÉES depuis `since` (celles d'une vraie personne restent) et refait la mesure du flux de livraison de ces heures."""
+    flow_id = storage.refill_flow_id(conn, entity, resource)
+    with conn.cursor() as cur:
+        cur.execute("DELETE FROM storage_delivery WHERE entity_code = %s AND resource_code = %s AND origin = 'simulated' AND ts >= %s", (entity, resource, since))
+        cur.execute("DELETE FROM storage_gauge WHERE entity_code = %s AND resource_code = %s AND origin = 'simulated' AND ts >= %s", (entity, resource, since))
+        cur.execute("DELETE FROM measurement WHERE flow_id = %s AND origin = 'computed' AND ts >= %s", (flow_id, since))
+        cur.execute("SELECT DISTINCT date_trunc('hour', ts) AS h FROM storage_delivery WHERE entity_code = %s AND resource_code = %s AND ts >= %s",
+                    (entity, resource, since))
+        kept = [r[0] for r in cur.fetchall()]
+    for hour in kept:
+        storage._write_delivery_measurement(conn, entity, resource, hour)
+
+
+def _advance_operator(conn, *, seed, code: str, resource: str, params: dict, capacity: float, tz: ZoneInfo, reset_from: dt.datetime | None) -> dict:
+    """Complète les saisies de l'opérateur simulé jusqu'à la dernière sortie mesurée (voir `operator_events`) : livraisons (prix fictif d'historique pour les
+    anciennes, à chiffrer pour les récentes) et relevés de jauge. Ne recrée jamais une saisie antérieure à la dernière saisie simulée (une livraison supprimée à la main reste supprimée)."""
+    if reset_from is not None:
+        _reset_operator(conn, code, resource, reset_from)
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute("""SELECT m.ts, sum(m.quantity) AS q FROM measurement m JOIN flow f USING (flow_id)
+                       WHERE f.from_entity = %s AND f.resource_code = %s GROUP BY m.ts ORDER BY m.ts""", (code, resource))
+        hours = [(r["ts"], r["q"]) for r in cur.fetchall()]
+        cur.execute("SELECT max(ts) AS t FROM storage_delivery WHERE entity_code = %s AND resource_code = %s AND origin = 'simulated'", (code, resource))
+        last_delivery = cur.fetchone()["t"]
+        cur.execute("SELECT max(ts) AS t FROM storage_gauge WHERE entity_code = %s AND resource_code = %s AND origin = 'simulated'", (code, resource))
+        last_gauge = cur.fetchone()["t"]
+    report = {"readings": 0, "refills": [], "auto_priced": 0, "operator": True, "gauges": 0}
+    if not hours:
+        return report
+    deliveries, gauges = operator_events(seed=seed, entity=code, params=params, capacity=capacity, tz=tz, hours=hours)
+    limit = hours[-1][0] + HOUR - dt.timedelta(days=params["history_days"])
+    with conn.cursor(row_factory=dict_row) as cur:
+        for ts, quantity in deliveries:
+            if last_delivery is not None and ts <= last_delivery:
+                continue
+            price = history_price(seed, code, ts, params) if ts < limit else None
+            cur.execute("""INSERT INTO storage_delivery (entity_code, resource_code, ts, quantity, unit_price, priced_at, origin)
+                           VALUES (%s, %s, %s, %s, %s, CASE WHEN %s::numeric IS NULL THEN NULL ELSE now() END, 'simulated')
+                           ON CONFLICT (entity_code, resource_code, ts) DO NOTHING RETURNING delivery_id""", (code, resource, ts, quantity, price, price))
+            row = cur.fetchone()
+            if row is not None:
+                report["refills"].append(row["delivery_id"])
+                report["auto_priced"] += 0 if price is None else 1
+                storage._write_delivery_measurement(conn, code, resource, storage.floor_hour(ts))
+        for ts, level in gauges:
+            if last_gauge is not None and ts <= last_gauge:
+                continue
+            cur.execute("""INSERT INTO storage_gauge (entity_code, resource_code, ts, level, origin) VALUES (%s, %s, %s, %s, 'simulated')
+                           ON CONFLICT (entity_code, resource_code, ts) DO NOTHING RETURNING gauge_id""", (code, resource, ts, level))
+            if cur.fetchone() is not None:
+                report["gauges"] += 1
+    report["readings"] = report["gauges"]
+    storage.rebuild_fill_tariffs(conn, code, resource)
+    return report

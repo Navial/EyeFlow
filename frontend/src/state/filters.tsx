@@ -29,6 +29,8 @@ export interface FiltersApi {
   layersEntity: string | null
   /** Instant affiché (ms) ; null = suivre la dernière heure complète. */
   at: number | null
+  /** Écran Usine : les valeurs de l'heure affichée (`hour`) ou le cumul de la journée qui la contient (`day`). */
+  span: 'hour' | 'day'
   setHiddenEntities: (s: ReadonlySet<string>) => void
   setHiddenResources: (s: ReadonlySet<string>) => void
   toggleResource: (code: string) => void
@@ -40,6 +42,7 @@ export interface FiltersApi {
   setLayersView: (v: LayersViewMode) => void
   setLayersEntity: (v: string) => void
   setAt: (v: number | null) => void
+  setSpan: (v: 'hour' | 'day') => void
 }
 
 const Ctx = createContext<FiltersApi | null>(null)
@@ -48,6 +51,7 @@ const Ctx = createContext<FiltersApi | null>(null)
 export function FiltersProvider({ children, scope = null }: { children: ReactNode; scope?: string | null }) {
   const [stored, setStored] = useState<Stored>(() => load(scope))
   const [at, setAt] = useState<number | null>(null)
+  const [span, setSpan] = useState<'hour' | 'day'>('hour')
   const compact = useIsCompact()
   // Un schéma vertical n'a de sens que sur un écran haut : téléphone tenu en travers = flux de gauche à droite.
   const portrait = useIsPortrait()
@@ -88,12 +92,12 @@ export function FiltersProvider({ children, scope = null }: { children: ReactNod
     () => ({
       hiddenEntities, hiddenResources, showLosses: stored.showLosses, animate: stored.animate,
       schematic: resolveSchematic(stored.schematic, compact), direction: resolveDirection(stored.direction, upright), euro: stored.euro,
-      layersView: stored.layersView, layersEntity: stored.layersEntity, at,
+      layersView: stored.layersView, layersEntity: stored.layersEntity, at, span,
       setHiddenEntities, setHiddenResources, toggleResource, setShowLosses, setAnimate, setSchematic, setDirection, setEuro,
-      setLayersView, setLayersEntity, setAt,
+      setLayersView, setLayersEntity, setAt, setSpan,
     }),
     [hiddenEntities, hiddenResources, stored.showLosses, stored.animate, stored.schematic, stored.direction, compact, upright, stored.euro,
-      stored.layersView, stored.layersEntity, at,
+      stored.layersView, stored.layersEntity, at, span,
       setHiddenEntities, setHiddenResources, toggleResource, setShowLosses, setAnimate, setSchematic, setDirection, setEuro,
       setLayersView, setLayersEntity],
   )

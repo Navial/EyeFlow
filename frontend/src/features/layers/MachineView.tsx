@@ -1,18 +1,23 @@
-import { Info } from 'lucide-react'
+import { Info, TriangleAlert } from 'lucide-react'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { apiUrl } from '../../api/client'
-import { useEntityFlows } from '../../api/queries'
+import { useEntityFlows, useEntitySeries } from '../../api/queries'
 import type { Resource, SiteInfo } from '../../api/types'
 import { ErrorText } from '../../components/ErrorText'
 import { Icon } from '../../components/Icon'
+import { Prov, ShareNote } from '../../components/Provenance'
 import { useT } from '../../i18n'
-import { fmtMoney, fmtPercent, fmtQty, prettyUnit } from '../../lib/format'
+import { currencySymbol, fmtMoney, fmtPercent, fmtQty, prettyUnit } from '../../lib/format'
 import { resourceIcon } from '../../lib/icons'
+import { fmtEstQty, hasEstimate, isMixed } from '../../lib/provenance'
 import { useFilters } from '../../state/filters'
 import { useIconColor, useTheme } from '../../state/theme'
 import { NodeIcon } from '../factory/nodes'
+import { buildMachineDaily, resourcesOf } from './buildMachineDaily'
 import { buildSankey, type EntityInfo, type ResourceInfo, type SankeyModel, type SankeyRow } from './buildSankey'
+import { LayersChart } from './LayersChart'
 import { MachineSankey } from './MachineSankey'
+import { CATEGORICAL, OTHERS_COLOR } from './palette'
 
 interface Props {
   site: SiteInfo
@@ -20,6 +25,10 @@ interface Props {
   period: { from: string; to: string } | null
   info: ReadonlyMap<string, EntityInfo>
   resources: Resource[]
+  /** Prix (euros) à la place des quantités. */
+  money: boolean
+  /** Pas de la vue « Jour par jour » : 'day' (ou 'hour' pour une période de 24 h). */
+  granularity: string
   /** Recentre le diagramme sur une autre entité (clic sur un nœud voisin ou sur son nom dans le tableau). */
   onSelect: (entity: string) => void
 }
@@ -64,12 +73,13 @@ function Legend({ model }: { model: SankeyModel }) {
     <ul className="sk-legend" aria-label={t('sankey.legend.label')}>
       {model.resources.map((r) => (
         <li key={r.code}>
-          <span className="sk-sw" style={{ background: tint(r.color) }} />
+          <span className={`sk-sw${r.priced ? '' : ' is-unpriced'}`} style={r.priced ? { background: tint(r.color) } : undefined} />
           <span className="sk-leg-ico" style={{ color: tint(r.color) }}><Icon icon={resourceIcon(r)} size={14} stroke={2.1} /></span>
-          {r.name} <span className="muted">({prettyUnit(r.unit)})</span>
+          {r.name} {r.priced ? <span className="muted">({prettyUnit(r.unit)})</span> : <span className="sk-noprice-tag">{t('sankey.noPrice.tag')}</span>}
         </li>
       ))}
       {model.hasLoss && <li><span className="sk-sw is-loss" />{t('sankey.legend.loss')}</li>}
+      {model.groups.some((g) => g.rows.some((r) => hasEstimate(r.estimatedShare))) && <li><span className="prov-approx" aria-hidden="true">≈</span> {t('prov.legend.approx')}</li>}
     </ul>
   )
 }
@@ -101,9 +111,10 @@ function FlowTable({ model, currency, csv, onSelect }: { model: SankeyModel; cur
                 <th scope="colgroup" colSpan={cols}>
                   <span className="sw" style={{ background: tint(r.color) }} />
                   {r.name} <span className="muted">({prettyUnit(r.unit)})</span>
+                  {!r.priced && <span className="sk-noprice-tag">{t('sankey.noPrice.tag')}</span>}
                   <span className="sk-group-totals">
-                    {r.totalIn > 0 && <span>{t('io.input')} <b>{fmtQty(r.totalIn, r.unit)}</b></span>}
-                    {r.totalOut > 0 && <span>{t('io.output')} <b>{fmtQty(r.totalOut, r.unit)}</b></span>}
+                    {r.totalIn > 0 && <span>{t('io.input')} <b>{fmtEstQty(r.totalIn, r.unit, r.shareIn)}</b></span>}
+                    {r.totalOut > 0 && <span>{t('io.output')} <b>{fmtEstQty(r.totalOut, r.unit, r.shareOut)}</b></span>}
                   </span>
                 </th>
               </tr>
@@ -114,9 +125,9 @@ function FlowTable({ model, currency, csv, onSelect }: { model: SankeyModel; cur
                     {row.direction === 'out' && <Neighbour row={row} onSelect={onSelect} />}
                     {row.isLoss && <span className="sk-loss-tag">{t('io.loss')}</span>}
                   </td>
-                  <td className="num">{fmtQty(row.total, row.unit)}</td>
+                  <td className="num"><Prov share={row.estimatedShare}>{fmtQty(row.total, row.unit)}</Prov>{isMixed(row.estimatedShare) && <ShareNote share={row.estimatedShare} block />}</td>
                   <td className="num">{row.share === null ? '—' : fmtPercent(row.share)}</td>
-                  {model.hasEuro && <td className="num">{r.valued ? fmtMoney(row.cost, currency) : ''}</td>}
+                  {model.hasEuro && <td className="num">{r.valued ? <Prov share={row.estimatedShare}>{fmtMoney(row.cost, currency)}</Prov> : ''}</td>}
                 </tr>
               ))}
             </tbody>
@@ -127,11 +138,97 @@ function FlowTable({ model, currency, csv, onSelect }: { model: SankeyModel; cur
   )
 }
 
-export function MachineView({ site, entity, period, info, resources, onSelect }: Props) {
+type Sub = 'flow' | 'daily'
+
+/** Vue « Jour par jour » : l'évolution d'une ressource à travers la machine (Output au-dessus de l'axe, Input en dessous). */
+function DailyView({ site, entity, period, info, resources, money, granularity }: Omit<Props, 'onSelect'> & { entity: string; period: { from: string; to: string } | null }) {
   const t = useT()
   const { resolved } = useTheme()
   const { hiddenEntities, showLosses } = useFilters()
-  const flowsQ = useEntityFlows(entity, period?.from ?? '', period?.to)
+  const q = useEntitySeries({ entity, from: period?.from ?? '', to: period?.to, granularity, value: money ? 'cost' : 'quantity' })
+  // Mode prix : les quantités disent quelles ressources l'équipement manipule, même celles sans prix (qu'on ne cache pas).
+  const qtyQ = useEntitySeries({ entity, from: period?.from ?? '', to: period?.to, granularity, value: 'quantity', enabled: money })
+  const [picked, setPicked] = useState<string | null>(null)
+  const symbol = currencySymbol(site.currency)
+
+  const present = useMemo(() => {
+    const codes = new Set(resourcesOf((money ? qtyQ.data : q.data)?.series ?? []))
+    return resources.filter((r) => codes.has(r.code))
+  }, [q.data, qtyQ.data, resources, money])
+  const pricedCodes = useMemo(() => new Set(resourcesOf(q.data?.series ?? [])), [q.data])
+  const current = present.find((r) => r.code === picked) ?? present[0] ?? null
+  const noPrice = money && current !== null && !pricedCodes.has(current.code) && !q.isPending && !qtyQ.isPending
+  const model = useMemo(
+    () => buildMachineDaily((q.data?.series ?? []).filter((f) => f.resource === current?.code), {
+      center: entity, hiddenEntities, showLosses, info, palette: CATEGORICAL[resolved], othersColor: OTHERS_COLOR[resolved],
+      money, unit: money ? symbol : undefined,
+    }),
+    [q.data, current, entity, hiddenEntities, showLosses, info, resolved, money, symbol, t],
+  )
+  const csv = period ? apiUrl(`/entities/${entity}/series`, { from: period.from, to: period.to, granularity, format: 'csv', ...(money ? { value: 'cost' } : {}) }) : '#'
+  const shown = (v: number) => (money ? fmtMoney(v, site.currency) : fmtQty(v, current?.unit ?? ''))
+  const side = (s: 'prod' | 'cons') => model.totals[s]
+  const stale = q.isPlaceholderData
+
+  return (
+    <>
+      {present.length > 1 && (
+        <div className="seg daily-tabs" role="group" aria-label={t('layers.daily.resource')}>
+          {present.map((r) => (
+            <button key={r.code} className={current?.code === r.code ? 'is-on' : ''} aria-pressed={current?.code === r.code} onClick={() => setPicked(r.code)}>
+              {r.name}{money && !pricedCodes.has(r.code) && <span className="sk-noprice-tag">{t('sankey.noPrice.tag')}</span>}
+            </button>
+          ))}
+        </div>
+      )}
+      <section className={`chart-card${stale ? ' is-stale' : ''}`} aria-busy={q.isFetching}>
+        {q.isError && <div className="overlay-msg is-error"><ErrorText error={q.error} /></div>}
+        {!q.isError && !q.isPending && !noPrice && model.layers.length === 0 && <div className="overlay-msg">{t('layers.empty')}</div>}
+        {noPrice && (
+          <div className="sk-noprice-note is-block" role="note">
+            <Icon icon={TriangleAlert} size={18} />
+            <p><b>{t('sankey.noPrice.title', { names: current!.name })}</b> {t('layers.noPrice.body')}</p>
+          </div>
+        )}
+        {!noPrice && <LayersChart model={model} granularity={granularity} timezone={site.timezone} style={granularity === 'hour' ? 'area' : 'bar'} mode="balance" theme={resolved} />}
+      </section>
+      {!noPrice && model.layers.length > 0 && (
+        <section className="table-card">
+          <div className="table-head">
+            <h2>{t('layers.totals')}</h2>
+            <a className="btn" href={csv} download>{t('layers.exportCsv')}</a>
+          </div>
+          <table>
+            <thead>
+              <tr><th>{t('layers.col.layer')}</th><th>{t('layers.col.direction')}</th><th className="num">{t('layers.col.total')}</th><th className="num">{t('layers.col.share')}</th></tr>
+            </thead>
+            <tbody>
+              {model.layers.map((l) => (
+                <tr key={l.key}>
+                  <td><span className="sw" style={{ background: l.color }} />{l.name}</td>
+                  <td>{t(l.side === 'prod' ? 'io.output' : 'io.input')}</td>
+                  <td className="num">{shown(l.total)}</td>
+                  <td className="num">{side(l.side) > 0 ? fmtPercent(l.total / side(l.side)) : '—'}</td>
+                </tr>
+              ))}
+            </tbody>
+            <tfoot>
+              <tr><td colSpan={2}>{t('layers.total.output')}</td><td className="num">{shown(model.totals.prod)}</td><td /></tr>
+              <tr><td colSpan={2}>{t('layers.total.input')}</td><td className="num">{shown(model.totals.cons)}</td><td /></tr>
+            </tfoot>
+          </table>
+        </section>
+      )}
+    </>
+  )
+}
+
+export function MachineView({ site, entity, period, info, resources, money, granularity, onSelect }: Props) {
+  const t = useT()
+  const { resolved } = useTheme()
+  const { hiddenEntities, showLosses } = useFilters()
+  const [sub, setSub] = useState<Sub>('flow')
+  const flowsQ = useEntityFlows(sub === 'flow' ? entity : null, period?.from ?? '', period?.to)
   const data = flowsQ.data
 
   const resMap = useMemo(
@@ -140,9 +237,9 @@ export function MachineView({ site, entity, period, info, resources, onSelect }:
   )
   const model = useMemo(
     () => (data
-      ? buildSankey({ rows: data.rows, center: { entity: data.entity.code, name: data.entity.name }, hiddenEntities, showLosses, info, resources: resMap })
+      ? buildSankey({ rows: data.rows, center: { entity: data.entity.code, name: data.entity.name }, hiddenEntities, showLosses, info, resources: resMap, money: money ? { symbol: currencySymbol(site.currency) } : undefined })
       : null),
-    [data, hiddenEntities, showLosses, info, resMap],
+    [data, hiddenEntities, showLosses, info, resMap, money, site.currency],
   )
 
   if (entity === null) return <section className="chart-card"><div className="sk-empty">{t('sankey.noEquipment')}</div></section>
@@ -151,10 +248,34 @@ export function MachineView({ site, entity, period, info, resources, onSelect }:
   const stale = flowsQ.isPlaceholderData
   const emptyKey = model?.empty === 'noData' ? 'sankey.empty.noData' : model?.empty === 'stopped' ? 'sankey.empty.stopped' : 'sankey.empty.filtered'
 
+  const switcher = (
+    <div className="seg" role="group" aria-label={t('layers.sub.label')}>
+      <button className={sub === 'flow' ? 'is-on' : ''} aria-pressed={sub === 'flow'} onClick={() => setSub('flow')}>{t('layers.sub.flow')}</button>
+      <button className={sub === 'daily' ? 'is-on' : ''} aria-pressed={sub === 'daily'} onClick={() => setSub('daily')}>{t('layers.sub.daily')}</button>
+    </div>
+  )
+  if (sub === 'daily') {
+    return (
+      <>
+        {switcher}
+        <p className="muted layers-help">{t(granularity === 'hour' ? 'layers.daily.helpHour' : 'layers.daily.help')}{money && ` ${t('layers.moneyNote')}`}</p>
+        <DailyView site={site} entity={entity} period={period} info={info} resources={resources} money={money} granularity={granularity} />
+      </>
+    )
+  }
+
   return (
     <>
+      {switcher}
+      <p className="muted layers-help">{t('layers.help.equipment')}</p>
       <section className={`chart-card sk-card${stale ? ' is-stale' : ''}`} aria-busy={flowsQ.isFetching}>
-        {model && model.empty === null && <ScaleNote />}
+        {model && model.empty === null && (money ? <div className="sk-scale"><span className="muted">{t('sankey.moneyNote')}</span></div> : <ScaleNote />)}
+        {model && model.empty === null && model.unpriced.length > 0 && (
+          <div className="sk-noprice-note" role="note">
+            <Icon icon={TriangleAlert} size={16} />
+            <p><b>{t('sankey.noPrice.title', { names: model.unpriced.map((r) => r.name).join(', ') })}</b> {t('sankey.noPrice.body')}</p>
+          </div>
+        )}
         {flowsQ.isError && <div className="sk-empty is-error"><ErrorText error={flowsQ.error} /></div>}
         {!flowsQ.isError && !model && <div className="sk-empty">{t('app.loading.title')}</div>}
         {model && model.empty !== null && <div className="sk-empty">{t(emptyKey)}</div>}

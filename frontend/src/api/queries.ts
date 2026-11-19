@@ -42,13 +42,16 @@ export function useTree() {
   })
 }
 
-/** Le diagramme à l'heure `at` (instant en ms) ; `null` = dernière heure complète, rafraîchie chaque minute. */
-export function useGraph(at: number | null) {
+/**
+ * Le diagramme à l'heure `at` (instant en ms) ; `null` = dernière heure complète, rafraîchie chaque minute.
+ * `span` = "day" : le cumul de la journée qui contient cette heure (le jour en cours : depuis minuit jusqu'à la dernière heure complète).
+ */
+export function useGraph(at: number | null, span: 'hour' | 'day' = 'hour') {
   const localize = useLocalizer()
   return useQuery({
-    queryKey: ['graph', at],
+    queryKey: ['graph', at, span],
     queryFn: ({ signal }) =>
-      getJson<GraphResponse>('/graph', { level: 'flows', at: at === null ? undefined : toApiTime(at) }, signal),
+      getJson<GraphResponse>('/graph', { level: 'flows', at: at === null ? undefined : toApiTime(at), span: span === 'day' ? 'day' : undefined }, signal),
     select: localize,
     placeholderData: keepPreviousData,
     refetchInterval: at === null ? MINUTE : false,
@@ -61,6 +64,8 @@ export interface SeriesParams {
   from: string
   to?: string
   granularity: string
+  /** 'cost' = montants en euros (quantité × tarif) au lieu des quantités ; demande la permission `finance.read`. */
+  value?: 'quantity' | 'cost'
   /** Faux = pas de requête (l'écran Couches est dans l'autre mode). */
   enabled?: boolean
 }
@@ -68,12 +73,35 @@ export interface SeriesParams {
 export function useSeries(p: SeriesParams) {
   const localize = useLocalizer()
   return useQuery({
-    queryKey: ['series', { resource: p.resource, from: p.from, to: p.to, granularity: p.granularity }],
+    queryKey: ['series', { resource: p.resource, from: p.from, to: p.to, granularity: p.granularity, value: p.value ?? 'quantity' }],
     queryFn: ({ signal }) =>
-      getJson<SeriesResponse>('/series', { resource: p.resource, from: p.from, to: p.to, granularity: p.granularity, include_losses: true }, signal),
+      getJson<SeriesResponse>('/series', { resource: p.resource, from: p.from, to: p.to, granularity: p.granularity, include_losses: true, value: p.value === 'cost' ? 'cost' : undefined }, signal),
     select: localize,
     placeholderData: keepPreviousData,
     enabled: p.enabled ?? true,
+    staleTime: 30_000,
+  })
+}
+
+export interface EntitySeriesParams {
+  entity: string | null
+  from: string
+  to?: string
+  granularity: string
+  value?: 'quantity' | 'cost'
+  enabled?: boolean
+}
+
+/** Évolution jour par jour (ou heure par heure) des flux d'une machine : vue « jour par jour » de l'écran Couches. */
+export function useEntitySeries(p: EntitySeriesParams) {
+  const localize = useLocalizer()
+  return useQuery({
+    queryKey: ['entity-series', p.entity, p.from, p.to, p.granularity, p.value ?? 'quantity'],
+    queryFn: ({ signal }) =>
+      getJson<SeriesResponse>(`/entities/${p.entity}/series`, { from: p.from, to: p.to, granularity: p.granularity, value: p.value === 'cost' ? 'cost' : undefined }, signal),
+    select: localize,
+    enabled: (p.enabled ?? true) && p.entity !== null && p.from !== '',
+    placeholderData: keepPreviousData,
     staleTime: 30_000,
   })
 }

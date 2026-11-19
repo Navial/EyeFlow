@@ -63,7 +63,37 @@ docker compose up -d
 
 Options utiles de `serve` : `--port N`, `--no-live` (sans simulation), `--no-auth` (développement). L'API documente ses routes sur `http://127.0.0.1:8000/docs`.
 
-## 4. Tests
+## 4. La simulation de l'usine de démonstration
+
+Les mesures de la démo sont **fictives et déterministes** : même graine, même date, mêmes valeurs. Elles viennent de deux fichiers :
+
+| Fichier | Contenu |
+|---|---|
+| `config/usine_demo.yaml` | l'usine (ressources, équipements, flux, tarifs, sources de valeur des flux) : ce qui resterait chez un vrai client |
+| `config/usine_demo.simulation.yaml` | le simulateur : horaires, rendements, bruit, capteurs, prix du marché, **scénarios datés** (outil de démonstration : il disparaît avec les vrais capteurs) |
+
+**Pas de valeur sans source.** Chaque flux mesuré de la démo déclare au moins un capteur de protocole `simulated` (bloc `sources:` de `usine_demo.yaml`), dont le simulateur règle le biais et le bruit (bloc `sensors:` du fichier de simulation). Seuls les flux **non mesurables** (les pertes, les livraisons) reçoivent leur valeur sans source : le simulateur les écrit avec des formules propres à la démo (par exemple pertes du prémousseur = 30 % de l'énergie de la vapeur reçue + 50 % de l'électricité). L'application ne calcule pas encore de bilan à partir des flux mesurés. L'application l'indique par un badge **Simulé** dans la liste des flux et par la mention **Données simulées** à côté de la date des données. Avec un vrai capteur, on remplace le protocole `simulated` par le vrai et le reste ne change pas.
+
+Ordre à respecter : `flowmon load-config` **avant** `flowmon simulate` ou `flowmon serve`. `flowmon simulate --days 60` génère 60 jours d'historique jusqu'à l'heure courante (mesures, capteurs, prix, niveaux, pleins, bascules, dérives) ; le relancer ne crée aucun doublon. `flowmon serve` poursuit ensuite heure par heure.
+
+Les **scénarios** (tous optionnels) se déclarent dans le fichier de simulation :
+
+| Bloc | Ce qu'il joue |
+|---|---|
+| `incidents:` | arrêt, charge réduite, rendement dégradé, fuite, veille anormale, consommation hors production |
+| `weather.overrides` | journée couverte ou ensoleillée (solaire, creux de prix, eau de pluie) |
+| `data_gaps` | coupure de communication ou remontée en retard |
+| `prices.<série>.events` / `.gaps` | pic de prix, prix négatif, heures sans prix |
+| `sensors.<code>.outages` / `.bias_changes` | pannes de capteur, dérive puis recalibrage |
+| `manual_readings.<code>.skip` | relevé d'index oublié |
+| `tanks.<stock>.delays` / `.refill_overrides` / `.meter_bias` | livraison en retard, plein partiel, écart débitmètre |
+| `weekly_startup` | pic hebdomadaire de la chaudière |
+
+Ce que chaque scénario donne à voir, et où : [Parcours de démonstration](wiki:demo).
+
+**Décaler les dates.** Les scénarios sont datés (ils tombent dans les cinq dernières semaines de la date de référence, le 18 novembre 2026). Pour rejouer la démo plus tard, ajoutez N jours (un multiple de 7 pour que le lundi reste un lundi) à chaque date du fichier de simulation et aux `valid_from` / `valid_to` des tarifs et sources de `usine_demo.yaml`, puis relancez `flowmon load-config` et `flowmon simulate --days 60`. Les dates sont validées au démarrage : une faute de frappe donne une erreur claire.
+
+## 5. Tests
 
 ```powershell
 cd backend ; pytest                           # tests de l'API
@@ -73,7 +103,7 @@ cd frontend ; npm run build                   # vérifie les types et produit fr
 
 Les tests de l'API qui touchent la base **la vident** : ils exigent une base dédiée dont le nom finit par `_test` (variable `TEST_DATABASE_URL`).
 
-## 5. Regarder dans la base
+## 6. Regarder dans la base
 
 ```powershell
 docker compose exec db psql -U flowmon -d flowmon
@@ -81,7 +111,7 @@ docker compose exec db psql -U flowmon -d flowmon
 
 Ou DBeaver : hôte `localhost`, port `5432`, base et utilisateur `flowmon`. Quelques vues utiles : `v_flow_latest` (dernière mesure de chaque flèche), `v_site_bill` (facture), `v_storage_level` (niveau des cuves).
 
-## 6. Traduction automatique (DeepL)
+## 7. Traduction automatique (DeepL)
 
 La clé DeepL est un **secret** : elle ne se met jamais dans le dépôt, dans la documentation ni dans un fichier suivi par git.
 
@@ -91,7 +121,7 @@ La clé DeepL est un **secret** : elle ne se met jamais dans le dépôt, dans la
 
 Sans clé, le bouton est simplement absent. Le texte des pages traduites est envoyé à DeepL.
 
-## 7. Mettre en ligne (serveur avec Docker)
+## 8. Mettre en ligne (serveur avec Docker)
 
 Trois conteneurs (`docker-compose.prod.yml`) : **db**, **api** et **web** (nginx, qui sert l'interface et relaie `/api`). Le domaine et le HTTPS restent gérés par le nginx du serveur, qui redirige vers `127.0.0.1:8080`.
 
@@ -130,7 +160,7 @@ Les données (volume `pgdata`) sont conservées et les migrations de base s'appl
 
 Images dans la documentation : le nginx du serveur doit accepter des envois de plusieurs Mo (`client_max_body_size 8m;` dans son bloc `server`), sinon l'insertion d'une capture échoue.
 
-## 8. En cas de problème
+## 9. En cas de problème
 
 | Symptôme | Piste |
 |---|---|
