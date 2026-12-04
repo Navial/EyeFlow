@@ -16,7 +16,7 @@ et les coûts (heures pleines/creuses incluses). Une installation = une usine = 
 | API (FastAPI, lecture seule) : 30 routes, documentation interactive sur `/docs` | fait |
 | Application web (`frontend/`) : diagramme de l'usine, filtres en arborescence, graphe en couches | fait (version 1) |
 | Groupes de ressources, vue schématique, icônes, valeur en euros de l'électricité | fait (version 1.1) |
-| Simulation en continu (« En direct » suit l'horloge, lancée par `flowmon serve`) | fait |
+| Simulation en continu (« En direct » suit l'horloge, lancée par `flowmon serve --simulate`, éteinte par défaut) | fait |
 | Comptes et authentification (inscription validée par un admin, rôles, sessions par cookie, CLI) | fait (backend ; écrans : voir plus bas) |
 | Interface en anglais, français et italien (noms de l'usine traduits) | fait |
 | Écran Coûts (facture, pleins de citerne, coût par équipement) | fait |
@@ -42,11 +42,12 @@ docker compose up -d                       # démarre la base (schéma appliqué
 
 flowmon load-config config/usine_demo.yaml
 flowmon create-user --email vous@exemple.be --role admin   # premier administrateur (mot de passe demandé sans écho)
-flowmon simulate --days 90                 # historique de départ (facultatif : `flowmon serve` en crée 60 jours tout seul)
+flowmon simulate --days 90                 # historique de départ (facultatif : `flowmon serve --simulate` en crée 60 jours tout seul)
 flowmon status
 
 cd backend && pytest                       # 152 tests sans base ; 252 avec la base de test (voir « Tests de l'API »)
-flowmon serve                              # API + simulation en continu sur http://127.0.0.1:8000 (documentation : /docs)
+flowmon serve                              # API seule (simulation éteinte par défaut) sur http://127.0.0.1:8000 (documentation : /docs)
+flowmon serve --simulate                   # API + simulation en continu (équivalent : FLOWMON_SIMULATION=on)
 flowmon serve --no-auth                    # développement : sans connexion (tout est ouvert)
 ```
 
@@ -110,11 +111,13 @@ Les filtres du diagramme (ressources, zones, équipements, pertes) se font dans 
 
 ### Simulation en continu (« En direct »)
 
-`flowmon serve` lance aussi, en arrière-plan, le simulateur : au démarrage il **rattrape** toutes les heures manquantes depuis la dernière mesure (même après des semaines d'arrêt), puis il écrit
+La simulation est **éteinte par défaut** : `flowmon serve` ne reçoit alors aucune donnée simulée. Avec `flowmon serve --simulate` (ou `FLOWMON_SIMULATION=on`), il lance aussi, en arrière-plan, le simulateur : au démarrage il **rattrape** toutes les heures manquantes depuis la dernière mesure (même après des semaines d'arrêt), puis il écrit
 **une heure de plus à chaque heure pleine** (l'heure 14 h est écrite à 15 h 00 min 05 s). « En direct » affiche donc toujours la dernière heure terminée. L'usine démo est fermée la nuit et le dimanche :
 des flux quasi nuls à ces heures-là sont normaux (fuites d'air et veille de la chaudière continuent).
 
-- Couper : `flowmon serve --no-live` ou `$env:FLOWMON_LIVE = "off"`. Simulation seule : `flowmon simulate --live`.
+- Lancer : `flowmon serve --simulate` ou `$env:FLOWMON_SIMULATION = "on"` (valeurs : `on`, `1`, `true`, `yes`, `oui` / `off`, `0`, `false`, `no`, `non` ; variable absente ou vide = éteinte ; autre valeur = erreur ; l'option l'emporte sur la variable). Simulation seule : `flowmon simulate --live`.
+- Parties facultatives : `FLOWMON_SIMULATION_PARTS` ou `--simulate-parts` (liste séparée par des virgules : `computed` = flux calculés, `stocks` = niveaux / pleins / livraisons / jauges, `prices` = prix du marché ; absente ou vide = toutes ; `none` = aucune ; nom inconnu = erreur ; l'option l'emporte sur la variable ; sans effet si la simulation est éteinte). Les mesures des capteurs simulés sont toujours écrites ; une partie désactivée n'écrit aucune ligne (le flux reste sans valeur, jamais 0). Toute ligne simulée porte `origin = 'simulated'` (mesures, valeurs de capteurs, relevés d'index, prix, niveaux, pleins, livraisons, jauges).
+- `--no-live` et `FLOWMON_LIVE` n'existent plus : l'option est refusée et la variable, si elle est encore présente (même dans un `.env`), empêche le démarrage avec un message qui renvoie à `FLOWMON_SIMULATION`.
 - Fichiers : `--config` / `--sim-config` (ou `FLOWMON_CONFIG` / `FLOWMON_SIM_CONFIG`) ; par défaut `config/usine_demo.yaml` et `config/usine_demo.simulation.yaml`. Introuvables : l'API démarre sans simulation (avertissement).
 - Base sans mesure : la simulation repart de 60 jours en arrière (`--days`). Plusieurs processus : un verrou PostgreSQL désigne un seul écrivain. État : bloc `live` de `GET /api/v1/site`.
 - Les valeurs sont les mêmes que si on avait lancé `flowmon simulate` sur la même période (déterministe).
@@ -216,10 +219,11 @@ La simulation est en continu : « En direct » suit l'heure réelle. L'usine dé
 |---|---|
 | `flowmon check-config <fichier>` | valide un fichier d'usine (liste toutes les erreurs), sans toucher à la base |
 | `flowmon load-config <fichier> [--dry-run]` | charge l'usine en base ; rechargeable à volonté ; `--dry-run` montre sans enregistrer |
-| `flowmon simulate [--config ...] [--sim-config ...] [--days N] [--start AAAA-MM-JJ] [--end AAAA-MM-JJ]` | écrit des mesures fictives et les prix horaires du marché (rejouable, mêmes valeurs pour la même heure) ; les deux fichiers sont facultatifs (défaut : ceux du dépôt) |
-| `flowmon simulate --live [--days N] [--margin S]` | simulation EN CONTINU au premier plan : rattrape le retard, puis écrit chaque nouvelle heure dès qu'elle est terminée ; Ctrl+C pour arrêter |
+| `flowmon simulate [--config ...] [--sim-config ...] [--days N] [--start AAAA-MM-JJ] [--end AAAA-MM-JJ] [--simulate-parts LISTE]` | écrit des mesures fictives et les prix horaires du marché (rejouable, mêmes valeurs pour la même heure) ; `--simulate-parts` (ou `FLOWMON_SIMULATION_PARTS`) écarte des parties facultatives (`computed`, `stocks`, `prices`, `none`) ; les deux fichiers sont facultatifs (défaut : ceux du dépôt) |
+| `flowmon simulate --live [--days N] [--margin S] [--simulate-parts LISTE]` | simulation EN CONTINU au premier plan : rattrape le retard, puis écrit chaque nouvelle heure dès qu'elle est terminée ; Ctrl+C pour arrêter |
 | `flowmon status` | résume le contenu de la base (configuration, mesures, prix du marché) |
-| `flowmon serve [--port N] [--no-live] [--no-auth]` | démarre l'API (authentification active par défaut) ; lance aussi la simulation en continu (coupée par `--no-live` ou `FLOWMON_LIVE=off`) |
+| `flowmon purge-simulated [--project CODE] [--yes]` | supprime les données simulées d'une usine (mesures, relevés, prix, niveaux et livraisons de stock) ; SANS `--yes` : à blanc, affiche seulement ce qui serait supprimé ; refusée si la simulation en continu tourne ; le vrai (saisies, corrections, configuration, comptes) n'est jamais touché ; journalisée |
+| `flowmon serve [--port N] [--simulate] [--simulate-parts LISTE] [--no-auth]` | démarre l'API (authentification active par défaut) ; la simulation en continu est éteinte par défaut, `--simulate` (ou `FLOWMON_SIMULATION=on`) la lance ; `--simulate-parts computed,stocks,prices` (ou `FLOWMON_SIMULATION_PARTS`) choisit ses parties facultatives |
 | `flowmon create-user --email E [--name N] [--role R] [--password P]` | crée un compte actif (premier admin) ; mot de passe demandé sans écho si omis |
 | `flowmon reset-password --email E` | mot de passe temporaire (à changer à la prochaine connexion) |
 | `flowmon list-users` | liste les comptes |
@@ -261,7 +265,7 @@ l'historique reste valorisé au prix de l'époque.
 ## Déploiement sur un serveur
 
 `docker-compose.prod.yml` lance la base, l'API et l'interface web (derrière le nginx du serveur, qui gère domaine et HTTPS) : `cp env.prod.example .env`, adapter le mot de passe de la base,
-puis `docker compose -f docker-compose.prod.yml up -d --build`. Mode d'emploi complet (DNS, comptes de test, mise à jour, sauvegarde) : `DEPLOY.md`.
+puis `docker compose -f docker-compose.prod.yml up -d --build`. La simulation y est éteinte par défaut (`SIMULATION=off` dans `.env` ; `on` pour un site de démonstration ou d'essai seulement). Mode d'emploi complet (DNS, comptes de test, mise à jour, sauvegarde) : `DEPLOY.md`.
 
 ## Regarder dans la base
 
@@ -309,7 +313,7 @@ frontend/  application web React + TypeScript (Vite) : src/i18n (dictionnaires e
 - Un stock (silo, cuve) est une entité `storage` : son niveau n'est pas mesuré, il est **calculé** (`v_storage_level`)
   à partir des entrées et sorties ; sans capteur de niveau il peut dériver, d'où `attributes.initial_level`.
 - Le simulateur est propre à l'usine démo ; il disparaît quand les vrais capteurs arrivent.
-- Le fuseau `Europe/Brussels` est écrit dans l'agrégat journalier de `schema.sql` : à adapter pour un site ailleurs.
+- Le fuseau d'une usine se règle dans Paramètres (l'agrégat journalier est recréé) ; `schema.sql` contient `Europe/Brussels` par défaut. Sous TimescaleDB, ce changement n'est pas vérifié.
 
 ## À savoir
 

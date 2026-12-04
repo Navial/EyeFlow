@@ -254,7 +254,7 @@ function Canvas({ site, onOpenLayers }: { site: SiteInfo; onOpenLayers: (target:
     [lod, animate, schematic, euro, valued, span, currency, resourceMap, toggleGroup, focusGroup],
   )
 
-  // Au moins un flux affiché est estimé (en tout ou en partie) : la note du bas explique « ≈ » et les pointillés.
+  // Au moins un flux affiché est estimé (en tout ou en partie) : la note du bas explique « ≈ ».
   const anyEstimated = shown.some((e) => hasEstimate(e.estimatedShare))
 
   const nothing = graph && graph.edges.length === 0

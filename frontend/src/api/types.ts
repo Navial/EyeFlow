@@ -53,7 +53,7 @@ export interface SiteInfo {
 
 /** Bloc `live` de GET /site : la base reçoit une heure de plus à chaque heure pleine tant que le serveur tourne. */
 export interface LiveInfo {
-  /** Le simulateur est actif sur ce serveur (faux avec --no-live ou FLOWMON_LIVE=off). */
+  /** Le simulateur est actif sur ce serveur (faux par défaut : il faut --simulate ou FLOWMON_SIMULATION=on). */
   enabled: boolean
   /** 'simulated' aujourd'hui ; plus tard 'sensor' (vrais capteurs). */
   mode: 'simulated' | 'sensor'
@@ -254,7 +254,7 @@ export interface EntityItem {
   display?: { icon?: string | null } | null
 }
 
-export interface FlowItem { code: string; from: string; to: string; resource: string; loss: boolean; usage: FlowUsage; max: number | null }
+export interface FlowItem { code: string; from: string; to: string; resource: string; loss: boolean; usage: FlowUsage; max: number | null; low_pct?: number | null }
 
 export interface EditableModel {
   enabled: boolean
@@ -393,6 +393,9 @@ export interface ProjectCreateBody {
   copy_from?: string
   copy_resources?: boolean
   copy_machines?: boolean
+  /** Fuseau IANA et devise (3 lettres) de la nouvelle usine ; absents : ceux du projet source, sinon du projet par défaut (décidé par le serveur). */
+  timezone?: string
+  currency?: string
 }
 
 /** Documentation : une page a une langue source et au plus une version par langue (en / fr / it). */
@@ -581,6 +584,8 @@ export interface PriceVersionCreate extends PriceVersionBody { resource: string;
 
 /* ------------------------------------------------------------------ sources de valeur d'un flux (capteurs, estimations, relevés manuels) : NOTES_H.md */
 export type SourceKind = 'sensor' | 'estimate' | 'manual'
+/** Nature des lectures d'un capteur : `index` = compteur cumulé (défaut), `rate` = débit ou puissance instantanés. */
+export type SensorNature = 'index' | 'rate'
 export type SourceMethod = 'fixed_rate' | 'flow_ratio' | 'nominal_power' | 'hourly_profile'
 export type SourceStatus = 'planned' | 'active' | 'faulty' | 'retired'
 /** État CALCULÉ : ok = fournit des valeurs ; silent = actif mais sans valeur récente (la référence a basculé) ; les autres = son statut. */
@@ -614,8 +619,18 @@ export interface FlowSource {
   /** Écart toléré (%) avant une alerte de dérive : null = défaut (15 %), 0 = contrôle désactivé, sinon 1..100. */
   drift_tolerance_pct?: number | null
   origin: 'file' | 'app'
-  /** Matériel (kind = sensor). */
-  sensor: { code: string; model: string | null; protocol: string; status: string; connection: Record<string, unknown> } | null
+  /** Matériel (kind = sensor). `protocol` et `connection` font partie du contrat mais ne sont ni affichés ni saisis (NOTES_O §5.5). */
+  sensor: {
+    code: string; model: string | null; protocol: string; status: string; connection: Record<string, unknown>
+    /** Ce que le capteur envoie : un index cumulé de compteur ou une valeur instantanée (débit, puissance). Absent = index. */
+    nature?: SensorNature
+    /** Multiplicateur appliqué aux lectures (> 0). Absent = 1. */
+    factor?: number
+    /** Valeur à laquelle un compteur d'index repart de zéro ; null = aucune. */
+    rollover?: number | null
+    /** Écart maximal (minutes) entre deux lectures ; au-delà, l'heure reste sans valeur. Absent = 15. */
+    max_gap_minutes?: number
+  } | null
   stats: SourceStats
 }
 
@@ -676,7 +691,11 @@ export interface SourceInput {
   stale_after_hours?: number
   /** Écart toléré (%) : absent = inchangé (PUT) / défaut ; null = défaut (15 %) ; 0 = contrôle désactivé ; sinon 1..100. */
   drift_tolerance_pct?: number | null
-  sensor?: { code?: string; model?: string | null; protocol: string; status?: string; connection?: Record<string, unknown> } | null
+  /** `protocol` : exigé par l'API à la création seulement (le formulaire envoie la valeur neutre « other »), absent = inchangé à la modification. */
+  sensor?: {
+    code?: string; model?: string | null; protocol?: string; status?: string; connection?: Record<string, unknown>
+    nature?: SensorNature; factor?: number; rollover?: number | null; max_gap_minutes?: number
+  } | null
 }
 
 export interface CoverageResponse {
@@ -701,6 +720,8 @@ export interface FlowOverview {
   loss: boolean
   usage: FlowUsage
   max: number | null
+  /** Seuil de stock bas (% de la capacité) d'une entrée de stockage ; null / absent = seuil par défaut de la règle « stock bas ». */
+  low_pct?: number | null
   description: string | null
   descriptions?: NameMap | null
   mode: 'measured' | 'computed'

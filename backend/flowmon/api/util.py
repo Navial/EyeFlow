@@ -18,6 +18,7 @@ MAX_SERIES = 200
 
 # ----------------------------------------------------------------------------- connexion
 PROJECT_PARAM = "project"
+AUDIT_PATH = "/admin/audit"          # GET /admin/audit : le paramètre `project` filtre le journal (routes_audit.py)
 
 
 def get_conn(request: Request):
@@ -28,6 +29,8 @@ def get_conn(request: Request):
     `request.state.project` = ligne de la table `project` (None pour le projet par défaut sans paramètre)."""
     from .. import projects
     code = request.query_params.get(PROJECT_PARAM)
+    if code and request.url.path.rstrip("/").endswith(AUDIT_PATH):
+        code = None                   # `?project=` est ici un FILTRE du journal d'audit (code, ou `none`, y compris d'un projet supprimé), pas le choix d'un projet
     with request.app.state.pool.connection() as conn:
         project = None
         if code:

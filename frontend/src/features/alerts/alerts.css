@@ -1,0 +1,143 @@
+/* ------------------------------------------------------------------ alertes (NOTES_M.md §5.6) : liste, règles, horaires, pastille
+   Mêmes variables de thème que le reste (clair / sombre) ; couleurs d'état --danger / --warn / --ok : auth.css. Aucune couleur en dur sauf le
+   texte de la pastille orange. L'état n'est jamais porté par la couleur seule : icône + mot dans le HTML. Cartes et formulaires : classes .fx-*. */
+
+/* ---- pastille de la navigation : rouge (critique) par défaut via .count-badge, orange sinon */
+.al-badge.is-warning { background: var(--warn-edge, #e8920c); color: #1a1100; }
+.tabs a .al-badge { margin-left: 7px; }
+
+/* ---- onglets (vrais liens) */
+.al-tabs { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--line); }
+.al-tabs a {
+  display: inline-flex; align-items: center; min-height: 38px; padding: 0 14px; color: var(--ink-2); text-decoration: none; font-weight: 500;
+  border-bottom: 3px solid transparent; margin-bottom: -1px;
+}
+.al-tabs a:hover { color: var(--ink); }
+.al-tabs a[aria-current='page'] { color: var(--accent); border-bottom-color: var(--accent); }
+.al-tabs a:focus-visible, .al-flow:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.al-tab { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+
+/* ---- filtres */
+.al-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.al-statuses { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; border: 0; margin: 0; padding: 0; min-width: 0; }
+.al-statuses legend { float: left; margin-right: 12px; padding: 0; font-size: 12.5px; font-weight: 600; color: var(--ink-2); }
+.al-more { align-self: flex-start; }
+
+/* ---- liste */
+.al-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.al-item { border: 1px solid var(--line); border-left-width: 5px; border-radius: 10px; background: var(--surface); padding: 10px 12px; min-width: 0; }
+.al-item.is-critical { border-left-color: var(--danger); }
+.al-item.is-warning { border-left-color: var(--warn-edge, var(--warn)); }
+.al-item.is-info { border-left-color: var(--accent); }
+.al-item.is-resolved { background: var(--surface-2); border-left-color: var(--line-strong); }
+.al-item.is-resolved .al-msg { color: var(--ink-2); }
+.al-row { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px 16px; }
+.al-main { flex: 1 1 320px; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.al-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; }
+.al-msg { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.al-meta { margin: 0; display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: 13px; color: var(--ink-2); }
+.al-where { font-weight: 500; color: var(--ink); }
+.al-flow { color: var(--accent); text-decoration: none; overflow-wrap: anywhere; }
+.al-flow:hover { text-decoration: underline; }
+.al-side { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.al-sev, .al-status {
+  display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px; border-radius: 999px; border: 1px solid var(--line-strong);
+  font-size: 12px; font-weight: 600; white-space: nowrap; background: var(--surface);
+}
+.al-sev.is-critical { border-color: var(--danger); background: var(--danger-soft); color: var(--danger); }
+.al-sev.is-warning { border-color: var(--warn); background: var(--warn-soft); color: var(--warn); }
+.al-sev.is-info { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.al-status { color: var(--ink-2); }
+.al-status.is-open { color: var(--ink); border-style: solid; }
+.al-status.is-acknowledged { border-style: dashed; }
+.al-status.is-resolved { color: var(--ok); border-color: var(--ok); background: var(--ok-soft); }
+
+/* ---- détail */
+.al-detail { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 10px; }
+.al-detail h4 { margin: 0 0 6px; font: 600 13px/1.3 var(--font-cond); color: var(--ink-2); }
+.al-detail p { margin: 0; }
+.al-detail-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px 24px; }
+.al-facts { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+.al-bars { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; max-width: 420px; }
+.al-bar { display: grid; grid-template-columns: 110px 1fr; align-items: center; gap: 8px; font-size: 12.5px; color: var(--ink-2); }
+.al-bar-track { height: 10px; border-radius: 5px; background: var(--surface-2); border: 1px solid var(--line); overflow: hidden; }
+.al-bar-fill { display: block; height: 100%; }
+.al-bar-fill.is-measured { background: var(--accent); }
+.al-bar-fill.is-reference { background: repeating-linear-gradient(135deg, var(--ink-2) 0 2px, transparent 2px 5px); }
+.al-ack-info q { quotes: '« ' ' »'; font-style: italic; }
+
+/* ---- acquittement */
+.al-ack-form { display: flex; flex-direction: column; gap: 12px; min-width: min(480px, 80vw); }
+.al-ack-form textarea {
+  font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--line-strong); border-radius: 8px; padding: 8px 10px; resize: vertical; width: 100%;
+}
+.al-ack-form textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-color: var(--accent); }
+.al-ack-alert { margin: 0; }
+.al-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* ---- règles */
+.al-rules { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 12px; align-items: start; }
+.al-rule-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.al-rule-head .tag { margin-left: 0; }
+.al-rule.is-off h3 { color: var(--muted); }
+.al-rule-desc { margin: 0; font-size: 13px; }
+.al-rule .fx-fields { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
+.al-param-input { display: inline-flex; align-items: center; gap: 6px; }
+.al-param-input input { width: 110px; height: 34px; padding: 0 10px; text-align: right; color: var(--ink); background: var(--surface); border: 1px solid var(--line-strong); border-radius: 8px; font: inherit; }
+.al-param-input input[aria-invalid='true'] { border-color: var(--danger); }
+.al-param-input input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-color: var(--accent); }
+.al-rule select, .al-notif select { height: 34px; padding: 0 8px; }
+.al-notif-form { border-top: 0; padding-top: 0; }
+
+/* ---- horaires */
+.al-tz { margin: 0; padding: 8px 12px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface-2); color: var(--ink-2); font-size: 13px; max-width: 90ch; }
+.al-hours { display: flex; flex-direction: column; gap: 14px; }
+.al-week { display: flex; flex-direction: column; }
+.al-day { display: grid; grid-template-columns: 130px minmax(0, 1fr) auto; gap: 6px 14px; align-items: start; padding: 10px 0; border-top: 1px solid var(--line); }
+.al-day:first-child { border-top: 0; }
+.al-day-name { font-weight: 600; text-transform: capitalize; padding-top: 6px; }
+.al-day-body { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.al-closed { padding-top: 6px; }
+.al-interval-row { display: flex; align-items: center; gap: 8px; }
+.al-interval input {
+  width: 92px; height: 34px; padding: 0 10px; text-align: center; font: inherit; font-variant-numeric: tabular-nums; color: var(--ink); background: var(--surface);
+  border: 1px solid var(--line-strong); border-radius: 8px;
+}
+.al-interval input[aria-invalid='true'], .al-closure input[aria-invalid='true'] { border-color: var(--danger); }
+.al-interval input:focus-visible, .al-closure input:focus-visible, .al-closure select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-color: var(--accent); }
+.al-day-actions { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+.al-closures { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.al-closure { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); }
+.al-closure-fields { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; }
+.al-closure input[type='text'], .al-closure input[type='date'] {
+  height: 34px; padding: 0 10px; font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--line-strong); border-radius: 8px;
+}
+.al-closure select { height: 34px; padding: 0 8px; }
+.al-closure-label { flex: 1 1 200px; }
+.al-closure-label input { width: 100%; }
+.al-add { align-self: flex-start; }
+.al-week-ro { margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 8px 22px; }
+.al-week-ro dt { font-weight: 600; text-transform: capitalize; }
+.al-week-ro dd { margin: 0; font-variant-numeric: tabular-nums; }
+.al-closures-ro { margin: 0; padding-left: 18px; }
+.al-overlap { color: var(--warn); }
+
+@media (max-width: 760px), (max-height: 520px) and (pointer: coarse) {
+  .al-rules { grid-template-columns: minmax(0, 1fr); }
+  .al-day { grid-template-columns: minmax(0, 1fr); }
+  .al-day-actions { justify-content: flex-start; }
+  .al-day-name { padding-top: 0; }
+  .al-bar { grid-template-columns: 90px 1fr; }
+  .al-ack-form { min-width: 0; }
+  .al-side .btn { flex: 1 1 auto; justify-content: center; }
+}
+@media (pointer: coarse) {
+  .al-interval input, .al-closure input, .al-closure select, .al-param-input input, .al-rule select { height: 40px; }
+  .al-side .btn-sm { height: 38px; }
+}
+
+/* ---- champ « Seuil de stock bas » du formulaire Flux (à côté du maximum) */
+.fx-usage-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; }
+.fx-low { display: inline-flex; align-items: center; gap: 8px; }
+.fx-low > span:first-child { font-size: 13px; color: var(--ink-2); font-weight: 500; }
+.fx-form .fx-low input { width: 110px; text-align: right; }

@@ -4,8 +4,9 @@ import { setCurrentLang } from '../../i18n/core'
 import {
   DEFAULT_DRIFT_TOLERANCE, buildComparison, buildInput, cellWeights, defaultPeriod, effectiveTolerance, fmtGapAbs, openDrifts, parseTolerance, emptyCells, emptyForm, flowChoices, fmtGap, formFromSource, fromLocalInput, hardwareStatusChoices,
   hasComparison, isAffectedKey, isLastActive, movableCodes, moveCode, newScheduleRow, newSourceCode, nextPriority, numberText, openFallbacks, parseIntegerIn,
-  parseNonNegative, parseNumber, parseWeights, problemFor, protocolChoices, readingBody, readingDrops, readingProblems, referenceShare, resetReadingIds,
+  parseNonNegative, parseNumber, parseWeights, problemFor, readingBody, readingDrops, readingProblems, referenceShare, resetReadingIds,
   shareParts, sortReadings, sortSources, statusFromHardware, toggleDay, toLocalInput, validateForm, weightsToCells, type FormContext, type SourceForm,
+  canEditDays, dayBody, dayProblems, isDayEntry, sortDays,
 } from './model'
 
 afterEach(() => setCurrentLang('en'))
@@ -94,11 +95,11 @@ describe('profil de 24 poids collé', () => {
 describe('validation du formulaire', () => {
   const fieldsOf = (f: SourceForm, ctx = CTX) => validateForm(f, ctx).map((p) => `${p.field}:${p.code}`)
 
-  it('un formulaire vide est refusé champ par champ (nom, protocole)', () => {
-    expect(fieldsOf(emptyForm('sensor', 1))).toEqual(['name:name_required', 'protocol:protocol_required'])
+  it('un formulaire vide est refusé champ par champ (nom seulement pour un capteur)', () => {
+    expect(fieldsOf(emptyForm('sensor', 1))).toEqual(['name:name_required'])
   })
-  it('capteur : nom + protocole suffisent ; le délai de bascule est un entier de 0 à 720', () => {
-    const f = { ...named(emptyForm('sensor', 1)), protocol: 'modbus' }
+  it('capteur : le nom suffit (plus de protocole à choisir) ; le délai de bascule est un entier de 0 à 720', () => {
+    const f = named(emptyForm('sensor', 1))
     expect(validateForm(f, CTX)).toEqual([])
     expect(fieldsOf({ ...f, staleAfterHours: '2,5' })).toEqual(['stale:stale_invalid'])
     expect(fieldsOf({ ...f, staleAfterHours: '721' })).toEqual(['stale:stale_invalid'])
@@ -218,12 +219,50 @@ describe('validation du formulaire', () => {
 })
 
 // ----------------------------------------------------------------------------- corps de la requête
+describe('capteur : nature, facteur, rebouclage, écart maximal', () => {
+  const sensorForm = (over: Partial<SourceForm> = {}): SourceForm => ({ ...named(emptyForm('sensor', 1), 'Compteur'), ...over })
+  const fields = (f: SourceForm) => validateForm(f, CTX).map((p) => `${p.field}:${p.code}`)
+  it('valeurs par défaut : index, facteur 1, pas de rebouclage, 15 minutes ; formulaire valide', () => {
+    const f = emptyForm('sensor', 1)
+    expect(f).toMatchObject({ nature: 'index', factor: '1', rollover: '', maxGapMinutes: '15' })
+    expect(fields(sensorForm())).toEqual([])
+  })
+  it('facteur : strictement positif, virgule acceptée', () => {
+    for (const bad of ['', '0', '-1', 'abc']) expect(fields(sensorForm({ factor: bad }))).toEqual(['factor:factor_invalid'])
+    expect(fields(sensorForm({ factor: '0,001' }))).toEqual([])
+    expect(buildInput(sensorForm({ factor: '0,5' })).sensor?.factor).toBe(0.5)
+  })
+  it('rebouclage : vide permis, strictement positif sinon ; ignoré pour une valeur instantanée', () => {
+    expect(fields(sensorForm({ rollover: '0' }))).toEqual(['rollover:rollover_invalid'])
+    expect(fields(sensorForm({ rollover: 'x' }))).toEqual(['rollover:rollover_invalid'])
+    expect(fields(sensorForm({ rollover: '99999.9' }))).toEqual([])
+    expect(fields(sensorForm({ nature: 'rate', rollover: '0' }))).toEqual([])
+    expect(buildInput(sensorForm({ rollover: '100000' })).sensor?.rollover).toBe(100000)
+    expect(buildInput(sensorForm({ nature: 'rate', rollover: '100000' })).sensor).toMatchObject({ nature: 'rate', rollover: null })
+  })
+  it('écart maximal : entier de minutes, 1 au minimum', () => {
+    for (const bad of ['', '0', '1,5', '-3', 'x']) expect(fields(sensorForm({ maxGapMinutes: bad }))).toEqual(['maxGap:max_gap_invalid'])
+    expect(fields(sensorForm({ maxGapMinutes: '1' }))).toEqual([])
+    expect(buildInput(sensorForm({ maxGapMinutes: '30' })).sensor?.max_gap_minutes).toBe(30)
+  })
+  it('ces réglages ne concernent que les capteurs', () => {
+    expect(validateForm({ ...named(emptyForm('manual', 1), 'Rel'), factor: '0' }, CTX)).toEqual([])
+    expect(buildInput(named(emptyForm('estimate', 1), 'Est')).sensor).toBeUndefined()
+  })
+  it('rechargement depuis la source ; champs absents = valeurs par défaut du contrat', () => {
+    const full = formFromSource(source({ code: 'c', kind: 'sensor', sensor: { code: 'c', model: null, protocol: 'other', status: 'installed', connection: {}, nature: 'rate', factor: 0.25, rollover: null, max_gap_minutes: 30 } }))
+    expect(full).toMatchObject({ nature: 'rate', factor: '0.25', rollover: '', maxGapMinutes: '30' })
+    const wrap = formFromSource(source({ code: 'c', kind: 'sensor', sensor: { code: 'c', model: null, protocol: 'other', status: 'installed', connection: {}, rollover: 1000000 } }))
+    expect(wrap).toMatchObject({ nature: 'index', factor: '1', rollover: '1000000', maxGapMinutes: '15' })
+  })
+})
+
 describe('construction du corps SourceInput', () => {
   it('capteur : matériel + statut déduit, délai de bascule, dates vides = null, pas de méthode ni de paramètres', () => {
-    const f = { ...named(emptyForm('sensor', 2), 'Débitmètre air'), protocol: 'modbus', model: ' Modèle X ', hardwareStatus: 'installed', staleAfterHours: '4' }
+    const f = { ...named(emptyForm('sensor', 2), 'Débitmètre air'), model: ' Modèle X ', hardwareStatus: 'installed', staleAfterHours: '4' }
     expect(buildInput(f, 'cpt_air')).toEqual({
       code: 'cpt_air', kind: 'sensor', name: 'Débitmètre air', names: { en: 'Débitmètre air' }, priority: 2, status: 'active', valid_from: null, valid_to: null,
-      stale_after_hours: 4, drift_tolerance_pct: null, sensor: { protocol: 'modbus', model: 'Modèle X', status: 'installed' },
+      stale_after_hours: 4, drift_tolerance_pct: null, sensor: { protocol: 'other', model: 'Modèle X', status: 'installed', nature: 'index', factor: 1, rollover: null, max_gap_minutes: 15 },
     })
   })
   it('capteur : le statut de la source suit l’état du matériel', () => {
@@ -232,12 +271,13 @@ describe('construction du corps SourceInput', () => {
     expect(statusFromHardware('planned')).toBe('planned')
     expect(statusFromHardware('faulty')).toBe('faulty')
     expect(statusFromHardware('removed')).toBe('retired')
-    expect(buildInput({ ...named(emptyForm('sensor', 1)), protocol: 'mqtt', hardwareStatus: 'faulty' }).status).toBe('faulty')
+    expect(buildInput({ ...named(emptyForm('sensor', 1)), hardwareStatus: 'faulty' }).status).toBe('faulty')
   })
-  it('sans code (modification) : le code n’est pas envoyé ; modèle vide = null', () => {
-    const body = buildInput({ ...named(emptyForm('sensor', 1)), protocol: 'api' })
+  it('sans code (modification) : le code n’est pas envoyé, le protocole non plus (l’API garde l’ancien) ; modèle vide = null', () => {
+    const body = buildInput(named(emptyForm('sensor', 1)))
     expect('code' in body).toBe(false)
-    expect(body.sensor).toEqual({ protocol: 'api', model: null, status: 'installed' })
+    expect(body.sensor).toEqual({ model: null, status: 'installed', nature: 'index', factor: 1, rollover: null, max_gap_minutes: 15 })
+    expect(body.sensor && 'protocol' in body.sensor).toBe(false)
   })
   it('noms : les langues remplies seulement, `name` = première langue remplie', () => {
     const f = { ...emptyForm('manual', 1), name: { en: '', fr: ' Relevé ', it: 'Lettura' } }
@@ -327,10 +367,11 @@ describe('formulaire de modification (relecture d’une source)', () => {
     expect(f.quantityPerHour).toBe('7.5')
     expect(f.schedule).toEqual([{ days: [1, 2], from: '6', to: '18' }])
   })
-  it('capteur : protocole, modèle et état du matériel ; statut prévu repris', () => {
+  it('capteur : modèle et état du matériel ; statut prévu repris (le protocole n’est pas un champ du formulaire)', () => {
     const s = source({ code: 'c', kind: 'sensor', status: 'planned', stale_after_hours: 5, sensor: { code: 'c', model: 'DM-1', protocol: 'mbus', status: 'planned', connection: {} } })
     const f = formFromSource(s)
-    expect(f).toMatchObject({ protocol: 'mbus', model: 'DM-1', hardwareStatus: 'planned', staleAfterHours: '5', status: 'planned' })
+    expect('protocol' in f).toBe(false)
+    expect(f).toMatchObject({ model: 'DM-1', hardwareStatus: 'planned', staleAfterHours: '5', status: 'planned' })
   })
   it('manuel selon un profil', () => {
     const f = formFromSource(source({ code: 'm', kind: 'manual', params: { distribute: 'profile', weekday: profile24, weekend: profile24 } }))
@@ -347,12 +388,9 @@ describe('formulaire de modification (relecture d’une source)', () => {
   it('un nom sans traductions va dans le champ anglais', () => {
     expect(formFromSource(source({ code: 'n', name: 'Simple', names: null })).name).toEqual({ en: 'Simple', fr: '', it: '' })
   })
-  it('états du matériel et protocoles : une valeur inconnue déjà enregistrée reste proposée', () => {
+  it('états du matériel : une valeur inconnue déjà enregistrée reste proposée', () => {
     expect(hardwareStatusChoices('installed')).toEqual(['planned', 'installed', 'faulty', 'removed'])
     expect(hardwareStatusChoices('simulated')).toEqual(['planned', 'installed', 'faulty', 'removed', 'simulated'])
-    expect(protocolChoices('modbus')).toHaveLength(8)
-    expect(protocolChoices('opcua')).toHaveLength(9)
-    expect(protocolChoices('')).toHaveLength(8)
   })
 })
 
@@ -622,7 +660,7 @@ describe('écart toléré', () => {
   })
   it('le formulaire signale un écart illisible, au bon champ, pour tous les types de source', () => {
     for (const kind of ['sensor', 'estimate', 'manual'] as const) {
-      const f = { ...named(emptyForm(kind, 1)), protocol: 'modbus', quantityPerHour: '5', driftTolerance: '250' }
+      const f = { ...named(emptyForm(kind, 1)), quantityPerHour: '5', driftTolerance: '250' }
       expect(problemFor(validateForm(f, CTX), 'tolerance')?.code, kind).toBe('tolerance_invalid')
       expect(problemFor(validateForm({ ...f, driftTolerance: '' }, CTX), 'tolerance'), kind).toBeNull()
       expect(problemFor(validateForm({ ...f, driftTolerance: '0' }, CTX), 'tolerance'), kind).toBeNull()
@@ -670,5 +708,62 @@ describe('dérives en cours', () => {
     expect(fmtGapAbs(3)).toBe('3 %')
     expect(fmtGapAbs(null)).toBeNull()
     expect(fmtGapAbs(undefined)).toBeNull()
+  })
+})
+
+// ----------------------------------------------------------------------------- valeur estimée du jour (NOTES_O.md §13.1)
+describe('valeur estimée du jour', () => {
+  const dayForm = (over: Partial<SourceForm> = {}): SourceForm => ({ ...named(emptyForm('manual', 1)), entry: 'day', ...over })
+  it('création : `entry: day` n’est envoyé que pour la saisie par jour ; l’index garde exactement le corps d’avant', () => {
+    expect(buildInput(dayForm()).params).toEqual({ entry: 'day', distribute: 'flat' })
+    expect(buildInput(named(emptyForm('manual', 1))).params).toEqual({ distribute: 'flat' })
+    const withProfile = buildInput(dayForm({ distribute: 'profile', weekday: weightsToCells(profile24), weekend: weightsToCells(profile24) }))
+    expect(withProfile.params).toMatchObject({ entry: 'day', distribute: 'profile' })
+  })
+  it('modification : le mode de saisie est relu depuis la source (absent = index)', () => {
+    expect(formFromSource(source({ code: 'm', kind: 'manual', params: { entry: 'day', distribute: 'flat' } })).entry).toBe('day')
+    expect(formFromSource(source({ code: 'm', kind: 'manual', params: { distribute: 'flat' } })).entry).toBe('index')
+    expect(formFromSource(source({ code: 'm', kind: 'manual', params: {} })).entry).toBe('index')
+    expect(buildInput(formFromSource(source({ code: 'm', kind: 'manual', params: { entry: 'day', distribute: 'flat' }, name: 'M' })), 'm').params).toEqual({ entry: 'day', distribute: 'flat' })
+  })
+  it('isDayEntry : seulement une source manuelle `entry: day`', () => {
+    expect(isDayEntry(source({ code: 'a', kind: 'manual', params: { entry: 'day' } }))).toBe(true)
+    expect(isDayEntry(source({ code: 'a', kind: 'manual', params: { entry: 'index' } }))).toBe(false)
+    expect(isDayEntry(source({ code: 'a', kind: 'manual', params: {} }))).toBe(false)
+    expect(isDayEntry(source({ code: 'a', kind: 'estimate', method: 'fixed_rate', params: { entry: 'day' } }))).toBe(false)
+  })
+  it('droit de saisie : data.correct (admin, gestionnaire) ; sans authentification tout est ouvert', () => {
+    const ready = (permissions: string[]) => ({ kind: 'ready', user: { permissions } }) as unknown as Parameters<typeof canEditDays>[0]
+    expect(canEditDays({ kind: 'off' })).toBe(true)
+    expect(canEditDays(ready(['data.read', 'data.correct']))).toBe(true)
+    expect(canEditDays(ready(['data.read', 'config.edit']))).toBe(false)
+    expect(canEditDays({ kind: 'anonymous' })).toBe(false)
+  })
+  it('jours du plus récent au plus ancien', () => {
+    expect(sortDays([{ day: '2026-11-02', quantity: 1 }, { day: '2026-11-10', quantity: 2 }, { day: '2026-10-30', quantity: 3 }]).map((d) => d.day))
+      .toEqual(['2026-11-10', '2026-11-02', '2026-10-30'])
+  })
+  it('validation : jour lisible, pas futur (jour LOCAL de l’usine), quantité 0 ou plus', () => {
+    const now = Date.parse('2026-11-18T23:30:00Z')                       // Bruxelles : déjà le 19 à 00 h 30
+    expect(dayProblems({ day: '2026-11-19', quantity: '12,5' }, now, 'Europe/Brussels')).toEqual({})
+    expect(dayProblems({ day: '2026-11-19', quantity: '12,5' }, now, 'America/New_York')).toEqual({ day: 'day_future' })   // New York : encore le 18
+    expect(dayProblems({ day: '2026-11-20', quantity: '1' }, now, 'Europe/Brussels')).toEqual({ day: 'day_future' })
+    expect(dayProblems({ day: '', quantity: '1' }, now, 'Europe/Brussels')).toEqual({ day: 'day_invalid' })
+    expect(dayProblems({ day: '2026-02-30', quantity: '1' }, now, 'Europe/Brussels')).toEqual({ day: 'day_invalid' })
+    expect(dayProblems({ day: '2026-11-10', quantity: '-1' }, now, 'Europe/Brussels')).toEqual({ quantity: 'quantity_invalid' })
+    expect(dayProblems({ day: '2026-11-10', quantity: '' }, now, 'Europe/Brussels')).toEqual({ quantity: 'quantity_invalid' })
+    expect(dayProblems({ day: '2026-11-10', quantity: '0' }, now, 'Europe/Brussels')).toEqual({})                 // zéro saisi = une vraie valeur
+  })
+  it('validation avec un fuseau éloigné ou à demi-heure', () => {
+    const now = Date.parse('2026-06-10T13:00:00Z')                        // Auckland : 11 juin, 01 h ; Kolkata : 10 juin, 18 h 30 ; Katmandou : 10 juin, 18 h 45
+    expect(dayProblems({ day: '2026-06-11', quantity: '1' }, now, 'Pacific/Auckland')).toEqual({})
+    expect(dayProblems({ day: '2026-06-11', quantity: '1' }, now, 'Asia/Kolkata')).toEqual({ day: 'day_future' })
+    expect(dayProblems({ day: '2026-06-10', quantity: '1' }, now, 'Asia/Kathmandu')).toEqual({})
+  })
+  it('corps de PUT : la quantité seule ; null si le formulaire est invalide', () => {
+    expect(dayBody({ day: '2026-11-10', quantity: '1 234,5' })).toEqual({ quantity: 1234.5 })
+    expect(dayBody({ day: '2026-11-10', quantity: '0' })).toEqual({ quantity: 0 })
+    expect(dayBody({ day: '', quantity: '5' })).toBeNull()
+    expect(dayBody({ day: '2026-11-10', quantity: 'abc' })).toBeNull()
   })
 })

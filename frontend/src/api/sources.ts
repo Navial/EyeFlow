@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useLocalizer } from '../i18n'
 import { isAffectedKey } from '../features/sources/model'
 import { deleteJson, getJson, postJson, putJson } from './client'
+import type { SourceDay } from './sourcesTypes'
 import type { FlowSource, FlowSourcesResponse, FlowSourcesSeriesResponse, SourceEvent, SourceInput, SourceReading } from './types'
 
 const MINUTE = 60_000
@@ -96,4 +97,25 @@ export function useAddReading(code: string) {
 export function useDeleteReading(code: string) {
   const done = useAfterWrite()
   return useMutation({ mutationFn: (id: number) => deleteJson(`/sources/${enc(code)}/readings/${id}`), onSuccess: done })
+}
+
+/** Quantités estimées par jour local d'une source manuelle `entry: day` (NOTES_O.md §13.1). */
+export function useSourceDays(code: string, enabled = true) {
+  return useQuery({
+    queryKey: ['sources', 'days', code],
+    queryFn: ({ signal }) => getJson<SourceDay[]>(`/sources/${enc(code)}/days`, undefined, signal),
+    enabled: enabled && code !== '',
+    staleTime: 15_000,
+  })
+}
+
+/** Saisir ou modifier la quantité d'un jour (permission `data.correct`) ; le serveur répartit sur les heures du jour et recalcule la référence. */
+export function usePutDay(code: string) {
+  const done = useAfterWrite()
+  return useMutation({ mutationFn: ({ day, quantity }: { day: string; quantity: number }) => putJson<SourceDay>(`/sources/${enc(code)}/days/${enc(day)}`, { quantity }), onSuccess: done })
+}
+
+export function useDeleteDay(code: string) {
+  const done = useAfterWrite()
+  return useMutation({ mutationFn: (day: string) => deleteJson(`/sources/${enc(code)}/days/${enc(day)}`), onSuccess: done })
 }

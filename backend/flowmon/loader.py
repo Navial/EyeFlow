@@ -20,7 +20,9 @@ from zoneinfo import ZoneInfo
 
 from psycopg.types.json import Jsonb
 
-from .config import ALL_DAYS, DEFAULT_STALE_AFTER_HOURS, as_date, group_order, i18n_split, level_sensor_target, source_status_of
+from .schedule import apply_file_schedule
+from .config import (ALL_DAYS, DEFAULT_SENSOR_FACTOR, DEFAULT_SENSOR_MAX_GAP_MINUTES, DEFAULT_SENSOR_NATURE, DEFAULT_STALE_AFTER_HOURS, as_date, group_order, i18n_split,
+                     level_sensor_target, site_name, source_status_of)
 
 PRICE_QUANTUM = Decimal("0.000001")
 
@@ -85,7 +87,22 @@ def _count(stats, inserted):
     stats["created" if inserted else "existing"] += 1
 
 
-def _apply_sources(cur, cfg: dict, flow_ids: dict, tz, summary: dict) -> None:
+def _reception(s: dict) -> tuple:
+    """Réglages de réception d'un capteur du fichier d'usine, défauts compris : (nature, factor, rollover, max_gap_minutes) ; NOTES_O.md §15.1."""
+    return (s.get("nature") or DEFAULT_SENSOR_NATURE, s.get("factor") if s.get("factor") is not None else DEFAULT_SENSOR_FACTOR, s.get("rollover"),
+            s.get("max_gap_minutes") or DEFAULT_SENSOR_MAX_GAP_MINUTES)
+
+
+def _note_reception_change(cur, code: str, settings: tuple, changed: list) -> None:
+    """Si le capteur existe déjà avec d'autres réglages de réception, son identifiant est ajouté à `changed` : ses valeurs horaires seront recalculées."""
+    cur.execute("SELECT sensor_id, nature, factor, rollover, max_gap_minutes FROM sensor WHERE code = %s", (code,))
+    row = cur.fetchone()
+    if row is not None and (row[1], float(row[2]), None if row[3] is None else float(row[3]), row[4]) != \
+            (settings[0], float(settings[1]), None if settings[2] is None else float(settings[2]), settings[3]):
+        changed.append(row[0])
+
+
+def _apply_sources(cur, cfg: dict, flow_ids: dict, tz, summary: dict, changed: list | None = None) -> None:
     """Sources `sources:` des flux : créées / mises à jour (origin 'file'), capteurs compris ; celles qui ne sont plus dans le fichier passent
     en `retired` (leurs valeurs restent) ; celles créées dans l'application (origin 'app') ne sont JAMAIS touchées.
 
@@ -107,13 +124,16 @@ def _apply_sources(cur, cfg: dict, flow_ids: dict, tz, summary: dict) -> None:
                 continue
             sensor_id = None
             if src["kind"] == "sensor":
+                _note_reception_change(cur, src["code"], _reception(src), changed if changed is not None else [])
                 (inserted,) = _upsert(cur, """
-                    INSERT INTO sensor (code, flow_id, model, protocol, connection, status)
-                    VALUES (%s, %s, %s, %s, %s, %s)
+                    INSERT INTO sensor (code, flow_id, model, protocol, connection, status, nature, factor, rollover, max_gap_minutes)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                     ON CONFLICT (code) DO UPDATE SET flow_id = EXCLUDED.flow_id, model = EXCLUDED.model,
-                        protocol = EXCLUDED.protocol, connection = EXCLUDED.connection, status = EXCLUDED.status
+                        protocol = EXCLUDED.protocol, connection = EXCLUDED.connection, status = EXCLUDED.status,
+                        nature = EXCLUDED.nature, factor = EXCLUDED.factor, rollover = EXCLUDED.rollover, max_gap_minutes = EXCLUDED.max_gap_minutes
                     RETURNING (xmax = 0)""",
-                    (src["code"], flow_ids[f["code"]], src.get("model"), src["protocol"], Jsonb(src.get("connection") or {}), src["status"]))
+                    (src["code"], flow_ids[f["code"]], src.get("model"), src["protocol"], Jsonb(src.get("connection") or {}), src["status"],
+                     *_reception(src)))
                 _count(sensors, inserted)
                 cur.execute("SELECT sensor_id FROM sensor WHERE code = %s", (src["code"],))
                 sensor_id = cur.fetchone()[0]
@@ -140,29 +160,37 @@ def _apply_sources(cur, cfg: dict, flow_ids: dict, tz, summary: dict) -> None:
     stats["retired"] = sorted(c for (c,) in cur.fetchall())
 
 
-def apply_config(conn, cfg: dict, *, allow_site_change: bool = False) -> dict:
-    """Écrit la configuration en base et retourne un résumé (compteurs, désactivations, alertes)."""
+def apply_config(conn, cfg: dict, *, allow_site_change: bool = False, now: dt.datetime | None = None) -> dict:
+    """Écrit la configuration en base et retourne un résumé (compteurs, désactivations, alertes).
+
+    Fuseau horaire (NOTES_O.md §13.2) : si `site.timezone` du fichier diffère de celui de la base, le changement est appliqué ICI, dans la même transaction
+    (agrégat journalier recréé, dates saisies dans l'application, relevés manuels et estimations recalculés : `projects.apply_timezone_change`), quel que soit
+    l'appelant (interface, `flowmon load-config`, relecture des projets). `summary["timezone_change"]` = le détail, ou None. `now` : horloge du recalcul des sources."""
     summary = {"warnings": []}
     site = cfg["site"]
     tz = ZoneInfo(site["timezone"])
 
     with conn.cursor() as cur:
         # ---------------------------------------------------------------- site
-        cur.execute("SELECT code FROM site")
+        cur.execute("SELECT code, timezone FROM site")
         row = cur.fetchone()
+        previous_tz = row[1] if row else None
         if row and row[0] != site["code"] and not allow_site_change:
             raise LoaderError(
                 f"cette base contient déjà l'usine '{row[0]}' ; la configuration est celle de "
                 f"'{site['code']}'. Une base = une usine (utilise --allow-site-change pour forcer).")
-        site_name, site_names = i18n_split(site["name"])
+        site_name_text = site_name(site.get("name")) or site["code"]                 # un texte unique : `name_i18n` n'est plus utilisé pour le site (NOTES_N.md §6)
         cur.execute(
-            """INSERT INTO site (id, code, name, name_i18n, timezone, currency, sampling_interval_minutes)
-               VALUES (TRUE, %s, %s, %s, %s, %s, %s)
+            """INSERT INTO site (id, code, name, name_i18n, description, timezone, currency, sampling_interval_minutes)
+               VALUES (TRUE, %s, %s, %s, %s, %s, %s, %s)
                ON CONFLICT (id) DO UPDATE SET code = EXCLUDED.code, name = EXCLUDED.name, name_i18n = EXCLUDED.name_i18n,
-                   timezone = EXCLUDED.timezone, currency = EXCLUDED.currency,
+                   description = EXCLUDED.description, timezone = EXCLUDED.timezone, currency = EXCLUDED.currency,
                    sampling_interval_minutes = EXCLUDED.sampling_interval_minutes""",
-            (site["code"], site_name, _jsonb(site_names), site["timezone"], site["currency"],
+            (site["code"], site_name_text, None, site.get("description") or None, site["timezone"], site["currency"],
              site["sampling_interval_minutes"]))
+
+        # ---------------------------------------------------------------- horaires d'ouverture et fermetures (NOTES_M.md §5.1) : le fichier n'écrase pas ce qui vient de l'application
+        summary["schedule"] = apply_file_schedule(conn, site)
 
         # ---------------------------------------------------------------- ressources
         stats = summary["resources"] = _stats()
@@ -247,16 +275,17 @@ def apply_config(conn, cfg: dict, *, allow_site_change: bool = False) -> dict:
             description, descriptions = i18n_split(f.get("description"))
             flow_id, inserted = _upsert(cur, """
                 INSERT INTO flow (code, from_entity, to_entity, resource_code, name, name_i18n, is_loss,
-                                  measurement_mode, description, description_i18n, usage, max_quantity, active, retired_at)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, TRUE, NULL)
+                                  measurement_mode, description, description_i18n, usage, max_quantity, low_level_pct, active, retired_at)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, TRUE, NULL)
                 ON CONFLICT (code) DO UPDATE SET from_entity = EXCLUDED.from_entity, to_entity = EXCLUDED.to_entity,
                     resource_code = EXCLUDED.resource_code, name = EXCLUDED.name, name_i18n = EXCLUDED.name_i18n,
                     is_loss = EXCLUDED.is_loss, measurement_mode = EXCLUDED.measurement_mode,
                     description = EXCLUDED.description, description_i18n = EXCLUDED.description_i18n,
-                    usage = EXCLUDED.usage, max_quantity = EXCLUDED.max_quantity, active = TRUE, retired_at = NULL
+                    usage = EXCLUDED.usage, max_quantity = EXCLUDED.max_quantity, low_level_pct = EXCLUDED.low_level_pct,
+                    active = TRUE, retired_at = NULL
                 RETURNING flow_id, (xmax = 0)""",
                 (f["code"], f["from"], f["to"], f["resource"], name, _jsonb(names), f["loss"], f["mode"],
-                 description, _jsonb(descriptions), f["usage"], f.get("max")))
+                 description, _jsonb(descriptions), f["usage"], f.get("max"), f.get("low_pct")))
             flow_ids[f["code"]] = flow_id
             _count(stats, inserted)
         stats["reactivated"] = sorted(was_inactive & set(flow_ids))
@@ -265,19 +294,22 @@ def apply_config(conn, cfg: dict, *, allow_site_change: bool = False) -> dict:
         stats["deactivated"] = sorted(c for (c,) in cur.fetchall())
 
         # ---------------------------------------------------------------- capteurs
+        reception_changed: list[int] = []                 # capteurs dont les réglages de réception changent : leurs lectures sont relues plus bas (NOTES_O.md §15.1)
         stats = summary["sensors"] = _stats()
         for f in cfg["flows"]:
             s = f.get("sensor")
             if not s:
                 continue
+            _note_reception_change(cur, s["code"], _reception(s), reception_changed)
             (inserted,) = _upsert(cur, """
-                INSERT INTO sensor (code, flow_id, model, protocol, connection, status)
-                VALUES (%s, %s, %s, %s, %s, %s)
+                INSERT INTO sensor (code, flow_id, model, protocol, connection, status, nature, factor, rollover, max_gap_minutes)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 ON CONFLICT (code) DO UPDATE SET flow_id = EXCLUDED.flow_id, model = EXCLUDED.model,
-                    protocol = EXCLUDED.protocol, connection = EXCLUDED.connection, status = EXCLUDED.status
+                    protocol = EXCLUDED.protocol, connection = EXCLUDED.connection, status = EXCLUDED.status,
+                    nature = EXCLUDED.nature, factor = EXCLUDED.factor, rollover = EXCLUDED.rollover, max_gap_minutes = EXCLUDED.max_gap_minutes
                 RETURNING (xmax = 0)""",
                 (s["code"], flow_ids[f["code"]], s.get("model"), s["protocol"], Jsonb(s.get("connection", {})),
-                 s.get("status", "planned")))
+                 s.get("status", "planned"), *_reception(s)))
             _count(stats, inserted)
 
         # ---------------------------------------------------------------- capteurs de niveau des stocks (`level_sensor:` d'un équipement, NOTES_L.md §B)
@@ -300,7 +332,7 @@ def apply_config(conn, cfg: dict, *, allow_site_change: bool = False) -> dict:
         cur.execute("""UPDATE sensor SET status = 'removed' WHERE entity_code IS NOT NULL AND code <> ALL(%s::text[]) AND status <> 'removed'""", (level_codes,))
 
         # ---------------------------------------------------------------- sources de valeur des flux (NOTES_H.md)
-        _apply_sources(cur, cfg, flow_ids, tz, summary)
+        _apply_sources(cur, cfg, flow_ids, tz, summary, reception_changed)
 
         # ---------------------------------------------------------------- rendements (sans historique : remplacés)
         stats = summary["conversions"] = _stats()
@@ -395,4 +427,15 @@ def apply_config(conn, cfg: dict, *, allow_site_change: bool = False) -> dict:
         if summary["config_changed"]:
             cur.execute("INSERT INTO config_load (sha256, content) VALUES (%s, %s)",
                         (cfg["_sha256"], Jsonb(json.loads(json.dumps(content, default=str)))))
+    if reception_changed:                                  # valeurs horaires des capteurs réels recalculées avec les nouveaux réglages (rien si aucune lecture reçue)
+        from .ingest import recompute_sensors
+        recompute_sensors(conn, sorted(set(reception_changed)), now or dt.datetime.now(dt.timezone.utc))
+    summary["timezone_change"] = None
+    if previous_tz is not None and previous_tz != site["timezone"]:
+        from .projects import ProjectError, apply_timezone_change
+        try:
+            result = apply_timezone_change(conn, previous_tz, site["timezone"], now or dt.datetime.now(dt.timezone.utc))
+        except ProjectError as exc:
+            raise LoaderError(str(exc)) from None
+        summary["timezone_change"] = {"from": previous_tz, "to": site["timezone"], **result}
     return summary

@@ -1,0 +1,489 @@
+"""Entrée des données réelles : lectures brutes de capteurs -> valeurs horaires (NOTES_O.md §15.1).
+
+Règle « on n'invente rien » : une heure sans donnée COMPLÈTE n'a AUCUNE ligne (jamais 0, jamais interpolée) ; seules les heures terminées sont écrites.
+
+Chemin d'une lecture :
+  `POST /ingest/readings` (jeton) -> `sensor_reading` (lectures brutes, une valeur par (capteur, seconde)) -> agrégation horaire (ce module)
+  -> `flow_source_value` de la source capteur (origin `sensor`, qualité 0 = mesuré) -> `sources.refresh_all` (valeur de référence, bascules, dérives).
+Rien n'est écrit directement dans `measurement`.
+
+AGRÉGATION (heures UTC alignées, donc aucune dépendance au fuseau : une heure locale de 23 h ou 25 h n'a rien de particulier ici)
+* `index` : valeur de l'heure H = (index à la borne de fin - index à la borne de début) x `factor`. L'index d'une borne B = la DERNIÈRE lecture dans
+  ]B - max_gap, B]. Pas de lecture assez proche d'une des deux bornes (ou la même lecture pour les deux) : pas de ligne. On parcourt les lectures de l'heure
+  deux à deux : une baisse de l'index est un rebouclage si `rollover` est défini (+ rollover), sinon une remise à zéro : pas de valeur pour l'heure
+  (jamais négative). Avec un `rollover` déclaré, TOUTE baisse est lue comme un rebouclage (le critère `0 <= nouveau + rollover - ancien < rollover` est alors
+  toujours vrai pour des valeurs de ]0, rollover[ ; une lecture >= rollover est refusée à la réception : `bad_value`).
+* `rate` (grandeur par heure, dans l'unité de la ressource) : moyenne pondérée dans le temps, valeur maintenue jusqu'à la lecture suivante, x `factor` ; seulement
+  si aucune plage de l'heure n'est sans lecture sur plus de `max_gap` (de la borne de début à la dernière lecture avant elle, entre deux lectures, de la dernière
+  lecture à la borne de fin) ; sinon pas de ligne. Un résultat négatif donne aussi « pas de ligne » (la quantité d'un flux est positive ou nulle).
+
+RECALCUL : après un lot, on recalcule pour chaque capteur touché (1) les heures que ses nouvelles lectures peuvent changer (celles dont une borne, moins
+`max_gap`, contient la lecture), (2) les heures terminées depuis sa lecture précédente (rattrapage : une heure ne se termine que lorsque l'horloge passe l'heure,
+la lecture suivante la complète). Les lignes qui ne changent pas ne sont pas réécrites ; une heure qui devient incomplète perd sa ligne (correction).
+Limite connue : un capteur qui se tait pour toujours laisse sa dernière heure en suspens jusqu'à sa prochaine lecture (jamais une valeur fausse).
+"""
+from __future__ import annotations
+
+import bisect
+import dataclasses
+import datetime as dt
+import hashlib
+import hmac
+import logging
+import math
+import re
+import secrets
+import threading
+import time
+from collections import defaultdict, deque
+
+import psycopg
+from psycopg.rows import dict_row
+
+from .config import DEFAULT_SENSOR_FACTOR, DEFAULT_SENSOR_MAX_GAP_MINUTES, DEFAULT_SENSOR_NATURE
+
+log = logging.getLogger("flowmon.ingest")
+
+HOUR = dt.timedelta(hours=1)
+UTC = dt.timezone.utc
+MAX_BATCH = 5000                                    # lectures au plus par appel
+FUTURE_TOLERANCE = dt.timedelta(minutes=5)          # une lecture plus loin dans le futur : `future_ts`
+MAX_AGE = dt.timedelta(days=400)                    # une lecture plus ancienne : `too_old`
+MAX_ECHO = 100                                      # longueur maximale du code de capteur recopié dans `rejected`
+RATE_LIMIT_CALLS = 60                               # appels par jeton et par fenêtre
+RATE_LIMIT_WINDOW = 60.0                            # secondes
+ORIGIN = "sensor"                                   # `flow_source_value.origin` des valeurs tirées de lectures réelles (qualité 0)
+
+REJECT_REASONS = ("unknown_sensor", "not_a_flow_sensor", "not_ingestable", "bad_ts", "future_ts", "too_old", "bad_value")
+
+TOKEN_PREFIX = "fmi_"
+TOKEN_BYTES = 32
+PREFIX_LENGTH = 8                                   # `fmi_` + 4 caractères : de quoi reconnaître un jeton dans la liste sans l'identifier
+TOKEN_RE = re.compile(r"^fmi_[A-Za-z0-9_-]{43}$")   # 32 octets en base64 « URL-safe » sans remplissage = 43 caractères
+NAME_MAX = 80
+
+
+# ============================================================================ accès base
+def _q(conn, sql, params=None) -> list[dict]:
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(sql, params)
+        return cur.fetchall() if cur.description else []
+
+
+def _x(conn, sql, params=None) -> None:
+    with conn.cursor() as cur:
+        cur.execute(sql, params)
+
+
+def _utc(ts: dt.datetime) -> dt.datetime:
+    return ts.astimezone(UTC)
+
+
+def _floor_hour(ts: dt.datetime) -> dt.datetime:
+    return ts.astimezone(UTC).replace(minute=0, second=0, microsecond=0)
+
+
+def _rank(ts: dt.datetime) -> int:
+    """Numéro de l'heure UTC contenant `ts` (heures écoulées depuis 1970)."""
+    return int(ts.astimezone(UTC).timestamp() // 3600)
+
+
+def _hour_of(rank: int) -> dt.datetime:
+    return dt.datetime.fromtimestamp(rank * 3600, UTC)
+
+
+# ============================================================================ jetons d'ingestion
+def new_secret() -> str:
+    """Un jeton : `fmi_` + 32 octets aléatoires en base64 « URL-safe » (47 caractères). Il n'existe en clair que dans la réponse de sa création."""
+    return TOKEN_PREFIX + secrets.token_urlsafe(TOKEN_BYTES)
+
+
+def hash_secret(secret: str) -> str:
+    """SHA-256 du jeton (hexadécimal) : seul ce hachage est stocké. Un secret de 256 bits aléatoires n'a besoin ni de sel ni de hachage lent."""
+    return hashlib.sha256(secret.encode("utf-8")).hexdigest()
+
+
+def _token_view(row: dict) -> dict:
+    return {"id": row["token_id"], "name": row["name"], "prefix": row["prefix"], "created_at": row["created_at"],
+            "created_by": row.get("created_by"), "created_by_name": row.get("created_by_name"),
+            "last_used_at": row["last_used_at"], "revoked_at": row["revoked_at"]}
+
+
+def create_token(conn, project: str, name: str, created_by: int | None) -> dict:
+    """Crée un jeton pour l'usine `project` ; la réponse porte le secret (`token`), qu'on ne pourra plus jamais relire."""
+    secret = new_secret()
+    row = _q(conn, """INSERT INTO public.ingest_token (project, name, prefix, token_hash, created_by) VALUES (%s, %s, %s, %s, %s)
+                      RETURNING token_id, name, prefix, created_at, created_by, last_used_at, revoked_at""",
+             (project, name.strip(), secret[:PREFIX_LENGTH], hash_secret(secret), created_by))[0]
+    return {**_token_view(row), "token": secret}
+
+
+def list_tokens(conn, project: str) -> list[dict]:
+    """Jetons d'une usine, du plus récent au plus ancien (révoqués compris) : jamais le secret ni son hachage."""
+    return [_token_view(r) for r in _q(
+        conn, """SELECT t.token_id, t.name, t.prefix, t.created_at, t.created_by, u.display_name AS created_by_name, t.last_used_at, t.revoked_at
+                 FROM public.ingest_token t LEFT JOIN public.app_user u ON u.id = t.created_by
+                 WHERE t.project = %s ORDER BY t.created_at DESC, t.token_id DESC""", (project,))]
+
+
+def get_token(conn, project: str, token_id: int) -> dict | None:
+    rows = _q(conn, """SELECT token_id, name, prefix, created_at, created_by, last_used_at, revoked_at FROM public.ingest_token
+                       WHERE token_id = %s AND project = %s""", (token_id, project))
+    return _token_view(rows[0]) if rows else None
+
+
+def revoke_token(conn, project: str, token_id: int, now: dt.datetime | None = None) -> dict | None:
+    """Révoque un jeton de l'usine : retourne sa fiche, ou None s'il n'existe pas (pour cette usine). Déjà révoqué : inchangé (`revoked_at` conservé)."""
+    row = _q(conn, """UPDATE public.ingest_token SET revoked_at = COALESCE(revoked_at, %s) WHERE token_id = %s AND project = %s
+                      RETURNING token_id, name, prefix, created_at, created_by, last_used_at, revoked_at""",
+             (now or dt.datetime.now(UTC), token_id, project))
+    return _token_view(row[0]) if row else None
+
+
+def authenticate(conn, presented: str | None, now: dt.datetime | None = None) -> dict | None:
+    """Jeton présenté (`Authorization: Bearer ...`) -> {token_id, project, name} ou None (absent, mal formé, inconnu ou révoqué : même réponse, aucun détail).
+
+    Recherche par préfixe (non secret) puis comparaison du hachage à temps constant (`hmac.compare_digest`) ; un jeton mal formé ne touche pas la base.
+    `last_used_at` est mis à jour pour un jeton valide. Le secret n'est jamais journalisé."""
+    digest = hash_secret(presented if presented else "")
+    if not presented or not TOKEN_RE.match(presented):
+        hmac.compare_digest(digest, digest)
+        return None
+    try:
+        rows = _q(conn, "SELECT token_id, project, name, token_hash, revoked_at FROM public.ingest_token WHERE prefix = %s", (presented[:PREFIX_LENGTH],))
+    except psycopg.errors.UndefinedTable:
+        log.error("Table ingest_token absente : appliquer les migrations (flowmon load-config ou db/migrations/025_ingest_token.sql).")
+        return None
+    found = None
+    for row in rows:                                    # pas d'arrêt anticipé : la durée ne dépend pas du rang du jeton trouvé
+        if hmac.compare_digest(row["token_hash"], digest):
+            found = row
+    if found is None or found["revoked_at"] is not None:
+        return None
+    _x(conn, "UPDATE public.ingest_token SET last_used_at = %s WHERE token_id = %s", (now or dt.datetime.now(UTC), found["token_id"]))
+    return {"token_id": found["token_id"], "project": found["project"], "name": found["name"]}
+
+
+class RateLimiter:
+    """Limite de débit PAR JETON, en mémoire du processus (fenêtre glissante) : `limit` appels par `window` secondes. `hit(key)` retourne None si l'appel
+    passe, sinon le nombre de secondes à attendre. Avec plusieurs processus (workers), chacun a sa propre fenêtre."""
+
+    def __init__(self, limit: int = RATE_LIMIT_CALLS, window: float = RATE_LIMIT_WINDOW, clock=time.monotonic):
+        self.limit, self.window, self.clock = limit, window, clock
+        self._calls: dict = defaultdict(deque)
+        self._lock = threading.Lock()
+
+    def hit(self, key) -> float | None:
+        with self._lock:
+            now = self.clock()
+            calls = self._calls[key]
+            while calls and calls[0] <= now - self.window:
+                calls.popleft()
+            if len(calls) >= self.limit:
+                return max(0.001, calls[0] + self.window - now)
+            calls.append(now)
+            return None
+
+
+# ============================================================================ agrégation horaire (fonctions pures)
+@dataclasses.dataclass(frozen=True)
+class Settings:
+    """Réglages d'un capteur (colonnes de `sensor`, NOTES_O.md §15.1)."""
+    nature: str = DEFAULT_SENSOR_NATURE
+    factor: float = DEFAULT_SENSOR_FACTOR
+    rollover: float | None = None
+    max_gap_minutes: int = DEFAULT_SENSOR_MAX_GAP_MINUTES
+
+    @property
+    def gap(self) -> dt.timedelta:
+        return dt.timedelta(minutes=self.max_gap_minutes)
+
+
+def _index_value(times: list, values: list, hour: dt.datetime, s: Settings) -> float | None:
+    b0, b1 = hour, hour + HOUR
+    i0, i1 = bisect.bisect_right(times, b0) - 1, bisect.bisect_right(times, b1) - 1       # dernière lecture <= borne
+    if i0 < 0 or i1 <= i0:                                                               # rien avant la borne de début, ou la même lecture aux deux bornes
+        return None
+    if b0 - times[i0] >= s.gap or b1 - times[i1] >= s.gap:                               # la lecture d'une borne doit être dans ]borne - max_gap, borne]
+        return None
+    wraps = 0
+    for k in range(i0 + 1, i1 + 1):
+        if values[k] < values[k - 1]:                                                    # baisse : rebouclage du compteur, ou remise à zéro (heure sans valeur)
+            if s.rollover is None or not 0 <= values[k] + s.rollover - values[k - 1] < s.rollover:
+                return None
+            wraps += 1
+    return (values[i1] - values[i0] + wraps * (s.rollover or 0.0)) * s.factor
+
+
+def _rate_value(times: list, values: list, hour: dt.datetime, s: Settings) -> float | None:
+    b0, b1 = hour, hour + HOUR
+    i0 = bisect.bisect_right(times, b0) - 1
+    if i0 < 0 or b0 - times[i0] > s.gap:                                                 # aucune lecture récente à la borne de début
+        return None
+    last_read, cursor, held, integral = times[i0], b0, values[i0], 0.0
+    for k in range(i0 + 1, bisect.bisect_left(times, b1)):                               # lectures strictement dans l'heure
+        if times[k] - last_read > s.gap:
+            return None
+        integral += held * (times[k] - cursor).total_seconds()
+        last_read, cursor, held = times[k], times[k], values[k]
+    if b1 - last_read > s.gap:
+        return None
+    integral += held * (b1 - cursor).total_seconds()
+    return integral / 3600.0 * s.factor
+
+
+def hour_value(times: list, values: list, hour: dt.datetime, s: Settings) -> float | None:
+    """Valeur de l'heure UTC `hour` (début, alignée) d'après les lectures triées (`times` en UTC, `values` parallèle), ou None : heure incomplète, remise à
+    zéro, résultat négatif ou non fini. Voir l'en-tête du module pour les règles."""
+    value = _index_value(times, values, hour, s) if s.nature == "index" else _rate_value(times, values, hour, s)
+    if value is None or not math.isfinite(value) or value < 0:
+        return None
+    return value + 0.0                                                                   # -0.0 -> 0.0
+
+
+def influenced_ranks(t: dt.datetime, s: Settings) -> tuple[int, int]:
+    """Heures (rangs, [début, fin[) dont la valeur peut dépendre d'une lecture à l'instant `t` : celles dont une borne, moins `max_gap`, atteint `t`."""
+    first = -((-int((t - HOUR).timestamp())) // 3600)                                    # plafond de (t - 1 h) en heures : h >= t - 1 h
+    last = int((t + s.gap).timestamp() // 3600) + 1                                      # h <= t + max_gap (borne incluse : large pour ne rien manquer)
+    return first, max(first, last)
+
+
+def merge_ranges(ranges) -> list[tuple[int, int]]:
+    out: list[list[int]] = []
+    for a, b in sorted(r for r in ranges if r[1] > r[0]):
+        if out and a <= out[-1][1]:
+            out[-1][1] = max(out[-1][1], b)
+        else:
+            out.append([a, b])
+    return [(a, b) for a, b in out]
+
+
+def sensor_state(count: int, last_ts: dt.datetime | None, now: dt.datetime, stale_after_hours: int | None) -> str:
+    """`never` : aucune lecture reçue ; `silent` : la dernière lecture date de plus de `stale_after_hours` heures (celles de sa source) ; sinon `ok`."""
+    if not count or last_ts is None:
+        return "never"
+    limit = dt.timedelta(hours=stale_after_hours if stale_after_hours else 3)
+    return "silent" if now - last_ts > limit else "ok"
+
+
+# ============================================================================ capteurs
+@dataclasses.dataclass
+class SensorInfo:
+    sensor_id: int
+    code: str
+    flow_id: int | None
+    flow_code: str | None
+    settings: Settings
+    source_ids: list[int]
+    reason: str | None            # None = ingérable ; sinon le motif de refus des lectures (`REJECT_REASONS`)
+
+
+def settings_of(row: dict) -> Settings:
+    return Settings(nature=row.get("nature") or DEFAULT_SENSOR_NATURE, factor=float(row["factor"]) if row.get("factor") is not None else DEFAULT_SENSOR_FACTOR,
+                    rollover=None if row.get("rollover") is None else float(row["rollover"]),
+                    max_gap_minutes=row.get("max_gap_minutes") or DEFAULT_SENSOR_MAX_GAP_MINUTES)
+
+
+def unusable_reason(row: dict) -> str | None:
+    """Pourquoi un capteur ne reçoit pas de lectures : rattaché à un stock (`not_a_flow_sensor`) ; simulé, retiré, sans source capteur en service ou
+    sur un flux retiré (`not_ingestable`) ; None s'il est ingérable."""
+    if row["flow_id"] is None:
+        return "not_a_flow_sensor"
+    if row["protocol"] == "simulated" or row["status"] == "removed" or not row["source_ids"] or not row["flow_active"]:
+        return "not_ingestable"
+    return None
+
+
+_SENSOR_SQL = """SELECT s.sensor_id, s.code, s.flow_id, f.code AS flow_code, COALESCE(f.active, FALSE) AS flow_active, s.protocol, s.status,
+                        s.nature, s.factor, s.rollover, s.max_gap_minutes,
+                        COALESCE((SELECT array_agg(fs.source_id ORDER BY fs.priority, fs.source_id) FROM flow_source fs
+                                  WHERE fs.sensor_id = s.sensor_id AND fs.kind = 'sensor' AND fs.status <> 'retired'), '{}') AS source_ids
+                 FROM sensor s LEFT JOIN flow f ON f.flow_id = s.flow_id"""
+
+
+def _info(row: dict) -> SensorInfo:
+    return SensorInfo(row["sensor_id"], row["code"], row["flow_id"], row["flow_code"], settings_of(row), list(row["source_ids"] or []), unusable_reason(row))
+
+
+def load_sensors(conn, codes=None, ids=None) -> dict:
+    """Capteurs par code (`codes`) ou par identifiant (`ids`) : {code: SensorInfo} (par identifiant pour `ids`)."""
+    if ids is not None:
+        rows = _q(conn, _SENSOR_SQL + " WHERE s.sensor_id = ANY(%s::int[])", (list(ids),))
+        return {r["sensor_id"]: _info(r) for r in rows}
+    rows = _q(conn, _SENSOR_SQL + " WHERE s.code = ANY(%s::text[])", (list(codes),))
+    return {r["code"]: _info(r) for r in rows}
+
+
+# ============================================================================ réception d'un lot
+def parse_ts(text) -> dt.datetime | None:
+    """ISO 8601 AVEC fuseau -> instant UTC à la seconde (la fraction de seconde est ignorée) ; None si absent, illisible ou sans fuseau."""
+    if not isinstance(text, str) or not text or len(text) > 64:
+        return None
+    try:
+        value = dt.datetime.fromisoformat(text.strip())
+        if value.tzinfo is None or value.utcoffset() is None:
+            return None
+        return value.astimezone(UTC).replace(microsecond=0)
+    except (ValueError, OverflowError):
+        return None
+
+
+def _value_of(raw, info: SensorInfo) -> float | None:
+    """Valeur numérique reçue : un nombre JSON fini (ni booléen ni texte) ; un index n'est jamais négatif et reste sous son rebouclage."""
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        return None
+    try:
+        value = float(raw)
+    except OverflowError:
+        return None
+    if not math.isfinite(value):
+        return None
+    if info.settings.nature == "index":
+        if value < 0 or (info.settings.rollover is not None and value >= info.settings.rollover):
+            return None
+    return value
+
+
+def ingest_batch(conn, readings: list, now: dt.datetime) -> dict:
+    """Reçoit un lot de lectures `{sensor, ts, value}` : `{accepted, duplicates, updated, rejected: [{index, sensor, reason}]}`.
+
+    Idempotent : même (capteur, instant, valeur) = `duplicates` sans écriture ; même instant et autre valeur = `updated` ; une lecture invalide est refusée
+    seule, les autres sont acceptées. À appeler dans UNE transaction (lecture, agrégation et référence se valident ensemble). Le lot ne doit pas dépasser MAX_BATCH."""
+    result: dict = {"accepted": 0, "duplicates": 0, "updated": 0, "rejected": []}
+    codes = {r["sensor"] for r in readings if isinstance(r, dict) and isinstance(r.get("sensor"), str)}
+    sensors = load_sensors(conn, codes) if codes else {}
+    oldest, newest = now - MAX_AGE, now + FUTURE_TOLERANCE
+    valid: list[tuple[int, SensorInfo, dt.datetime, float]] = []
+
+    def reject(index, raw, reason):
+        shown = raw.get("sensor") if isinstance(raw, dict) else None
+        result["rejected"].append({"index": index, "sensor": shown[:MAX_ECHO] if isinstance(shown, str) else None, "reason": reason})
+
+    for index, raw in enumerate(readings):
+        info = sensors.get(raw.get("sensor")) if isinstance(raw, dict) and isinstance(raw.get("sensor"), str) else None
+        if info is None:
+            reject(index, raw, "unknown_sensor")
+        elif info.reason is not None:
+            reject(index, raw, info.reason)
+        elif (ts := parse_ts(raw.get("ts"))) is None:
+            reject(index, raw, "bad_ts")
+        elif ts > newest:
+            reject(index, raw, "future_ts")
+        elif ts < oldest:
+            reject(index, raw, "too_old")
+        elif (value := _value_of(raw.get("value"), info)) is None:
+            reject(index, raw, "bad_value")
+        else:
+            valid.append((index, info, ts, value))
+    if not valid:
+        return result
+
+    ids = sorted({info.sensor_id for _, info, _, _ in valid})
+    _x(conn, "SELECT sensor_id FROM sensor WHERE sensor_id = ANY(%s::int[]) ORDER BY sensor_id FOR NO KEY UPDATE", (ids,))     # un seul lot à la fois par capteur
+    previous_last = {r["sensor_id"]: r["last"] for r in _q(
+        conn, "SELECT sensor_id, max(ts) AS last FROM sensor_reading WHERE sensor_id = ANY(%s::int[]) GROUP BY sensor_id", (ids,))}
+    keys = sorted({(info.sensor_id, ts) for _, info, ts, _ in valid})
+    stored = {(r["sensor_id"], _utc(r["ts"])): r["value"] for r in _q(
+        conn, """SELECT r.sensor_id, r.ts, r.value FROM sensor_reading r JOIN unnest(%s::int[], %s::timestamptz[]) AS k(sensor_id, ts)
+                 ON k.sensor_id = r.sensor_id AND k.ts = r.ts""", ([k[0] for k in keys], [k[1] for k in keys]))}
+
+    final: dict[tuple[int, dt.datetime], float] = {}                 # valeur finale de chaque (capteur, instant) à écrire
+    changed: dict[int, list[dt.datetime]] = defaultdict(list)
+    state = dict(stored)
+    for _, info, ts, value in valid:
+        key = (info.sensor_id, ts)
+        if key not in state:
+            result["accepted"] += 1
+        elif state[key] == value:
+            result["duplicates"] += 1
+            continue
+        else:
+            result["updated"] += 1
+        state[key] = value
+        final[key] = value
+    for (sensor_id, ts), value in final.items():
+        if stored.get((sensor_id, ts)) != value:
+            changed[sensor_id].append(ts)
+    if final:
+        items = sorted(final.items())
+        _x(conn, """INSERT INTO sensor_reading (sensor_id, ts, value, received_at)
+                    SELECT k.sensor_id, k.ts, k.value, %s::timestamptz FROM unnest(%s::int[], %s::timestamptz[], %s::float8[]) AS k(sensor_id, ts, value)
+                    ON CONFLICT (sensor_id, ts) DO UPDATE SET value = EXCLUDED.value, received_at = EXCLUDED.received_at""",
+           (now, [k[0] for k, _ in items], [k[1] for k, _ in items], [v for _, v in items]))
+    by_id = {info.sensor_id: info for _, info, _, _ in valid}
+    ranges = {}
+    for sensor_id, times in changed.items():
+        info = by_id[sensor_id]
+        found = [influenced_ranks(t, info.settings) for t in times]
+        last = previous_last.get(sensor_id)
+        if last is not None:                                          # rattrapage : les heures terminées depuis la lecture précédente
+            found.append((_rank(last), _rank(now)))
+        ranges[sensor_id] = found
+    aggregate(conn, by_id, ranges, now)
+    return result
+
+
+# ============================================================================ écriture des valeurs horaires
+def _settle_sensor(conn, info: SensorInfo, ranges, now: dt.datetime) -> tuple[list[dt.datetime], tuple[dt.datetime, dt.datetime] | None]:
+    """Recalcule les heures `ranges` (rangs [début, fin[, bornées aux heures TERMINÉES) d'un capteur et écrit les lignes qui changent dans `flow_source_value`
+    de ses sources ; retourne (heures dont la ligne a changé, étendue [début, fin[ des heures recalculées ou None))."""
+    limit = _rank(now)                                                # heures terminées : rang < rang de l'heure courante
+    merged = merge_ranges((a, min(b, limit)) for a, b in ranges)
+    if not merged:
+        return [], None
+    s = info.settings
+    low, high = _hour_of(merged[0][0]), _hour_of(merged[-1][1])       # [low, high[ : heures à recalculer
+    rows = _q(conn, "SELECT ts, value FROM sensor_reading WHERE sensor_id = %s AND ts >= %s AND ts <= %s ORDER BY ts",
+              (info.sensor_id, low - s.gap, high))
+    times, values = [_utc(r["ts"]) for r in rows], [r["value"] for r in rows]
+    computed = {}
+    for a, b in merged:
+        for rank in range(a, b):
+            computed[_hour_of(rank)] = hour_value(times, values, _hour_of(rank), s)
+    changed: set[dt.datetime] = set()
+    for source_id in info.source_ids:
+        existing = {_utc(r["ts"]): r["quantity"] for r in _q(
+            conn, "SELECT ts, quantity FROM flow_source_value WHERE source_id = %s AND ts >= %s AND ts < %s AND origin = %s AND quality = 0",
+            (source_id, low, high, ORIGIN))}
+        upsert = sorted(h for h, v in computed.items() if v is not None and existing.get(h) != v)
+        delete = sorted(h for h, v in computed.items() if v is None and h in existing)
+        if delete:
+            _x(conn, "DELETE FROM flow_source_value WHERE source_id = %s AND origin = %s AND quality = 0 AND ts = ANY(%s::timestamptz[])",
+               (source_id, ORIGIN, delete))
+        if upsert:
+            _x(conn, """INSERT INTO flow_source_value AS v (source_id, ts, quantity, quality, origin)
+                        SELECT %s::int, k.ts, k.quantity, 0, %s::text FROM unnest(%s::timestamptz[], %s::float8[]) AS k(ts, quantity)
+                        ON CONFLICT (source_id, ts) DO UPDATE SET quantity = EXCLUDED.quantity, quality = 0, origin = EXCLUDED.origin""",
+               (source_id, ORIGIN, upsert, [computed[h] for h in upsert]))
+        changed.update(upsert)
+        changed.update(delete)
+    return sorted(changed), (low, high)
+
+
+def aggregate(conn, infos: dict, ranges_by_sensor: dict, now: dt.datetime) -> dict:
+    """Agrège les heures demandées de chaque capteur puis rejoue la valeur de référence des flux touchés (`sources.refresh_all`, sur la fenêtre modifiée).
+    `infos` : {sensor_id: SensorInfo} ; `ranges_by_sensor` : {sensor_id: [(rang_début, rang_fin), ...]}. Retourne {"hours": heures modifiées, "flows": flux rafraîchis}."""
+    from . import sources
+    touched: dict[str, list[tuple[dt.datetime, dt.datetime]]] = defaultdict(list)
+    total = 0
+    for sensor_id, ranges in sorted(ranges_by_sensor.items()):
+        info = infos[sensor_id]
+        hours, span = _settle_sensor(conn, info, ranges, now)
+        total += len(hours)
+        if hours and info.flow_code:
+            touched[info.flow_code].append(span)
+    if touched:                                    # toute l'étendue recalculée : les heures SANS valeur de capteur y basculent aussi sur la source suivante
+        every = [edge for spans in touched.values() for span in spans for edge in span]
+        sources.refresh_all(conn, min(every), max(every), now=now, flow_codes=sorted(touched))
+    return {"hours": total, "flows": sorted(touched)}
+
+
+def recompute_sensors(conn, sensor_ids, now: dt.datetime) -> dict:
+    """Recalcule TOUTES les heures terminées d'un capteur d'après ses lectures (après un changement de `nature`, `factor`, `rollover` ou `max_gap_minutes`)."""
+    infos = load_sensors(conn, ids=list(sensor_ids))
+    ranges = {}
+    for sensor_id, info in infos.items():
+        first = _q(conn, "SELECT min(ts) AS first FROM sensor_reading WHERE sensor_id = %s", (sensor_id,))[0]["first"]
+        if first is not None and info.reason is None:
+            ranges[sensor_id] = [(_rank(first), _rank(now))]
+    return aggregate(conn, infos, ranges, now)

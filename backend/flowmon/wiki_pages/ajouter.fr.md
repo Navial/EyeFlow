@@ -31,7 +31,7 @@ Le sélecteur **Projet** (en haut à gauche) permet de passer d'une usine à l'a
 
 ![Changer de projet](img:menu-projets.png)
 
-Un projet neuf est vide : il se remplit en ajoutant des ressources, des zones, des équipements, puis les flux entre eux. Les valeurs apparaissent quand des mesures arrivent.
+Le nom, la description, les horaires et la suppression d'une usine se règlent dans [Paramètres de l'usine](wiki:projet). Un projet neuf est vide : il se remplit en ajoutant des ressources, des zones, des équipements, puis les flux entre eux. Les valeurs apparaissent quand des mesures arrivent.
 
 ## Ranger l'ordre des équipements
 

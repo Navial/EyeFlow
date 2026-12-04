@@ -4,7 +4,7 @@ order: 30
 ---
 Pour lancer flowmon sur son poste, le mettre en ligne, et savoir à quoi servent ses commandes. Les commandes sont données pour **PowerShell (Windows)** ; sous macOS ou Linux, seules l'activation de l'environnement Python et la forme des chemins changent.
 
-> **À savoir.** flowmon se compose de quatre morceaux : une **base de données** (PostgreSQL + TimescaleDB, dans Docker), une **API** (Python, FastAPI), une **application web** (React) et un **simulateur** de mesures, lancé avec l'API.
+> **À savoir.** flowmon se compose de quatre morceaux : une **base de données** (PostgreSQL + TimescaleDB, dans Docker), une **API** (Python, FastAPI), une **application web** (React) et un **simulateur** de mesures, éteint par défaut (lancé avec l'API seulement sur demande : `--simulate`).
 
 ## 1. Ce qu'il faut installer (une fois)
 
@@ -25,7 +25,7 @@ pip install -e "backend[dev]"                 # une seule fois (et si les dépen
 
 flowmon load-config config/usine_demo.yaml    # charge l'usine en base
 flowmon create-user --email vous@exemple.be --role admin   # premier administrateur
-flowmon serve                                 # API + simulation sur http://127.0.0.1:8000
+flowmon serve --simulate                      # API + simulation sur http://127.0.0.1:8000 (sans --simulate : API seule)
 ```
 
 Dans un **second terminal** :
@@ -54,14 +54,16 @@ docker compose up -d
 | `flowmon simulate --days N` | écrit des mesures fictives et des prix de marché |
 | `flowmon simulate --live` | simulation en continu au premier plan |
 | `flowmon status` | résume le contenu de la base |
-| `flowmon serve` | démarre l'API (authentification active) et la simulation |
+| `flowmon serve` | démarre l'API (authentification active) ; la simulation est éteinte par défaut (`--simulate` pour la lancer) |
+| `flowmon purge-simulated [--project CODE] [--yes]` | supprime les données simulées d'une usine ; sans `--yes` : à blanc (affiche ce qui serait supprimé, ne modifie rien) |
+| `flowmon ingest-token create --name N \| list \| revoke ID [--project CODE]` | jetons d'envoi des lectures des capteurs réels (voir [Brancher un capteur](wiki:capteurs)) ; le secret n'est affiché qu'à la création |
 | `flowmon create-user --email E --role R` | crée un compte actif ; le mot de passe est demandé sans écho |
 | `flowmon reset-password --email E` | génère un mot de passe temporaire |
 | `flowmon list-users` | liste les comptes |
 | `flowmon load-docs` | charge les pages de documentation livrées (ne remplace jamais un texte modifié) |
 | `flowmon deepl-check` | vérifie la clé DeepL : consommation et traduction d'essai |
 
-Options utiles de `serve` : `--port N`, `--no-live` (sans simulation), `--no-auth` (développement). L'API documente ses routes sur `http://127.0.0.1:8000/docs`.
+Options utiles de `serve` : `--port N`, `--simulate` (lance aussi la simulation en continu ; équivalent : variable `FLOWMON_SIMULATION=on`), `--simulate-parts LISTE` (parties facultatives de la simulation, voir la section 4), `--no-auth` (développement). L'API documente ses routes sur `http://127.0.0.1:8000/docs`.
 
 ## 4. La simulation de l'usine de démonstration
 
@@ -74,7 +76,19 @@ Les mesures de la démo sont **fictives et déterministes** : même graine, mêm
 
 **Pas de valeur sans source.** Chaque flux mesuré de la démo déclare au moins un capteur de protocole `simulated` (bloc `sources:` de `usine_demo.yaml`), dont le simulateur règle le biais et le bruit (bloc `sensors:` du fichier de simulation). Seuls les flux **non mesurables** (les pertes, les livraisons) reçoivent leur valeur sans source : le simulateur les écrit avec des formules propres à la démo (par exemple pertes du prémousseur = 30 % de l'énergie de la vapeur reçue + 50 % de l'électricité). L'application ne calcule pas encore de bilan à partir des flux mesurés. L'application l'indique par un badge **Simulé** dans la liste des flux et par la mention **Données simulées** à côté de la date des données. Avec un vrai capteur, on remplace le protocole `simulated` par le vrai et le reste ne change pas.
 
-Ordre à respecter : `flowmon load-config` **avant** `flowmon simulate` ou `flowmon serve`. `flowmon simulate --days 60` génère 60 jours d'historique jusqu'à l'heure courante (mesures, capteurs, prix, niveaux, pleins, bascules, dérives) ; le relancer ne crée aucun doublon. `flowmon serve` poursuit ensuite heure par heure.
+Ordre à respecter : `flowmon load-config` **avant** `flowmon simulate` ou `flowmon serve`. `flowmon simulate --days 60` génère 60 jours d'historique jusqu'à l'heure courante (mesures, capteurs, prix, niveaux, pleins, bascules, dérives) ; le relancer ne crée aucun doublon. `flowmon serve --simulate` poursuit ensuite heure par heure (la simulation en continu est éteinte par défaut ; `--no-live` et `FLOWMON_LIVE` n'existent plus).
+
+**Parties de la simulation.** La simulation est éteinte par défaut ; une fois allumée (`--simulate` ou `FLOWMON_SIMULATION=on`), elle écrit toujours les mesures de ses capteurs simulés (`values` : valeurs de capteurs, relevés d'index manuels simulés, scénarios, incidents, trous de données). Trois parties sont **facultatives** :
+
+| Partie | Ce qu'elle écrit | Désactivée |
+|---|---|---|
+| `computed` | les flux de mode `computed` sans source (pertes, rendement de chaudière) | ces flux n'ont aucune valeur (jamais 0) |
+| `stocks` | niveaux, pleins, livraisons et jauges simulés des stocks (opérateur, historique de prix fictifs, écart de débitmètre) | aucune ligne de stock simulée |
+| `prices` | la série de prix du marché simulée (`price_hourly`) | aucun prix simulé (un prix manquant donne un coût vide, jamais 0) |
+
+On choisit les parties par la variable `FLOWMON_SIMULATION_PARTS` (dans le `.env` du déploiement : `SIMULATION_PARTS`) ou l'option `--simulate-parts`, sur `flowmon serve` et sur `flowmon simulate` (l'option l'emporte sur la variable) : liste séparée par des virgules, casse et espaces ignorés (`--simulate-parts stocks,prices`). Variable absente ou vide = toutes les parties ; `none` = aucune ; un nom inconnu (ou `values`, qui n'est pas facultative) arrête le démarrage avec un message clair. Sans effet quand la simulation est éteinte. Désactiver une partie n'efface rien de ce qui est déjà écrit.
+
+**Signalement.** Tout ce que la simulation écrit porte `origin = 'simulated'`, dans les huit tables de données : mesures, valeurs de capteurs, relevés d'index manuels, prix, niveaux, pleins, livraisons et jauges. L'étiquette « Données simulées » de l'application s'allume dès qu'une de ces tables contient une ligne simulée. Les valeurs *dérivées* d'une valeur simulée (valeur de référence d'une source manuelle ou estimée, livraison déduite d'un niveau) gardent leur propre origine (`manual`, `computed`) : elles se recalculent à partir de leurs sources.
 
 Les **scénarios** (tous optionnels) se déclarent dans le fichier de simulation :
 
@@ -92,6 +106,18 @@ Les **scénarios** (tous optionnels) se déclarent dans le fichier de simulation
 Ce que chaque scénario donne à voir, et où : [Parcours de démonstration](wiki:demo).
 
 **Décaler les dates.** Les scénarios sont datés (ils tombent dans les cinq dernières semaines de la date de référence, le 18 novembre 2026). Pour rejouer la démo plus tard, ajoutez N jours (un multiple de 7 pour que le lundi reste un lundi) à chaque date du fichier de simulation et aux `valid_from` / `valid_to` des tarifs et sources de `usine_demo.yaml`, puis relancez `flowmon load-config` et `flowmon simulate --days 60`. Les dates sont validées au démarrage : une faute de frappe donne une erreur claire.
+
+### Supprimer les données simulées
+
+`flowmon purge-simulated` retire d'une usine tout ce que la simulation y a écrit : mesures, relevés d'index manuels, prix, niveaux, pleins, livraisons et jauges de stock marqués « simulés ». Sans option, la commande est **à blanc** : elle affiche, table par table, le nombre de lignes et la période concernées, puis ce qui serait recalculé, sans rien modifier. Avec `--yes`, elle supprime en une seule opération (tout ou rien) et inscrit l'action dans le journal d'audit.
+
+- **Jamais touché** : la configuration (flux, capteurs, équipements, horaires), les corrections manuelles, les relevés, livraisons, jauges et prix saisis par des personnes, les comptes et le journal d'audit.
+- **Recalculé** : les tarifs de livraison des stocks, les livraisons déduites, la répartition des relevés manuels restants et l'agrégat journalier. Les estimations posées sur la période purgée sont supprimées, pas recalculées : si de vraies données recouvrent la même période, il faut les recalculer depuis l'application.
+- **Alertes et événements de bascule** : supprimés seulement s'il ne reste aucune donnée réelle dans l'usine ; sinon ils sont laissés en place et listés « à examiner ».
+- **Refusée** si la simulation en continu tourne (elle réécrirait aussitôt les données supprimées) : relancer le serveur sans `--simulate`, puis purger.
+- `--project CODE` choisit l'usine ; sans lui, c'est l'usine par défaut. C'est le moyen de nettoyer l'usine de démonstration quand elle est l'usine par défaut, qui ne peut pas être supprimée.
+
+Un relevé d'index sans auteur dans une base qui contient des données simulées est considéré comme simulé (reprise de la migration 022) ; la commande à blanc affiche leur nombre avant toute suppression.
 
 ## 5. Tests
 

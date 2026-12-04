@@ -8,6 +8,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { FlowSource, GraphResponse, SourceReading } from '../../api/types'
 import { setCurrentLang } from '../../i18n/core'
+import { DaysPanel } from './DaysPanel'
 import { ReadingsPanel } from './ReadingsPanel'
 import { SourceDialog } from './SourceDialog'
 
@@ -49,14 +50,21 @@ beforeEach(() => setCurrentLang('fr'))
 afterEach(() => setCurrentLang('en'))
 
 describe('fenêtre de source : ajout', () => {
-  it('trois types au choix, formulaire de capteur par défaut avec tous les protocoles', () => {
+  it('trois types au choix, formulaire de capteur par défaut (modèle, état du matériel ; aucun champ protocole)', () => {
     const h = dialog(null)
     expect(h).toContain('Ajouter une source')
     for (const kind of ['Capteur', 'Estimation', 'Manuel']) expect(h).toContain(`<strong>${kind}</strong>`)
-    for (const p of ['Simulé', 'Modbus', 'MQTT', 'M-Bus', 'API', 'Impulsions', 'Autre']) expect(h).toContain(`>${p}</option>`)
+    expect(h).not.toMatch(/rotocole|Modbus|MQTT|M-Bus|Impulsions/)
     expect(h).toContain('Modèle')
     for (const s of ['Prévu', 'Installé', 'En défaut', 'Retiré']) expect(h).toContain(`>${s}</option>`)
     expect(h).toContain('Délai avant bascule (heures)')
+    expect(h).toContain('Ce que le capteur envoie')
+    expect(h).toContain('Un index cumulé de compteur')
+    expect(h).toContain('Un débit ou une puissance instantanés')
+    expect(h).toContain('Facteur')
+    expect(h).toContain('Valeur de rebouclage')
+    expect(h).toContain('Écart maximal entre deux lectures')
+    expect(h).toContain('value="15"')
     expect(h).toContain('value="2"') // priorité proposée : après la source manuelle existante
   })
   it('un champ de nom par langue', () => {
@@ -71,14 +79,22 @@ describe('fenêtre de source : ajout', () => {
 })
 
 describe('fenêtre de source : modification, un formulaire par méthode', () => {
-  it('capteur : protocole, modèle, état du matériel prérempli ; le type ne se change pas', () => {
+  it('capteur : modèle, état du matériel prérempli, aucun protocole affiché ; le type ne se change pas', () => {
     const s = src({ code: 'cpt', kind: 'sensor', name: 'Débitmètre', sensor: { code: 'cpt', model: 'DM-1', protocol: 'mqtt', status: 'faulty', connection: {} } })
     const h = dialog(s, [s])
     expect(h).toContain('Modifier la source')
     expect(h).not.toContain('src-cards')
     expect(h).toContain('value="DM-1"')
-    expect(h).toMatch(/<option value="mqtt" selected="">MQTT/)
+    expect(h).not.toMatch(/mqtt|MQTT|rotocole/)
     expect(h).toMatch(/<option value="faulty" selected="">En défaut/)
+  })
+  it('capteur de nature « débit » : pas de champ de rebouclage ; réglages préremplis', () => {
+    const s = src({ code: 'cpt', kind: 'sensor', sensor: { code: 'cpt', model: null, protocol: 'other', status: 'installed', connection: {}, nature: 'rate', factor: 0.25, rollover: null, max_gap_minutes: 30 } })
+    const h = dialog(s, [s])
+    expect(h).not.toContain('Valeur de rebouclage')
+    expect(h).toContain('value="0.25"')
+    expect(h).toContain('value="30"')
+    expect(h).toContain('en Nm³ par heure')
   })
   it('capteur simulé : l’état « Simulé » du matériel est conservé', () => {
     const s = src({ code: 'cpt', kind: 'sensor', sensor: { code: 'cpt', model: null, protocol: 'simulated', status: 'simulated', connection: {} } })
@@ -214,5 +230,54 @@ describe('relevés d’index', () => {
     const h = panel(true, [])
     expect(h).toContain('Aucun relevé pour l’instant.')
     expect(h).not.toContain('src-readings-table')
+  })
+})
+
+describe('valeur estimée du jour', () => {
+  const days = [{ day: '2026-11-01', quantity: 240 }, { day: '2026-11-10', quantity: 0 }, { day: '2026-11-05', quantity: 1500.5 }]
+  const panel = (editable: boolean, data: { day: string; quantity: number }[] | null = days) => {
+    const qc = client()
+    if (data) qc.setQueryData(['sources', 'days', 'jour_air'], data)
+    return renderToStaticMarkup(createElement(QueryClientProvider, { client: qc }, createElement(DaysPanel, { code: 'jour_air', unit: 'm3', timezone: TZ, editable }))).replace(/[  ]/g, ' ')
+  }
+  it('tableau du jour le plus récent au plus ancien, quantité dans l’unité de la ressource ; un zéro saisi reste affiché', () => {
+    const h = panel(true)
+    expect(h).toContain('Quantité du jour (m³)')
+    expect(h.indexOf('10 novembre')).toBeLessThan(h.indexOf('5 novembre'))
+    expect(h.indexOf('5 novembre')).toBeLessThan(h.indexOf('1 novembre'))
+    expect(h).toMatch(/<td class="num">0<\/td>/)
+  })
+  it('éditeur : formulaire (jour borné à aujourd’hui, quantité), modifier et supprimer par ligne', () => {
+    const h = panel(true)
+    expect(h).toContain('type="date"')
+    expect(h).toMatch(/type="date" max="\d{4}-\d{2}-\d{2}"/)
+    expect(h).toContain('Ajouter le jour')
+    expect(h.match(/aria-label="Supprimer la valeur du/g)).toHaveLength(3)
+    expect(h.match(/aria-label="Modifier la valeur du/g)).toHaveLength(3)
+  })
+  it('lecture seule : le tableau, sans formulaire ni action', () => {
+    const h = panel(false)
+    expect(h).toContain('src-readings-table')
+    expect(h).not.toContain('type="date"')
+    expect(h).not.toContain('Supprimer la valeur')
+  })
+  it('aucun jour : message simple, jamais un zéro ; pas de tableau', () => {
+    const h = panel(true, [])
+    expect(h).toContain('Aucun jour saisi pour l’instant.')
+    expect(h).not.toContain('src-readings-table')
+  })
+  it('fenêtre d’ajout d’une source manuelle : choix du mode de saisie (index cumulé ou quantité par jour)', () => {
+    const h = html(createElement(SourceDialog, { flow: FLOW, unit: 'Nm3', sources: [], source: null, initialKind: 'manual', onClose: () => undefined }))
+    expect(h).toContain('Ce que vous saisissez')
+    expect(h).toContain('Des relevés d’index de compteur')
+    expect(h).toContain('Une quantité estimée par jour')
+  })
+  it('fenêtre de modification d’une source par jour : le mode est affiché, pas modifiable', () => {
+    const d = src({ code: 'jour_air', name: 'Jour', kind: 'manual', params: { entry: 'day', distribute: 'flat' } })
+    const h = dialog(d, [d])
+    expect(h).toContain('Ce choix ne peut pas être changé.')
+    expect(h).toContain('Une quantité estimée par jour')
+    expect(h).toContain('Répartition sur les heures du jour')
+    expect(h).not.toContain('Des relevés d’index de compteur')   // le choix « index » n’est plus proposé
   })
 })

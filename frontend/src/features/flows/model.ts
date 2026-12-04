@@ -5,7 +5,7 @@
 import type { FlowPatchBody } from '../../api/flows'
 import type { FlowItem, FlowOverview, FlowSource, FlowUsage, SourceEvent } from '../../api/types'
 import { translate } from '../../i18n/core'
-import { fmtNumber, prettyUnit } from '../../lib/format'
+import { fmtNumber, fmtPercent, prettyUnit } from '../../lib/format'
 import { parseQuantity } from '../edit/codes'
 import { effectiveTolerance, parseTolerance } from '../sources/model'
 
@@ -19,13 +19,17 @@ export const pathLabel = (f: Pick<FlowOverview, 'from' | 'from_name' | 'to' | 't
  * Ce que la destination fait du flux, en une ligne : « Consommation · max 40 kWh / heure », « Transit », « Stockage · capacité 8 000 kg »,
  * « Perte ». Un plafond n'est écrit que s'il existe (jamais « max 0 »).
  */
-export function usageSummary(f: Pick<FlowOverview, 'loss' | 'usage' | 'max' | 'unit'>): string {
+export function usageSummary(f: Pick<FlowOverview, 'loss' | 'usage' | 'max' | 'unit'> & { low_pct?: number | null }): string {
   if (f.loss) return translate('edit.lossCheck')
   const label = translate(f.usage === 'transit' ? 'edit.usage.transit' : f.usage === 'storage' ? 'edit.usage.storage' : 'edit.usage.consumption')
-  if (f.usage === 'transit' || f.max === null || !(f.max > 0)) return label
-  const value = `${fmtNumber(f.max)} ${prettyUnit(f.unit)}`
-  return `${label} · ${translate(f.usage === 'storage' ? 'edit.maxIs.storage' : 'edit.maxIs.consumption', { value })}`
+  if (f.usage === 'transit') return label
+  const capacity = f.max === null || !(f.max > 0) ? label : `${label} · ${translate(f.usage === 'storage' ? 'edit.maxIs.storage' : 'edit.maxIs.consumption', { value: `${fmtNumber(f.max)} ${prettyUnit(f.unit)}` })}`
+  // Seuil de stock bas : seulement pour un stock qui en a un (jamais « seuil 0 % » : un seuil absent n'est pas écrit).
+  return f.usage === 'storage' && isLowPct(f.low_pct) ? `${capacity} · ${translate('flows.lowPct.summary', { value: fmtPercent(f.low_pct / 100) })}` : capacity
 }
+
+/** Seuil de stock bas valide : un pourcentage de la capacité, de 0 (exclu) à 100. */
+export const isLowPct = (v: number | null | undefined): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0 && v <= 100
 
 export const alertCount = (f: Pick<FlowOverview, 'open_events'>): number => (f.open_events?.fallback ?? 0) + (f.open_events?.drift ?? 0)
 export const isAlerting = (f: Pick<FlowOverview, 'open_events'>): boolean => alertCount(f) > 0
@@ -140,10 +144,27 @@ export function parseStep(value: string | null | undefined): Step {
 }
 
 // ----------------------------------------------------------------------------- étape « Trajet » : modification
-export interface TrajetDraft { loss: boolean; usage: FlowUsage; /** Texte saisi. */ max: string; description: string }
+export interface TrajetDraft { loss: boolean; usage: FlowUsage; /** Texte saisi. */ max: string; /** Seuil de stock bas saisi (% de la capacité) ; vide = seuil par défaut de la règle. */ lowPct: string; description: string }
 
-export function draftFrom(f: Pick<FlowOverview, 'loss' | 'usage' | 'max' | 'description'>): TrajetDraft {
-  return { loss: f.loss, usage: f.usage, max: f.max === null ? '' : String(f.max), description: f.description ?? '' }
+export type DraftSource = Pick<FlowOverview, 'loss' | 'usage' | 'max' | 'description'> & { low_pct?: number | null }
+
+export function draftFrom(f: DraftSource): TrajetDraft {
+  return { loss: f.loss, usage: f.usage, max: f.max === null ? '' : String(f.max), lowPct: f.low_pct === null || f.low_pct === undefined ? '' : String(f.low_pct), description: f.description ?? '' }
+}
+
+/** Le seuil de stock bas n'existe que pour une entrée de stockage (ni perte ni consommation ni transit). */
+export const hasLowPct = (d: Pick<TrajetDraft, 'loss' | 'usage'>): boolean => !d.loss && d.usage === 'storage'
+
+/** Seuil saisi : vide = pas de seuil propre (null) ; sinon un pourcentage de 0 (exclu) à 100 ; undefined = saisie invalide. */
+export function parseLowPct(text: string): number | null | undefined {
+  if (text.trim() === '') return null
+  const n = parseQuantity(text)
+  return isLowPct(n) ? n : undefined
+}
+
+/** Problèmes du seuil de stock bas (formulaire d'un flux existant) : une saisie qui n'est pas un pourcentage valide. Sans objet hors stockage. */
+export function lowPctProblems(d: TrajetDraft): 'low_invalid'[] {
+  return hasLowPct(d) && parseLowPct(d.lowPct) === undefined ? ['low_invalid'] : []
 }
 
 /** Le plafond saisi doit être un nombre supérieur à 0 (vide permis : pas de plafond). Sans objet pour une perte ou un transit. */
@@ -156,7 +177,7 @@ export function trajetProblems(d: TrajetDraft): 'max_invalid'[] {
  * Corps de `PATCH /flows/{code}` : SEULEMENT ce qui change ({} = rien à enregistrer). Une perte n'a ni usage ni plafond : en passant en perte,
  * un usage particulier ou un plafond existant est remis à zéro ; un transit n'a pas de plafond non plus. Une description vidée part en `null`.
  */
-export function buildPatch(f: Pick<FlowOverview, 'loss' | 'usage' | 'max' | 'description'>, d: TrajetDraft): FlowPatchBody {
+export function buildPatch(f: DraftSource, d: TrajetDraft): FlowPatchBody {
   const patch: FlowPatchBody = {}
   if (d.loss !== f.loss) patch.loss = d.loss
   if (d.loss) {
@@ -168,6 +189,12 @@ export function buildPatch(f: Pick<FlowOverview, 'loss' | 'usage' | 'max' | 'des
     if (d.usage !== f.usage) patch.usage = d.usage
     const max = d.usage === 'transit' || d.max.trim() === '' ? null : parseQuantity(d.max)
     if (max !== f.max && (max === null || max > 0)) patch.max = max
+  }
+  // Seuil de stock bas : envoyé seulement quand le flux sera un stock et que la valeur change (vide = retour au seuil par défaut de la règle).
+  if (hasLowPct(d)) {
+    const low = parseLowPct(d.lowPct)
+    const before = isLowPct(f.low_pct) ? f.low_pct : null
+    if (low !== undefined && low !== before) patch.low_pct = low
   }
   const description = d.description.trim()
   if (description !== (f.description ?? '').trim()) patch.description = description === '' ? null : description

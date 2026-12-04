@@ -19,10 +19,10 @@ from __future__ import annotations
 import datetime as dt
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
-from .. import storage
+from .. import audit, storage
 from .auth_deps import ApiError, require_permission
 from .i18n import Names, get_names
 from .util import Period, floor_hour, get_conn, get_site, local_iso, parse_time, period_params
@@ -117,6 +117,7 @@ def refills(status: str | None = Query(None, description="pending | priced | dis
 
 
 def _change(conn, site, names, refill_id: int, action):
+    """`action()` s'exécute dans la transaction (le journal d'audit aussi : voir `_refill_audit`)."""
     with conn.transaction():
         try:
             action()
@@ -125,8 +126,20 @@ def _change(conn, site, names, refill_id: int, action):
     return _rows(conn, site, names, refill_id=refill_id)[0]
 
 
+def _refill_audit(conn, user, request, name: str, refill_id: int, refill: dict | None, *, unit_price=None, priced: bool = False) -> None:
+    """Journal d'un plein détecté : prix saisi (`changes.unit_price`) ou « ce n'est pas une livraison »."""
+    refill = refill or conn.execute("SELECT entity_code, resource_code, ts, quantity, unit_price, status FROM storage_refill WHERE refill_id = %s", (refill_id,)).fetchone()
+    details = {"entity": refill["entity_code"], "resource": refill["resource_code"], "t": refill["ts"], "quantity": refill["quantity"]}
+    if priced:
+        details["changes"] = {"unit_price": [refill["unit_price"], unit_price]}
+    else:
+        details["changes"] = {"status": [refill["status"], "dismissed"]}
+    audit.record(conn, user, name, project=audit.project_code(request, conn), target=("refill", str(refill_id), refill["entity_code"]),
+                 details=details, request=request)
+
+
 @router.post("/storage/refills/{refill_id}/price", summary="Saisir (ou corriger) le prix d'un plein")
-def price(refill_id: int, body: PriceBody, user=Depends(require_permission("finance.edit")),
+def price(refill_id: int, body: PriceBody, request: Request, user=Depends(require_permission("finance.edit")),
           conn=Depends(get_conn), site=Depends(get_site), names: Names = Depends(get_names)):
     if (body.unit_price is None) == (body.total_price is None):
         raise HTTPException(422, "Give either `unit_price` or `total_price`")
@@ -136,15 +149,22 @@ def price(refill_id: int, body: PriceBody, user=Depends(require_permission("fina
         if refill is None:
             raise HTTPException(404, "Unknown refill")
         unit = body.total_price / refill["quantity"]
-    return _change(conn, site, names, refill_id,
-                   lambda: storage.price_refill(conn, refill_id, unit, user["id"] if user else None))
+
+    def action():
+        before = conn.execute("SELECT entity_code, resource_code, ts, quantity, unit_price, status FROM storage_refill WHERE refill_id = %s", (refill_id,)).fetchone()
+        done = storage.price_refill(conn, refill_id, unit, user["id"] if user else None)
+        _refill_audit(conn, user, request, "config.refill_price", refill_id, before, unit_price=done["unit_price"], priced=True)
+    return _change(conn, site, names, refill_id, action)
 
 
 @router.post("/storage/refills/{refill_id}/dismiss", summary="Ce n'est pas une livraison : ne plus demander de prix")
-def dismiss(refill_id: int, user=Depends(require_permission("finance.edit")),
+def dismiss(refill_id: int, request: Request, user=Depends(require_permission("finance.edit")),
             conn=Depends(get_conn), site=Depends(get_site), names: Names = Depends(get_names)):
-    return _change(conn, site, names, refill_id,
-                   lambda: storage.dismiss_refill(conn, refill_id, user["id"] if user else None))
+    def action():
+        before = conn.execute("SELECT entity_code, resource_code, ts, quantity, unit_price, status FROM storage_refill WHERE refill_id = %s", (refill_id,)).fetchone()
+        storage.dismiss_refill(conn, refill_id, user["id"] if user else None)
+        _refill_audit(conn, user, request, "config.refill_dismiss", refill_id, before)
+    return _change(conn, site, names, refill_id, action)
 
 
 # ============================================================================ stock : résolution du code et de la ressource
@@ -202,7 +222,7 @@ def deliveries(code: str, resource: str | None = Query(None), limit: int = Query
 
 
 @router.post("/storage/{code}/deliveries", status_code=201, summary="Saisir une livraison reçue (stock sans capteur, ou livraison non détectée)")
-def add_delivery(code: str, body: DeliveryBody, user=Depends(require_permission("finance.edit")),
+def add_delivery(code: str, body: DeliveryBody, request: Request, user=Depends(require_permission("finance.edit")),
                  conn=Depends(get_conn), site=Depends(get_site), names: Names = Depends(get_names)):
     resource = _stock_resource(conn, code, body.resource)
     ts = _instant(body.t, site)
@@ -211,30 +231,38 @@ def add_delivery(code: str, body: DeliveryBody, user=Depends(require_permission(
             row = storage.add_delivery(conn, code, resource, ts, body.quantity, body.unit_price, user["id"] if user else None)
         except storage.StorageError as exc:
             raise _storage_error(exc) from None
+        audit.record(conn, user, "config.delivery_add", project=audit.project_code(request, conn), target=("delivery", str(row["delivery_id"]), code),
+                     details={"entity": code, "resource": resource, "t": row["ts"], "quantity": row["quantity"], "unit_price": row["unit_price"]}, request=request)
     return _delivery_rows(conn, site, names, delivery_id=row["delivery_id"])[0]
 
 
 @router.post("/storage/{code}/deliveries/{delivery_id}/price", summary="Saisir (ou corriger) le prix par unité d'une livraison saisie")
-def price_delivery(code: str, delivery_id: int, body: DeliveryPriceBody, user=Depends(require_permission("finance.edit")),
+def price_delivery(code: str, delivery_id: int, body: DeliveryPriceBody, request: Request, user=Depends(require_permission("finance.edit")),
                    conn=Depends(get_conn), site=Depends(get_site), names: Names = Depends(get_names)):
     _delivery_of(conn, code, delivery_id)
     with conn.transaction():
         try:
-            storage.price_delivery(conn, delivery_id, body.unit_price, user["id"] if user else None)
+            before = conn.execute("SELECT unit_price::float AS unit_price FROM storage_delivery WHERE delivery_id = %s", (delivery_id,)).fetchone()
+            done = storage.price_delivery(conn, delivery_id, body.unit_price, user["id"] if user else None)
         except storage.StorageError as exc:
             raise _storage_error(exc) from None
+        audit.record(conn, user, "config.delivery_price", project=audit.project_code(request, conn), target=("delivery", str(delivery_id), code), request=request,
+                     details={"entity": code, "resource": done["resource_code"], "t": done["ts"], "quantity": done["quantity"],
+                              "changes": {"unit_price": [None if before is None else before["unit_price"], done["unit_price"]]}})
     return _delivery_rows(conn, site, names, delivery_id=delivery_id)[0]
 
 
 @router.delete("/storage/{code}/deliveries/{delivery_id}", status_code=204, dependencies=[Depends(require_permission("finance.edit"))],
                summary="Supprimer une livraison saisie par erreur")
-def delete_delivery(code: str, delivery_id: int, conn=Depends(get_conn)):
+def delete_delivery(code: str, delivery_id: int, request: Request, conn=Depends(get_conn), user=Depends(require_permission("finance.edit"))):
     _delivery_of(conn, code, delivery_id)
     with conn.transaction():
         try:
-            storage.delete_delivery(conn, delivery_id)
+            gone = storage.delete_delivery(conn, delivery_id)
         except storage.StorageError as exc:
             raise _storage_error(exc) from None
+        audit.record(conn, user, "config.delivery_delete", project=audit.project_code(request, conn), target=("delivery", str(delivery_id), code), request=request,
+                     details={"entity": code, "resource": gone["resource_code"], "t": gone["ts"], "quantity": gone["quantity"], "unit_price": gone["unit_price"]})
 
 
 def _delivery_of(conn, code: str, delivery_id: int) -> dict:
@@ -264,7 +292,7 @@ def gauges(code: str, resource: str | None = Query(None), limit: int = Query(200
 
 
 @router.post("/storage/{code}/gauges", status_code=201, summary="Saisir un relevé de jauge : il recale le niveau déduit d'un stock sans capteur")
-def add_gauge(code: str, body: GaugeBody, user=Depends(require_permission("finance.edit")),
+def add_gauge(code: str, body: GaugeBody, request: Request, user=Depends(require_permission("finance.edit")),
               conn=Depends(get_conn), site=Depends(get_site), names: Names = Depends(get_names)):
     resource = _stock_resource(conn, code, body.resource)
     ts = _instant(body.t, site)
@@ -273,17 +301,21 @@ def add_gauge(code: str, body: GaugeBody, user=Depends(require_permission("finan
             row = storage.add_gauge(conn, code, resource, ts, body.level, user["id"] if user else None)
         except storage.StorageError as exc:
             raise _storage_error(exc) from None
+        audit.record(conn, user, "config.gauge_add", project=audit.project_code(request, conn), target=("gauge", str(row["gauge_id"]), code), request=request,
+                     details={"entity": code, "resource": resource, "t": row["ts"], "level": row["level"]})
     return _gauge_rows(conn, site, names, gauge_id=row["gauge_id"])[0]
 
 
 @router.delete("/storage/{code}/gauges/{gauge_id}", status_code=204, dependencies=[Depends(require_permission("finance.edit"))],
                summary="Supprimer un relevé de jauge saisi par erreur")
-def delete_gauge(code: str, gauge_id: int, conn=Depends(get_conn)):
+def delete_gauge(code: str, gauge_id: int, request: Request, conn=Depends(get_conn), user=Depends(require_permission("finance.edit"))):
     row = conn.execute("SELECT entity_code FROM storage_gauge WHERE gauge_id = %s", (gauge_id,)).fetchone()
     if row is None or row["entity_code"] != code:
         raise ApiError(404, "unknown_gauge", f"Unknown gauge reading {gauge_id} for '{code}'")
     with conn.transaction():
-        storage.delete_gauge(conn, gauge_id)
+        gone = storage.delete_gauge(conn, gauge_id)
+        audit.record(conn, user, "config.gauge_delete", project=audit.project_code(request, conn), target=("gauge", str(gauge_id), code), request=request,
+                     details={"entity": code, "resource": gone["resource_code"], "t": gone["ts"], "level": gone["level"]})
 
 
 # ============================================================================ liste des stocks

@@ -1,8 +1,13 @@
 import type { Project, ProjectCreateBody } from '../../api/types'
 
-/** Corps de la création d'un projet : une copie n'est demandée que si un projet source est choisi ET qu'au moins une case est cochée. */
-export function createBody(name: string, from: string, resources: boolean, machines: boolean): ProjectCreateBody {
+/**
+ * Corps de la création d'un projet : une copie n'est demandée que si un projet source est choisi ET qu'au moins une case est cochée.
+ * `region` : fuseau IANA et devise de la nouvelle usine (fixés à la création) ; absents, le serveur reprend ceux du projet source, sinon du projet par défaut.
+ */
+export function createBody(name: string, from: string, resources: boolean, machines: boolean, region?: { timezone?: string; currency?: string }): ProjectCreateBody {
   const body: ProjectCreateBody = { name: name.trim() }
+  if (region?.timezone?.trim()) body.timezone = region.timezone.trim()
+  if (region?.currency?.trim()) body.currency = region.currency.trim().toUpperCase()
   if (from !== '' && (resources || machines)) {
     body.copy_from = from
     body.copy_resources = resources

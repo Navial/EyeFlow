@@ -16,6 +16,9 @@ import './auth.css'
 import './features/refills/refills.css'
 import './features/prices/prices.css'
 import './features/docs/docs.css'
+import './features/alerts/alerts.css'
+import './features/settings/settings.css'
+import './features/admin/admin.css'
 
 // Une erreur 4xx (401 session perdue, 403 refus, 404...) ne change pas en réessayant : on ne la répète pas. Réseau et 5xx : un essai de plus.
 const client = new QueryClient({

@@ -27,6 +27,8 @@ const BY_CODE: Record<string, TKey> = {
   not_found: 'admin.error.not_found',
   invalid_state: 'admin.error.invalid_state',
   invalid_role: 'admin.error.invalid_role',
+  confirm_mismatch: 'admin.error.confirm_mismatch',
+  self_delete: 'admin.error.self_delete',
 }
 
 /** Clé du message d'une erreur : par `code` si le contrat le connaît, sinon par statut HTTP (réseau, serveur...). */

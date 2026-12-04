@@ -43,6 +43,12 @@ describe('corps de création d\'un projet', () => {
   it('un projet source sans aucune case cochée = projet vide', () => {
     expect(createBody('Sud', 'usine_demo', false, false)).toEqual({ name: 'Sud' })
   })
+  it('fuseau et devise : envoyés quand ils sont donnés (devise en majuscules), absents sinon', () => {
+    expect(createBody('Sud', '', true, true, { timezone: ' Europe/Rome ', currency: 'chf' })).toEqual({ name: 'Sud', timezone: 'Europe/Rome', currency: 'CHF' })
+    expect(createBody('Sud', 'usine_demo', true, false, { timezone: 'UTC', currency: 'EUR' }))
+      .toEqual({ name: 'Sud', timezone: 'UTC', currency: 'EUR', copy_from: 'usine_demo', copy_resources: true, copy_machines: false })
+    expect(createBody('Sud', '', true, true, { timezone: '', currency: ' ' })).toEqual({ name: 'Sud' })
+  })
 })
 
 describe('projet affiché', () => {

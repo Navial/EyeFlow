@@ -142,8 +142,8 @@ def permission_flag(permission: str):
     return dependency
 
 
-# Permissions qui ne s'ouvrent JAMAIS à tout le monde, même sans authentification (développement) : gestion des comptes.
-ACCOUNT_PERMISSIONS = frozenset({"users.manage"})
+# Permissions qui ne s'ouvrent JAMAIS à tout le monde, même sans authentification (développement) : gestion des comptes et journal d'audit.
+ACCOUNT_PERMISSIONS = frozenset({"users.manage", "audit.read"})
 
 costs_visible = permission_flag("finance.read")
 
@@ -189,3 +189,48 @@ def require_permission(permission: str):
 
     dependency.__name__ = "require_" + permission.replace(".", "_")
     return dependency
+
+
+# ----------------------------------------------------------------------------- jeton d'ingestion (NOTES_O.md §15.1)
+# Authentification des capteurs / collecteurs par `Authorization: Bearer <jeton>`, SANS cookie ni compte : le jeton désigne l'usine. Réservé à
+# POST /ingest/readings (api/routes_ingest.py) ; le reste de l'API ne l'accepte jamais, et l'authentification par cookie ci-dessus n'en dépend pas.
+@dataclass
+class IngestSession:
+    conn: object          # connexion du pool, `search_path` réglé sur l'usine du jeton
+    token: dict           # {token_id, project, name} : jamais le secret
+
+
+def bearer_token(request: Request) -> str | None:
+    """Valeur de `Authorization: Bearer <jeton>`, ou None (en-tête absent ou d'un autre type)."""
+    scheme, _, value = (request.headers.get("authorization") or "").partition(" ")
+    return value.strip() or None if scheme.lower() == "bearer" else None
+
+
+def invalid_token() -> ApiError:
+    """Réponse unique pour un jeton absent, mal formé, inconnu ou révoqué : aucun détail ne permet de les distinguer."""
+    return ApiError(401, "invalid_token", "Invalid or missing ingestion token", headers={"WWW-Authenticate": "Bearer"})
+
+
+def ingest_session(request: Request):
+    """Dépendance (générateur) : authentifie le jeton, puis cède une connexion réglée sur l'usine du jeton (le paramètre `?project=` est ignoré)."""
+    from .. import ingest, projects
+    from ..live import utc_now
+    now = getattr(request.app.state, "clock", utc_now)()
+    with request.app.state.pool.connection() as conn:
+        token = ingest.authenticate(conn, bearer_token(request), now)
+        project = None if token is None else projects.get_project(conn, token["project"])
+        if token is None or project is None:
+            raise invalid_token()
+        request.state.project = project
+        schema = project["schema_name"]
+        if schema == "public":
+            yield IngestSession(conn, token)
+            return
+        conn.execute("SELECT set_config('search_path', %s, false)", (f'"{schema}", public',))
+        try:
+            yield IngestSession(conn, token)
+        finally:
+            try:
+                conn.execute("RESET search_path")
+            except Exception:              # connexion cassée : le pool l'écartera
+                conn.close()

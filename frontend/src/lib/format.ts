@@ -25,6 +25,11 @@ export function fmtNumber(v: number): string {
   return nf(digits).format(v)
 }
 
+/** Nombre tel que saisi (jusqu'à 6 décimales, sans arrondi à l'affichage) : pour relire une valeur entrée à la main. */
+export function fmtExact(v: number): string {
+  return nf(6).format(v)
+}
+
 export function prettyUnit(unit: string): string {
   return unit.replace('m3', 'm³').replace('m2', 'm²')
 }

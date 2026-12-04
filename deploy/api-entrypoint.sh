@@ -22,5 +22,8 @@ if [ "${SEED_TEST_USERS:-0}" = "1" ]; then
   done
 fi
 
-echo ">> Démarrage de l'API (simulation en continu comprise)"
+# Simulation en continu : ÉTEINTE par défaut. FLOWMON_SIMULATION=on (variable SIMULATION du .env) la lance ; flowmon serve la lit lui-même
+# (valeur inconnue ou ancienne variable FLOWMON_LIVE présente : il refuse de démarrer avec un message clair). FLOWMON_SIMULATION_PARTS (SIMULATION_PARTS du .env) choisit
+# les parties facultatives de la simulation (computed, stocks, prices) ; vide = toutes ; sans effet si la simulation est éteinte.
+echo ">> Démarrage de l'API (FLOWMON_SIMULATION=${FLOWMON_SIMULATION:-off} ; simulation éteinte par défaut${FLOWMON_SIMULATION_PARTS:+ ; FLOWMON_SIMULATION_PARTS=${FLOWMON_SIMULATION_PARTS}})"
 exec flowmon serve --host 0.0.0.0 --port 8000 --config "$FACTORY"

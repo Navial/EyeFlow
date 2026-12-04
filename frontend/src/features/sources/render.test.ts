@@ -68,6 +68,28 @@ describe('SourcesSection (rendu)', () => {
     expect(html).not.toContain('src-list')
   })
 
+  it('capteur : le modèle est affiché, jamais le protocole ni la connexion (champs sans effet : NOTES_O §5.5)', () => {
+    const html = render(response())
+    expect(html).toContain('DM-1')
+    expect(html).not.toMatch(/Modbus|MQTT|rotocole|onnexion/)
+  })
+
+  it('capteur : nature, facteur, rebouclage et écart maximal affichés tels que renvoyés ; rien pour un champ absent', () => {
+    const sensor = (extra: object) => ({ code: 'cpt_air', model: 'DM-1', protocol: 'other', status: 'installed', connection: {}, ...extra })
+    const only = (s: FlowSource) => render(response({ sources: [s], events: [], current_reference: s.code }))
+    const full = only(src({ code: 'cpt_air', name: 'Débitmètre air', sensor: sensor({ nature: 'index', factor: 0.001, rollover: 99999, max_gap_minutes: 15 }) }))
+    expect(full).toContain('Un index cumulé de compteur')
+    expect(full).toContain('0,001')
+    expect(full).toContain('Valeur de rebouclage')
+    expect(full).toContain('15 min')
+    const rate = only(src({ code: 'cpt_air', name: 'Débitmètre air', sensor: sensor({ nature: 'rate', factor: 1, rollover: null, max_gap_minutes: 5 }) }))
+    expect(rate).toContain('Un débit ou une puissance instantanés')
+    expect(rate).not.toContain('Valeur de rebouclage')
+    expect(rate).toContain('5 min')
+    const old = only(src({ code: 'cpt_air', name: 'Débitmètre air', sensor: sensor({}) }))
+    expect(old).not.toContain('Facteur')
+  })
+
   it('flux sans source, lecture seule : la phrase sans bouton', () => {
     canEdit = false
     const html = render(response({ sources: [], events: [] }))

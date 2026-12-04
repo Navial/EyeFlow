@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from ..live import DEFAULT_MARGIN, last_simulated_hour, live_status, utc_now
 from .auth_deps import costs_visible, hide_costs
-from .routes_edit import editor_of, is_default_project
+from .routes_edit import editor_of, is_default_project, site_settings
 from .i18n import NO_ZONE_NAME, NO_ZONE_NAMES, Names, get_names
 from .util import HOUR, data_end, get_conn, get_site, local_iso
 
@@ -64,6 +64,11 @@ def site(request: Request, conn=Depends(get_conn), site=Depends(get_site), names
         # Édition depuis l'interface : possible quand l'API connaît le fichier d'usine (et avec la permission config.edit).
         "editing": {"enabled": editor_of(request) is not None},
     }
+
+
+@router.get("/site/settings", summary="Paramètres de l'usine du projet : identité, fuseau, devise, couverture des données, droits d'édition et de suppression")
+def site_settings_route(request: Request, conn=Depends(get_conn)):
+    return site_settings(request, conn)
 
 
 @router.get("/resources", summary="Ressources : unité, catégorie (= groupe), couleur, icône, valorisation en euros (légende, cases à cocher). Dans l'ordre d'affichage choisi ; `group_position` = rang du groupe")

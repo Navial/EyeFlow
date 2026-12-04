@@ -1,4 +1,4 @@
-"""Ligne de commande : flowmon check-config | load-config | simulate [--live] | status | serve | create-user | reset-password | list-users | load-docs | deepl-check."""
+"""Ligne de commande : flowmon check-config | load-config | simulate [--live] | purge-simulated | alerts evaluate|list | ingest-token create|list|revoke | status | serve | create-user | reset-password | list-users | load-docs | deepl-check."""
 from __future__ import annotations
 
 import argparse
@@ -12,14 +12,16 @@ from zoneinfo import ZoneInfo
 
 import psycopg
 
+from . import audit
 from .auth import store as accounts
 from .auth.passwords import WeakPassword
 from .auth.permissions import DEFAULT_ROLE, ROLES
 from .auth.settings import AuthSettings, SettingsError
-from .config import ConfigError, i18n_split, read_config
+from .config import ConfigError, read_config, site_name
 from .live import (DEFAULT_DAYS, DEFAULT_MARGIN, LiveSimulator, LiveUnavailable, configure_logging, default_config_paths,
-                   live_disabled_by_env, prepare_settings, refresh_value_sources, replay_drift_history)
-from . import projects
+                   PARTS_IGNORED_MESSAGE, SIMULATION_OFF_MESSAGE, SimulationSettingError, describe_parts, parts_requested, prepare_settings,
+                   refresh_value_sources, replay_drift_history, simulation_parts, simulation_requested)
+from . import alerts, projects
 from .loader import LoaderError, apply_config, apply_migrations
 from .simulator import (SimulationError, apply_data_gaps, drift_checkpoints, generate, generate_prices, generate_sensor_values, load_sim_config, purge_direct_measurements,
                         refresh_daily_aggregate, split_series, unsourced_measured_flows, write_manual_readings, write_measurements, write_prices,
@@ -52,7 +54,7 @@ def cmd_check_config(args):
 # ----------------------------------------------------------------------------- load-config
 def _site_name(cfg) -> str:
     """Nom du site en texte, comme le loader l'enregistre dans `site.name`."""
-    return i18n_split(cfg["site"].get("name") or cfg["site"]["code"])[0]
+    return site_name(cfg["site"].get("name")) or cfg["site"]["code"]
 
 
 def cmd_load_config(args):
@@ -94,6 +96,19 @@ def _local_midnight_utc(text, tz):
     return dt.datetime.combine(d, dt.time(0), tzinfo=tz).astimezone(dt.timezone.utc)
 
 
+def _local_instant_utc(text, tz):
+    """`AAAA-MM-JJ` (minuit local) ou `AAAA-MM-JJ HH:MM` / `AAAA-MM-JJTHH:MM` (heure locale, ramenée à l'heure pleine) -> instant UTC."""
+    text = text.strip()
+    if len(text) <= 10:
+        return _local_midnight_utc(text, tz)
+    try:
+        local = dt.datetime.fromisoformat(text.replace("T", " "))
+    except ValueError:
+        raise SimulationError(f"date ou heure invalide : {text!r} (attendu AAAA-MM-JJ ou AAAA-MM-JJ HH:MM)") from None
+    local = local.replace(minute=0, second=0, microsecond=0, tzinfo=tz)
+    return local.astimezone(dt.timezone.utc)
+
+
 def _config_paths(args):
     """(configuration d'usine, paramètres du simulateur) : option, sinon variable d'environnement, sinon fichiers du dépôt."""
     default_config, default_sim = default_config_paths()
@@ -106,7 +121,8 @@ def _live_settings(args):
     config, sim_config = _config_paths(args)
     return prepare_settings(config, sim_config,
                             days=DEFAULT_DAYS if args.days is None else args.days,
-                            margin=dt.timedelta(seconds=args.margin))
+                            margin=dt.timedelta(seconds=args.margin),
+                            parts=simulation_parts(option=args.simulate_parts))
 
 
 def cmd_simulate_live(args):
@@ -134,18 +150,19 @@ def cmd_simulate(args):
     if args.live:
         return cmd_simulate_live(args)
     config, sim_config = _config_paths(args)
+    parts = simulation_parts(option=args.simulate_parts)          # parties facultatives (computed, stocks, prices) ; SimulationSettingError si un nom est inconnu
     cfg = read_config(config)
     sim = load_sim_config(sim_config)
     tz = ZoneInfo(cfg["site"]["timezone"])
     now = dt.datetime.now(dt.timezone.utc).replace(minute=0, second=0, microsecond=0)
-    end = _local_midnight_utc(args.end, tz) if args.end else now
+    end = _local_instant_utc(args.end, tz) if args.end else now
     start = _local_midnight_utc(args.start, tz) if args.start else end - dt.timedelta(days=30 if args.days is None else args.days)
     if start >= end:
         raise SimulationError("la période est vide : `start` doit précéder `end`")
 
     timestamps, series = generate(cfg, sim, start, end)
-    _, prices = generate_prices(cfg, sim, start, end, with_gaps=True)
-    direct, truth = split_series(cfg, series)             # flux calculés (pertes, livraisons) : directement en base ; flux mesurés : la vérité sert aux capteurs simulés
+    prices = generate_prices(cfg, sim, start, end, with_gaps=True)[1] if "prices" in parts else {}      # partie `prices` désactivée : aucune ligne price_hourly
+    direct, truth = split_series(cfg, series, computed="computed" in parts)             # flux calculés (pertes, livraisons) : directement en base ; flux mesurés : la vérité sert aux capteurs simulés
     direct = apply_data_gaps(cfg, sim, timestamps, direct)      # coupures de communication : aucune ligne pour ces heures
     sensor_values = generate_sensor_values(cfg, sim, timestamps, truth)
     with _connect(args.database_url) as conn:
@@ -155,14 +172,16 @@ def cmd_simulate(args):
             price_rows = write_prices(conn, timestamps, prices) if prices else 0
             source_rows = write_source_values(conn, timestamps, sensor_values)
             readings = write_manual_readings(conn, cfg, sim, timestamps[0], end)
-            now_utc = dt.datetime.now(dt.timezone.utc)
+            now_utc = min(dt.datetime.now(dt.timezone.utc), end)      # « maintenant » = la fin du rejeu quand on s'arrête dans le passé (démo à date fixe)
             resolved = refresh_value_sources(conn, timestamps[0], end, now_utc, readings)
             if resolved is not None:          # historique des dérives (capteur encrassé puis recalibré) : voir live.drift_replay_steps
                 replay_drift_history(conn, timestamps[0], end, now_utc, drift_checkpoints(cfg, sim))
         with conn.transaction():          # citerne : niveaux relevés, pleins détectés (rejoués depuis le début de la période)
-            tanks = advance_tanks(conn, cfg, sim, reset_from=timestamps[0])
+            tanks = advance_tanks(conn, cfg, sim, reset_from=timestamps[0]) if "stocks" in parts else {}      # partie `stocks` désactivée : aucune ligne de stock
         message = refresh_daily_aggregate(conn)
+        alert_summary = _backfill_alerts(conn, timestamps[0], end)
     local = lambda t: t.astimezone(tz).strftime("%Y-%m-%d %H:%M")
+    print(f"Parties simulées : {describe_parts(parts)}.")
     print(f"{rows} mesures écrites ({len(direct)} flux calculés x {len(timestamps)} heures), "
           f"du {local(timestamps[0])} au {local(timestamps[-1])} ({cfg['site']['timezone']}).")
     if truth:
@@ -177,17 +196,174 @@ def cmd_simulate(args):
         print(f"Stock '{code}' : {what} "
               f"({info['auto_priced']} chiffré(s) avec un prix fictif d'historique, "
               f"{len(info['refills']) - info['auto_priced']} à chiffrer dans l'application).")
-    unsimulated = [f["code"] for f in cfg["flows"] if f["code"] not in series and f["to"] not in tanks]
+    stocks = set(tanks) | (set() if "stocks" in parts else set(sim.get("tanks") or {}))      # partie `stocks` désactivée : leurs flux d'entrée ne sont pas « sans modèle », ils sont laissés de côté
+    unsimulated = [f["code"] for f in cfg["flows"] if f["code"] not in series and f["to"] not in stocks]
     if unsimulated:
         print(f"Flux sans modèle de simulation (pas de mesures fictives) : {', '.join(unsimulated)}")
     unsourced = unsourced_measured_flows(cfg, series)
     if unsourced:        # règle de la démo : pas de source, pas de valeur
         print(f"Flux mesurés SANS source (aucune valeur écrite : déclarez-leur un capteur simulé dans `sources:`) : {', '.join(unsourced)}")
     for item in cfg["price_series"]:
-        if item["code"] not in prices:
+        if "prices" not in parts:
+            print(f"Série de prix '{item['code']}' non simulée (partie `prices` désactivée) : aucun prix écrit.")
+        elif item["code"] not in prices:
             print(f"Série de prix '{item['code']}' non simulée (pas de modèle dans le fichier de "
-                  "simulation) : elle sera alimentée par un connecteur de marché.")
+                  "simulation) : aucun prix écrit (les prix se saisissent sur l'écran Prix).")
     print(message)
+    if alert_summary is not None:
+        print(f"Alertes : {alert_summary['created']} créée(s), {alert_summary['resolved']} résolue(s) sur la période (historique rejoué, aucune notification).")
+
+
+def _backfill_alerts(conn, start, end):
+    """Historique d'alertes d'un rejeu (sans e-mail). None si la base n'a pas les tables d'alertes (migration 017 non appliquée)."""
+    try:
+        return alerts.backfill(conn, start, end)
+    except psycopg.errors.UndefinedTable:
+        print("Alertes non évaluées : tables absentes (lancer d'abord `flowmon load-config`).", file=sys.stderr)
+        return None
+
+
+# ----------------------------------------------------------------------------- alertes
+def _alert_time(text, tz, name):
+    try:
+        return _local_instant_utc(text, tz)
+    except (SimulationError, ValueError):
+        raise CliError(f"{name} invalide : {text!r} (attendu AAAA-MM-JJ ou AAAA-MM-JJ HH:MM, heure locale de l'usine)") from None
+
+
+def _site_tz(conn):
+    try:
+        row = conn.execute("SELECT timezone FROM site").fetchone()
+    except psycopg.errors.UndefinedTable:
+        raise CliError("la base n'est pas initialisée (db/schema.sql, puis flowmon load-config <fichier>)") from None
+    if row is None:
+        raise CliError("la base ne contient pas encore d'usine : charger d'abord la configuration (flowmon load-config <fichier>)")
+    return ZoneInfo(row[0])
+
+
+def _use_project(conn, code):
+    """Règle `search_path` sur le projet demandé (défaut : projet par défaut) ; CliError s'il n'existe pas."""
+    if not code:
+        return
+    project = projects.get_project(conn, code)
+    if project is None:
+        raise CliError(f"projet inconnu : '{code}'")
+    if project["schema_name"] != "public":
+        conn.execute("SELECT set_config('search_path', %s, false)", (f'"{project["schema_name"]}", public',))      # la connexion ne sert qu'à cette commande
+
+
+def cmd_alerts_evaluate(args):
+    """`flowmon alerts evaluate [--since DATE] [--as-of DATE HEURE]` : évalue les règles d'alerte (idempotent) et notifie les nouvelles alertes."""
+    with _connect(args.database_url) as conn:
+        _use_project(conn, args.project)
+        tz = _site_tz(conn)
+        since = _alert_time(args.since, tz, "--since") if args.since else None
+        as_of = _alert_time(args.as_of, tz, "--as-of") if args.as_of else None
+        try:
+            summary = alerts.evaluate(conn, as_of=as_of, since=since, notify="none" if args.no_notify else "send")
+        except psycopg.errors.UndefinedTable:
+            raise CliError("tables d'alertes absentes : lancer d'abord `flowmon load-config <fichier>` (migration 017)") from None
+    if summary["skipped"]:
+        print(f"Évaluation non faite : {summary['skipped']}.")
+        return 0
+    print(f"Alertes évaluées jusqu'au {summary['as_of']} ({summary['hours']} heures relues) : "
+          f"{summary['created']} créée(s), {summary['resolved']} résolue(s).")
+    sent = summary.get("notifications")
+    if sent:
+        print(f"Notifications : {sent['sent']} e-mail(s) envoyé(s), {sent['skipped']} ignorée(s), {sent['failed']} en échec.")
+    return 0
+
+
+def cmd_alerts_list(args):
+    """`flowmon alerts list [--all]` : alertes en cours (ou toutes avec --all)."""
+    with _connect(args.database_url) as conn:
+        _use_project(conn, args.project)
+        tz = _site_tz(conn)
+        try:
+            rows = conn.execute(
+                """SELECT a.alert_id, a.severity, a.status, a.rule, f.code, a.entity_code, a.started_at, a.ended_at
+                   FROM alert a LEFT JOIN flow f ON f.flow_id = a.flow_id
+                   WHERE (%s OR a.status <> 'resolved')
+                   ORDER BY CASE a.status WHEN 'resolved' THEN 1 ELSE 0 END, a.started_at DESC, a.alert_id DESC LIMIT %s""",
+                (args.all, args.limit)).fetchall()
+            counts = alerts.summary_counts(conn) if rows else None
+        except psycopg.errors.UndefinedTable:
+            raise CliError("tables d'alertes absentes : lancer d'abord `flowmon load-config <fichier>` (migration 017)") from None
+    if not rows:
+        print("Aucune alerte" + ("" if args.all else " en cours") + ".")
+        return 0
+    fmt = lambda t: "" if t is None else t.astimezone(tz).strftime("%d/%m %H:%M")      # noqa: E731
+    print(f"{'id':>5}  {'gravité':<8} {'statut':<12} {'règle':<22} {'début':<12} {'fin':<12} flux / équipement")
+    for alert_id, severity, status, rule, flow, entity, started, ended in rows:
+        print(f"{alert_id:>5}  {severity:<8} {status:<12} {rule:<22} {fmt(started):<12} {fmt(ended):<12} {flow or entity or '-'}")
+    print(f"{counts['open']} en cours dont {counts['unacknowledged']} non acquittée(s) (fuseau {tz.key}).")
+    return 0
+
+
+# ----------------------------------------------------------------------------- ingest-token
+def cmd_ingest_token(args):
+    """`flowmon ingest-token create --name NOM | list | revoke ID [--project CODE]` : jetons d'ingestion d'une usine (NOTES_O.md §15.1). Le secret n'est affiché
+    qu'à la création ; seul son hachage est en base. Journal d'audit : source « cli », jamais le secret."""
+    from . import ingest
+    with _connect(args.database_url) as conn:
+        _use_project(conn, args.project)
+        tz = _site_tz(conn)
+        code = args.project or audit.project_code(None, conn)
+        fmt = lambda t: "-" if t is None else t.astimezone(tz).strftime("%d/%m/%Y %H:%M")      # noqa: E731
+        try:
+            if args.ingest_command == "create":
+                name = args.name.strip()
+                if not 1 <= len(name) <= ingest.NAME_MAX:
+                    raise CliError(f"--name : un nom de 1 à {ingest.NAME_MAX} caractères est attendu")
+                with conn.transaction():
+                    token = ingest.create_token(conn, code, name, None)
+                    audit.record(conn, None, "config.ingest_token_create", project=code, target=("ingest_token", token["id"], name), source="cli",
+                                 details={"id": token["id"], "name": name, "prefix": token["prefix"]})
+                print(f"Jeton d'ingestion n°{token['id']} « {name} » créé pour l'usine '{code}'.")
+                print("Copiez-le maintenant : il ne sera plus jamais affiché (seul son hachage est conservé).")
+                print(token["token"])
+                return 0
+            if args.ingest_command == "list":
+                tokens = ingest.list_tokens(conn, code)
+                if not tokens:
+                    print(f"Aucun jeton d'ingestion pour l'usine '{code}'.")
+                    return 0
+                print(f"{'id':>4}  {'préfixe':<10} {'état':<9} {'créé':<17} {'dernier usage':<17} nom")
+                for t in tokens:
+                    print(f"{t['id']:>4}  {t['prefix']:<10} {'révoqué' if t['revoked_at'] else 'actif':<9} {fmt(t['created_at']):<17} {fmt(t['last_used_at']):<17} {t['name']}")
+                return 0
+            before = ingest.get_token(conn, code, args.id)                       # revoke
+            if before is None:
+                raise CliError(f"jeton n°{args.id} inconnu pour l'usine '{code}'")
+            if before["revoked_at"] is not None:
+                print(f"Le jeton n°{args.id} « {before['name']} » était déjà révoqué.")
+                return 0
+            with conn.transaction():
+                ingest.revoke_token(conn, code, args.id)
+                audit.record(conn, None, "config.ingest_token_revoke", project=code, target=("ingest_token", args.id, before["name"]), source="cli",
+                             details={"id": args.id, "name": before["name"], "prefix": before["prefix"]})
+            print(f"Jeton n°{args.id} « {before['name']} » ({before['prefix']}…) révoqué : il est désormais refusé.")
+            return 0
+        except psycopg.errors.UndefinedTable:
+            raise CliError("table des jetons absente : lancer d'abord `flowmon load-config <fichier>` (migration 025)") from None
+
+
+# ----------------------------------------------------------------------------- purge-simulated
+def cmd_purge_simulated(args):
+    """`flowmon purge-simulated [--project CODE] [--yes]` : supprime les données simulées d'un projet (à blanc sans --yes ; voir purge.py)."""
+    from . import purge
+    with _connect(args.database_url) as conn:
+        _use_project(conn, args.project)
+        _site_tz(conn)                                         # base ou projet non initialisé : message clair
+        code = args.project or audit.project_code(None, conn)
+        name = conn.execute("SELECT name FROM public.project WHERE code = %s", (code,)).fetchone()
+        try:
+            report = purge.purge(conn, apply=args.yes, project=code, project_name=name[0] if name else None)
+        except purge.PurgeError as exc:
+            raise CliError(str(exc)) from None
+    for line in purge.format_report(report, code):
+        print(line)
+    return 0
 
 
 # ----------------------------------------------------------------------------- status
@@ -248,6 +424,13 @@ def cmd_status(args):
 def cmd_serve(args):
     import uvicorn
 
+    # Simulation ÉTEINTE par défaut (NOTES_O.md §9.2). Réglages supprimés ou illisibles : le démarrage échoue AVANT tout le reste.
+    if args.no_live:
+        raise CliError("l'option --no-live n'existe plus : la simulation est éteinte par défaut. "
+                       "Pour la lancer : flowmon serve --simulate (ou FLOWMON_SIMULATION=on).")
+    simulate = simulation_requested(flag=args.simulate)
+    parts = simulation_parts(option=args.simulate_parts)             # SimulationSettingError si un nom est inconnu (même simulation éteinte : jamais ignoré en silence)
+
     from .api.app import AUTH_OFF_WARNING, create_app
     auth = AuthSettings.from_env()                       # SettingsError si une variable FLOWMON_* est illisible
     if args.no_auth:
@@ -266,18 +449,20 @@ def cmd_serve(args):
     else:
         print("Authentification activée (créer le premier admin : flowmon create-user --email ... --role admin).")
 
-    # Simulation en continu : active par défaut. Un fichier introuvable ou invalide ne doit jamais empêcher l'API de démarrer.
+    # Simulation en continu : seulement sur demande (--simulate ou FLOWMON_SIMULATION=on). Un fichier introuvable ou invalide ne doit jamais empêcher l'API de démarrer.
     live = None
-    if args.no_live or live_disabled_by_env():
-        print("Simulation en continu désactivée (--no-live ou FLOWMON_LIVE=off) : l'API ne reçoit plus de nouvelles heures.")
+    if not simulate:
+        print(SIMULATION_OFF_MESSAGE + (PARTS_IGNORED_MESSAGE if parts_requested(option=args.simulate_parts) else ""))
     else:
         try:
             live = _live_settings(args)
             print(f"Simulation en continu activée (usine '{live.cfg['site']['code']}', marge {args.margin:g} s) : "
-                  "rattrapage au démarrage puis une heure de plus à chaque heure pleine. Pour la couper : --no-live ou FLOWMON_LIVE=off.")
+                  "rattrapage au démarrage puis une heure de plus à chaque heure pleine. Les valeurs écrites sont marquées 'simulated'. "
+                  f"Parties simulées : {describe_parts(live.parts)}. "
+                  "Pour l'éteindre : relancer sans --simulate et sans FLOWMON_SIMULATION=on.")
         except LiveUnavailable as exc:
-            print(f"Avertissement : simulation en continu désactivée, l'API démarre sans elle ({exc}). "
-                  "Indique les fichiers avec --config et --sim-config, ou coupe-la avec --no-live.")
+            print(f"Avertissement : simulation en continu demandée mais désactivée, l'API démarre sans elle ({exc}). "
+                  "Indique les fichiers avec --config et --sim-config.")
     # Édition depuis l'interface (permission config.edit) : sur le même fichier d'usine que la simulation.
     # Un fichier invalide n'empêche pas l'API de démarrer : elle reste alors en lecture seule.
     config_path = _config_paths(args)[0]
@@ -334,8 +519,11 @@ def cmd_create_user(args):
             print(f"Le compte {args.email.strip().lower()} existe déjà : rien à faire.")    # relance d'un déploiement : ne touche à rien
             return
         try:
-            user = accounts.create_user(conn, email=args.email, password=password, display_name=args.name, role=args.role,
-                                        status="active")
+            with conn.transaction():                          # création + journal d'audit (source « cli », sans auteur)
+                user = accounts.create_user(conn, email=args.email, password=password, display_name=args.name, role=args.role,
+                                            status="active")
+                audit.record(conn, None, "account.create", target=("user", str(user["id"]), user["email"]),
+                             details={"role": user["role"], "language": user["language"]}, source="cli")
         except (accounts.AccountError, WeakPassword) as exc:
             raise CliError(_account_message(exc, args.email)) from None
     print(f"Compte créé et actif : {user['email']} ({user['display_name']}), rôle {user['role']}.")
@@ -349,7 +537,9 @@ def cmd_reset_password(args):
         user = accounts.get_user_by_email(conn, args.email)
         if user is None:
             raise CliError(_account_message(accounts.UserNotFound(), args.email))
-        temporary = accounts.reset_password(conn, user["id"])
+        with conn.transaction():
+            temporary = accounts.reset_password(conn, user["id"])
+            audit.record(conn, None, "account.reset_password", target=("user", str(user["id"]), user["email"]), source="cli")
     print(f"Mot de passe temporaire de {user['email']} (à communiquer, affiché une seule fois) :\n\n    {temporary}\n")
     print("L'utilisateur devra le changer à sa prochaine connexion ; ses sessions en cours sont fermées.")
     if user["status"] != "active":
@@ -458,15 +648,46 @@ def build_parser():
     p.add_argument("--end", help="jour local AAAA-MM-JJ exclu (défaut : maintenant)")
     p.set_defaults(func=cmd_simulate)
 
+    p = sub.add_parser("alerts", help="alertes : évaluer les règles, lister")
+    alerts_sub = p.add_subparsers(dest="alerts_command", required=True)
+    q = alerts_sub.add_parser("evaluate", help="évalue les règles d'alerte sur les dernières heures de données (idempotent) et notifie les nouvelles alertes")
+    q.add_argument("--since", help="relit les règles à partir de ce jour local AAAA-MM-JJ [HH:MM] (défaut : les 72 dernières heures)")
+    q.add_argument("--as-of", dest="as_of", help="évalue jusqu'à cet instant local AAAA-MM-JJ [HH:MM] exclu (défaut : fin des données)")
+    q.add_argument("--no-notify", action="store_true", help="ne traite pas les notifications par e-mail")
+    q.add_argument("--project", help="code du projet (défaut : projet par défaut)")
+    q.set_defaults(func=cmd_alerts_evaluate)
+    q = alerts_sub.add_parser("list", help="liste les alertes en cours (--all : toutes, résolues comprises)")
+    q.add_argument("--all", action="store_true", help="inclut les alertes résolues")
+    q.add_argument("--limit", type=int, default=50, help="nombre de lignes au plus (défaut : 50)")
+    q.add_argument("--project", help="code du projet (défaut : projet par défaut)")
+    q.set_defaults(func=cmd_alerts_list)
+
+    p = sub.add_parser("ingest-token", help="jetons d'ingestion des capteurs réels (POST /ingest/readings) : create, list, revoke")
+    ingest_sub = p.add_subparsers(dest="ingest_command", required=True)
+    q = ingest_sub.add_parser("create", help="crée un jeton (affiché UNE seule fois ; seul son hachage est conservé)")
+    q.add_argument("--name", required=True, help="collecteur ou usage du jeton (affiché dans la liste)")
+    q = ingest_sub.add_parser("list", help="liste les jetons de l'usine (jamais le secret)")
+    q = ingest_sub.add_parser("revoke", help="révoque un jeton : il est refusé dès maintenant")
+    q.add_argument("id", type=int, help="numéro du jeton (colonne id de `list`)")
+    for q in ingest_sub.choices.values():
+        q.add_argument("--project", help="code du projet (défaut : projet par défaut)")
+    p.set_defaults(func=cmd_ingest_token)
+
+    p = sub.add_parser("purge-simulated", help="supprime les données simulées d'un projet (à blanc par défaut : --yes pour exécuter)")
+    p.add_argument("--project", help="code du projet (défaut : projet par défaut)")
+    p.add_argument("--yes", action="store_true", help="exécute la suppression (sans cette option : compte rendu à blanc, rien n'est supprimé)")
+    p.set_defaults(func=cmd_purge_simulated)
+
     p = sub.add_parser("status", help="résume le contenu de la base")
     p.set_defaults(func=cmd_status)
 
-    p = sub.add_parser("serve", help="démarre l'API ; documentation sur /docs ; lance aussi la simulation en continu (sauf --no-live)")
+    p = sub.add_parser("serve", help="démarre l'API ; documentation sur /docs ; la simulation en continu est éteinte par défaut (--simulate pour la lancer)")
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=8000)
     _add_live_options(p)
-    p.add_argument("--no-live", action="store_true",
-                   help="ne lance pas la simulation en continu (équivalent : variable FLOWMON_LIVE=off)")
+    p.add_argument("--simulate", action="store_true",
+                   help="lance la simulation en continu avec l'API (éteinte par défaut ; équivalent : variable FLOWMON_SIMULATION=on, l'option l'emporte)")
+    p.add_argument("--no-live", action="store_true", help=argparse.SUPPRESS)      # supprimée : refusée avec un message clair par cmd_serve
     p.add_argument("--days", type=int, default=None,
                    help="historique créé par la simulation si la base n'a aucune mesure (défaut : 60)")
     p.add_argument("--no-auth", action="store_true",
@@ -517,13 +738,19 @@ def _add_live_options(p):
                    help=f"paramètres du simulateur (YAML) ; défaut : variable FLOWMON_SIM_CONFIG, sinon {sim}".replace("%", "%%"))
     p.add_argument("--margin", type=float, default=_margin_default(),
                    help="secondes d'attente après la fin d'une heure avant de l'écrire (défaut : 5 ; variable FLOWMON_LIVE_MARGIN)")
+    p.add_argument("--simulate-parts", default=None, metavar="LISTE",
+                   help="parties FACULTATIVES de la simulation à écrire, séparées par des virgules : computed (flux calculés), stocks (niveaux, pleins, livraisons, "
+                        "jauges), prices (prix du marché) ; défaut : toutes ; 'none' = aucune ; l'option l'emporte sur la variable FLOWMON_SIMULATION_PARTS. "
+                        "Les mesures des capteurs simulés (values) sont toujours écrites ; sans effet si la simulation est éteinte")
 
 
-_DOTENV_KEYS = {"DEEPL_KEY": "FLOWMON_DEEPL_KEY"}      # seules variables lues dans .env (le reste passe par docker compose ou le terminal)
+_DOTENV_KEYS = {"DEEPL_KEY": "FLOWMON_DEEPL_KEY", "PUBLIC_URL": "FLOWMON_PUBLIC_URL", "SMTP_HOST": "FLOWMON_SMTP_HOST", "SMTP_PORT": "FLOWMON_SMTP_PORT",
+                "SMTP_USER": "FLOWMON_SMTP_USER", "SMTP_PASSWORD": "FLOWMON_SMTP_PASSWORD", "SMTP_FROM": "FLOWMON_SMTP_FROM",
+                "SMTP_STARTTLS": "FLOWMON_SMTP_STARTTLS"}      # seules variables lues dans .env (le reste passe par docker compose ou le terminal)
 
 
 def load_dotenv(start=None):
-    """Lit DEEPL_KEY dans le fichier .env du dépôt (ignoré par git), sans jamais écraser une variable déjà définie.
+    """Lit DEEPL_KEY (et les réglages d'e-mail PUBLIC_URL, SMTP_*) dans le fichier .env du dépôt (ignoré par git), sans jamais écraser une variable déjà définie.
     Cherche dans le dossier courant puis ses parents proches : `flowmon ...` fonctionne depuis la racine ou depuis backend/."""
     here = Path(start or Path.cwd()).resolve()
     for folder in (here, *list(here.parents)[:3]):
@@ -545,7 +772,7 @@ def main(argv=None):
     args = build_parser().parse_args(argv)
     try:
         return args.func(args) or 0
-    except (ConfigError, LoaderError, SimulationError, CliError, SettingsError) as exc:
+    except (ConfigError, LoaderError, SimulationError, CliError, SettingsError, SimulationSettingError) as exc:
         print(f"Erreur : {exc}", file=sys.stderr)
         return 1
     except psycopg.OperationalError as exc:

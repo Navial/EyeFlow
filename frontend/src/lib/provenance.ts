@@ -173,16 +173,16 @@ export function provenanceLabelKey(input: ProvenanceInput): TKey {
 // ----------------------------------------------------------------------------- tracé d'un flux estimé (diagramme d'usine)
 
 /**
- * Pointillés (`stroke-dasharray`) d'un flux selon sa part estimée et l'épaisseur du trait : estimé = tirets nets, mixte = tirets plus
- * courts et plus espacés (le trait reste lisible comme « surtout mesuré »). Undefined : trait plein (mesuré). Un flux à zéro garde ses
- * tirets « 5 5 » habituels (il n'y a rien à estimer).
+ * Pointillés (`stroke-dasharray`) d'un flux. Le pointillé des flux estimés est retiré pour l'instant : trait plein (undefined), sauf un flux à
+ * zéro qui garde ses tirets « 5 5 » habituels (il n'y a rien à estimer).
  */
 export function provenanceDash(share: number | null | undefined, width: number, zero = false): string | undefined {
   if (zero) return '5 5'
-  const s = normShare(share)
-  if (s <= 0) return undefined
-  if (s >= 1) return `${Math.round(width * 1.4 + 5)} ${Math.round(width * 0.8 + 4)}`
-  return `${Math.round(width * 0.6 + 2)} ${Math.round(width * 1.1 + 6)}`
+  // L'effet pointillé des flux estimés est retiré pour l'instant (décision du 23/11/2026) : l'estimation reste signalée par « ≈ » et le libellé.
+  // Pour le rétablir : s = normShare(share) ; s <= 0 -> undefined ; s >= 1 -> `${Math.round(width * 1.4 + 5)} ${Math.round(width * 0.8 + 4)}` ; sinon `${Math.round(width * 0.6 + 2)} ${Math.round(width * 1.1 + 6)}`.
+  void share
+  void width
+  return undefined
 }
 
 // ----------------------------------------------------------------------------- couverture (GET /coverage)

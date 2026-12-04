@@ -73,7 +73,7 @@ function TrajetFormNew({ model, onCreated }: { model: NonNullable<ReturnType<typ
   const { lang } = useLang()
   const save = useSaveConfig()
   const [draft, setDraft] = useState<NewFlowDraft>({
-    resource: model.resources[0]?.code ?? '', from: '', to: '', loss: false, usage: 'consumption', max: '', description: '',
+    resource: model.resources[0]?.code ?? '', from: '', to: '', loss: false, usage: 'consumption', max: '', lowPct: '', description: '',
   })
   const [attempted, setAttempted] = useState(false)
   const entities = useMemo(() => model.entities.map((e) => ({ code: e.code, name: displayName(e.name, lang, e.code) }))

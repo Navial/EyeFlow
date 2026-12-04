@@ -2,6 +2,8 @@
 title: Parcours de démonstration
 order: 25
 ---
+> **À lire d'abord.** Cette page décrit le jeu de données de **démonstration**, produit par le **simulateur** (éteint par défaut). Il n'existe que sur une usine de démonstration. Les situations ci-dessous (pannes, fuites, prix, livraisons, capteurs défaillants…) sont **scénarisées** par le simulateur : elles ne se reproduisent pas telles quelles avec de vrais capteurs.
+
 L'usine de démonstration n'est pas qu'un décor : elle rejoue **trente situations réalistes** (pannes, fuites, météo, prix, livraisons, capteurs défaillants…) à des dates précises des 30 derniers jours. Cette page dit **quoi regarder, où, et quand**. Toutes les valeurs sont fictives : chaque flux mesuré a un capteur **simulé** (badge **Simulé** sur l'écran [Flux](wiki:flux), mention **Données simulées** en haut), et un flux qui n'a pas de source n'a pas de valeur.
 
 > **Date de référence : mercredi 18 novembre 2026.** Les épisodes sont datés par rapport à cette journée. Si vous retrouvez la démo plus tard, les dates ci-dessous restent valables tant qu'elles sont dans l'historique (60 jours) ; la méthode pour les décaler est dans le [guide technique](wiki:technique).
@@ -83,7 +85,7 @@ Voir [Origine de la valeur d'un flux](wiki:sources). Le plus simple : écran [Fl
 | Situation | Où | Ce qu'on voit |
 |---|---|---|
 | **Coupure de communication globale** (23 oct., 14 h → 18 h) | Usine, curseur sur 15 h | 8 flux sur 33 seulement, message « Peu de flux actifs à cette heure » ; des bascules sur estimation ailleurs |
-| **Remontée en retard** (jour de la reconstruction de la démo, 9 h → 15 h) | Usine, *En direct* | l'« instant présent » reste à l'heure d'avant tant que l'osmoseur n'a pas remonté ses valeurs |
+| **Remontée en retard** (jour de la reconstruction de la démo, 9 h → 15 h) | Usine, barre de temps | l'« instant présent » reste à l'heure d'avant tant que l'osmoseur n'a pas remonté ses valeurs |
 
 ![Coupure de communication du 23 octobre à 15 h](img:demo-trou.png)
 

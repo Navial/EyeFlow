@@ -4,6 +4,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError, errorKey } from '../api/client'
+import { PERMISSION_KEYS } from '../auth/labels'
 import {
   LANGS, applyAccountLanguage, getLang, hasKey, localName, localizeNames, registerLanguagePersistor, resolveInitialLang, setCurrentLang,
   translate, translateIn, translateOptional, type Lang,
@@ -270,6 +271,7 @@ describe('code source', () => {
       for (const m of text.matchAll(/(['"`])([a-z][A-Za-z0-9]*(?:\.[A-Za-z0-9]+)+)\1/g)) {
         const key = m[2]
         if (!namespaces.has(key.split('.')[0])) continue
+        if (key in PERMISSION_KEYS) continue            // code de permission (`audit.read`), pas une clé de traduction
         if (!hasKey(key)) unknown.push(`${f.slice(SRC.length)}: ${key}`)
       }
     }

@@ -24,7 +24,7 @@ import yaml
 from psycopg.rows import dict_row
 
 # Scripts de db/migrations qui concernent les tables communes : exécutés une seule fois, dans `public`.
-GLOBAL_MIGRATIONS = frozenset({"002_auth.sql", "006_projects.sql", "008_wiki_extensions.sql", "010_wiki_images.sql"})
+GLOBAL_MIGRATIONS = frozenset({"002_auth.sql", "006_projects.sql", "008_wiki_extensions.sql", "010_wiki_images.sql", "019_audit_log.sql", "020_account_admin.sql", "025_ingest_token.sql"})
 CODE_RE = re.compile(r"^[a-z][a-z0-9_]{0,29}$")
 DEFAULT_TIMEZONE = "Europe/Brussels"
 ROOT = Path(__file__).resolve().parents[2]
@@ -73,6 +73,26 @@ def unique_code(conn, base: str) -> str:
         if candidate not in taken:
             return candidate
     raise ProjectError(409, "edit_conflict", "Could not find a free project code")
+
+
+# ----------------------------------------------------------------------------- unicité du nom (NOTES_N.md §6)
+def normalize_name(name: str) -> str:
+    """Forme de comparaison d'un nom d'usine : sans accents, en minuscules (casefold), espaces réduits et retirés aux extrémités."""
+    text = unicodedata.normalize("NFKD", name or "")
+    text = "".join(c for c in text if not unicodedata.combining(c))
+    return " ".join(text.casefold().split())
+
+
+def name_taken(conn, name: str, *, exclude_code: str | None = None, exclude_default: bool = False) -> bool:
+    """Un autre projet (le projet par défaut compris) porte-t-il déjà ce nom, à la casse, aux accents et aux espaces en trop près ?
+    `exclude_code` / `exclude_default` : le projet qu'on renomme (renommer avec son propre nom n'est pas un conflit)."""
+    wanted = normalize_name(name)
+    for row in _rows(conn, "SELECT code, name, is_default FROM public.project"):
+        if (exclude_code is not None and row["code"] == exclude_code) or (exclude_default and row["is_default"]):
+            continue
+        if normalize_name(row["name"]) == wanted:
+            return True
+    return False
 
 
 # ----------------------------------------------------------------------------- lecture (indépendante du row_factory de la connexion)
@@ -287,9 +307,147 @@ def default_site(conn) -> dict:
 def check_timezone(name: str) -> str:
     try:
         ZoneInfo(name)
-    except (ZoneInfoNotFoundError, ValueError):
+    except (ZoneInfoNotFoundError, ValueError, OSError):        # OSError : un dossier (« Europe ») n'est pas un fuseau
         raise ProjectError(422, "edit_invalid", f"Unknown time zone: {name}") from None
     return name
+
+
+# ----------------------------------------------------------------------------- changement de fuseau horaire (NOTES_O.md §13.2)
+_TZ_SQL_RE = re.compile(r"^[A-Za-z0-9_+\-/]+$")             # un nom IANA ne contient que ces caractères : garde-fou avant de l'écrire dans du SQL (DDL non paramétrable)
+
+
+def _tz_literal(timezone: str) -> str:
+    if not _TZ_SQL_RE.match(timezone):
+        raise ProjectError(422, "edit_invalid", f"Unknown time zone: {timezone}")
+    return timezone
+
+
+def daily_aggregate_kind(conn) -> str | None:
+    """`continuous` (agrégat continu TimescaleDB), `view` (vue ordinaire : bac à sable, tests) ou None, pour `measurement_daily` du projet courant."""
+    if _row(conn, "SELECT 1 AS x FROM pg_extension WHERE extname = 'timescaledb'") is not None and _row(
+            conn, "SELECT 1 AS x FROM timescaledb_information.continuous_aggregates WHERE view_name = 'measurement_daily' AND view_schema = current_schema()"):
+        return "continuous"
+    row = _row(conn, "SELECT c.relkind FROM pg_class c WHERE c.oid = to_regclass('measurement_daily')")
+    return "view" if row and row["relkind"] == "v" else None
+
+
+def daily_dependents(conn) -> list[dict]:
+    """Vues qui lisent `measurement_daily` (directement ou de proche en proche), de la plus proche à la plus lointaine : {name, relkind, definition}.
+    `pg_get_viewdef` rend la définition réellement déployée (plutôt qu'une copie de schema.sql qui pourrait avoir changé)."""
+    return _rows(conn, """
+        WITH RECURSIVE dep(oid, lvl) AS (
+            SELECT r.ev_class, 1 FROM pg_depend d JOIN pg_rewrite r ON r.oid = d.objid
+            WHERE d.refobjid = to_regclass('measurement_daily') AND r.ev_class <> d.refobjid
+            UNION
+            SELECT r.ev_class, dep.lvl + 1 FROM dep JOIN pg_depend d ON d.refobjid = dep.oid JOIN pg_rewrite r ON r.oid = d.objid
+            WHERE r.ev_class <> dep.oid)
+        SELECT quote_ident(n.nspname) || '.' || quote_ident(c.relname) AS name, c.relkind, pg_get_viewdef(c.oid, true) AS definition
+        FROM (SELECT oid, max(lvl) AS lvl FROM dep GROUP BY oid) x JOIN pg_class c ON c.oid = x.oid JOIN pg_namespace n ON n.oid = c.relnamespace
+        ORDER BY x.lvl, c.relname""")
+
+
+def recreate_daily_aggregate(conn, timezone: str) -> dict:
+    """Recrée `measurement_daily` avec le fuseau `timezone` (jours calendaires LOCAUX). À appeler DANS la transaction du changement de fuseau.
+
+    * vue ordinaire (sans TimescaleDB) : `CREATE OR REPLACE VIEW` (mêmes colonnes et types : les vues qui la lisent ne bougent pas) ;
+    * agrégat continu (TimescaleDB) : un agrégat continu ne se modifie pas. On relève les vues qui le lisent (`v_flow_period_stats`...), on les
+      supprime, on supprime puis recrée l'agrégat (instructions de `db/schema.sql`, fuseau remplacé : une seule source de vérité) avec sa politique
+      de rafraîchissement, et on recrée les vues. L'agrégat est `materialized_only = false` : il reste exact avant son rafraîchissement
+      (`refresh_daily_aggregate`, hors transaction). NON VÉRIFIÉ ici : TimescaleDB est absent du bac à sable.
+    Retourne {kind, dependents}."""
+    timezone = _tz_literal(timezone)
+    kind = daily_aggregate_kind(conn)
+    if kind is None:
+        return {"kind": None, "dependents": []}
+    if kind == "view":
+        conn.execute(_PLAIN_DAILY.replace("CREATE VIEW", "CREATE OR REPLACE VIEW").replace("Europe/Brussels", timezone))
+        return {"kind": "view", "dependents": []}
+    dependents = daily_dependents(conn)
+    odd = [d["name"] for d in dependents if d["relkind"] != "v"]
+    if odd:
+        raise ProjectError(409, "edit_conflict", f"The daily aggregate is read by objects that are not plain views: {', '.join(odd)}")
+    statements = [s for s in schema_statements(timezone, True) if "measurement_daily" in s
+                  and (s.lstrip().startswith("CREATE MATERIALIZED VIEW") or "add_continuous_aggregate_policy" in s)]
+    if len(statements) != 2:
+        raise ProjectError(500, "project_schema_missing", "db/schema.sql: daily aggregate definition not found")
+    for d in reversed(dependents):                                  # du plus lointain au plus proche
+        conn.execute(f"DROP VIEW {d['name']}")
+    conn.execute("DROP MATERIALIZED VIEW measurement_daily")
+    for statement in statements:
+        conn.execute(statement)
+    for d in dependents:                                            # du plus proche au plus lointain
+        conn.execute(f"CREATE VIEW {d['name']} AS {d['definition']}")
+    return {"kind": "continuous", "dependents": [d["name"] for d in dependents]}
+
+
+def refresh_daily_aggregate(conn) -> bool:
+    """`CALL refresh_continuous_aggregate` sur tout l'historique, APRÈS la transaction (l'appel l'interdit dans un bloc de transaction). Sans agrégat continu
+    (vue ordinaire) : rien à faire. Un échec est sans gravité (l'agrégat est exact sans rafraîchissement, sa politique horaire rattrape) : False."""
+    import logging
+    import psycopg
+    if conn.info.transaction_status != psycopg.pq.TransactionStatus.IDLE:
+        return False
+    try:
+        if daily_aggregate_kind(conn) != "continuous":
+            return False
+        conn.execute("CALL refresh_continuous_aggregate('measurement_daily', NULL, NULL)")
+        return True
+    except psycopg.Error:
+        logging.getLogger(__name__).exception("rafraîchissement de l'agrégat journalier impossible")
+        return False
+
+
+def rebase_local_midnights(conn, old: str, new: str) -> dict:
+    """Une date de validité saisie dans l'application (tarif `origin = 'app'`, source `origin = 'app'`) est stockée comme le MINUIT LOCAL de ce jour. Après un
+    changement de fuseau elle suit son jour : le même jour civil, à minuit dans le nouveau fuseau. Un instant qui n'était pas un minuit local (heure précise d'un
+    tarif) ne bouge pas. Les tarifs et sources `origin = 'file'` sont recalculés par le chargement du fichier (loader), les autres origines (pleins, livraisons)
+    sont des instants précis : jamais touchés. Retourne {tariffs, sources} = nombre de lignes modifiées."""
+    old, new = _tz_literal(old), _tz_literal(new)
+    out = {}
+    for table, key in (("tariff", "tariffs"), ("flow_source", "sources")):
+        shift = lambda col: (f"CASE WHEN {col} IS NOT NULL AND ({col} AT TIME ZONE %(old)s)::time = TIME '00:00' "
+                             f"THEN ({col} AT TIME ZONE %(old)s) AT TIME ZONE %(new)s ELSE {col} END")
+        cur = conn.execute(f"UPDATE {table} SET valid_from = {shift('valid_from')}, valid_to = {shift('valid_to')} "
+                           f"WHERE origin = 'app' AND (valid_from IS DISTINCT FROM {shift('valid_from')} OR valid_to IS DISTINCT FROM {shift('valid_to')})",
+                           {"old": old, "new": new})
+        out[key] = cur.rowcount
+    return out
+
+
+def simulation_lock_held(conn) -> bool:
+    """Un autre processus écrit-il des mesures simulées dans ce projet ? La simulation en continu (verrou consultatif de la base) n'écrit que dans le projet
+    par défaut (schéma `public`) : pour un autre projet, jamais. Le verrou est pris puis relâché aussitôt s'il était libre."""
+    if _row(conn, "SELECT current_schema() AS s")["s"] != "public":
+        return False
+    from .live import LOCK_KEY
+    if _row(conn, "SELECT pg_try_advisory_lock(%s) AS got", (LOCK_KEY,))["got"]:
+        _row(conn, "SELECT pg_advisory_unlock(%s) AS done", (LOCK_KEY,))
+        return False
+    return True
+
+
+def timezone_audit_details(change: dict) -> dict:
+    """`details` de l'entrée d'audit `config.timezone_change` d'après `summary["timezone_change"]` du chargement (liste blanche : jamais de contenu libre)."""
+    recomputed = change.get("recomputed") or {}
+    return {"changes": {"timezone": [change["from"], change["to"]]}, "aggregate": change["aggregate"]["kind"], "rebased": change["rebased"],
+            "manual_rows": recomputed.get("manual", 0), "estimated_rows": recomputed.get("estimates", 0)}
+
+
+def apply_timezone_change(conn, old: str, new: str, now) -> dict:
+    """Tout ce qui dépend du fuseau, dans la transaction de l'appelant (`site.timezone` est déjà à jour, écrit par le chargement du fichier) :
+    agrégat journalier recréé, dates de validité saisies dans l'application, puis répartition des relevés manuels (heures, jours de semaine et week-ends
+    locaux), estimations et valeur de référence recalculées sur TOUTE la plage de données (`sources.refresh_all`). Retourne un résumé."""
+    from . import sources
+    if simulation_lock_held(conn):
+        raise ProjectError(409, "simulation_running", "The continuous simulation is writing into this factory: stop it before changing the time zone")
+    aggregate = recreate_daily_aggregate(conn, new)
+    rebased = rebase_local_midnights(conn, old, new)
+    window = _row(conn, "SELECT min(ts) AS first, max(ts) AS last FROM measurement")
+    recomputed = None
+    if window and window["first"] is not None:
+        import datetime as dt
+        recomputed = sources.refresh_all(conn, window["first"], window["last"] + dt.timedelta(hours=1), now=now)
+    return {"aggregate": aggregate, "rebased": rebased, "recomputed": recomputed}
 
 
 # ----------------------------------------------------------------------------- relecture des fichiers (flowmon load-config)
@@ -311,7 +469,13 @@ def sync_project_files(conn, folder: Path | None) -> list[tuple[str, str]]:
             with conn.transaction():
                 with use_schema(conn, project["schema_name"]):
                     summary = apply_config(conn, cfg)
-            results.append((project["code"], "rechargé" + ("" if summary["config_changed"] else " (fichier identique)")))
+            change = summary.get("timezone_change")
+            if change:
+                from . import audit
+                audit.record(conn, None, "config.timezone_change", project=project["code"], source="cli", target=("site", project["code"], None),
+                             details=timezone_audit_details(change))
+            results.append((project["code"], "rechargé" + ("" if summary["config_changed"] else " (fichier identique)")
+                            + (f" ; fuseau horaire {change['from']} -> {change['to']} appliqué" if change else "")))
         except (ConfigError, LoaderError) as exc:
             results.append((project["code"], f"NON rechargé : {exc}"))
     return results

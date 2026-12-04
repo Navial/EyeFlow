@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseRoute, routeHref } from './route'
+import { legacyRedirect, parseRoute, routeHref } from './route'
 
 describe('routage par ancre', () => {
   it('les écrans existants ne changent pas', () => {
@@ -27,6 +27,32 @@ describe('routage par ancre', () => {
     expect(r.params.get('flow')).toBe('chaudiere>brulerie:mazout')
     expect(r.params.get('step')).toBe('valeur')
     expect(parseRoute('#/flux?new=1').params.get('new')).toBe('1')
+  })
+  it('#/alerts est reconnu, avec son onglet et ses statuts', () => {
+    expect(parseRoute('#/alerts').name).toBe('alerts')
+    const r = parseRoute('#/alerts?tab=rules&status=open')
+    expect(r.name).toBe('alerts')
+    expect(r.params.get('tab')).toBe('rules')
+    expect(r.params.get('status')).toBe('open')
+    expect(routeHref('alerts', { tab: 'hours' })).toBe('#/alerts?tab=hours')
+    expect(routeHref('alerts')).toBe('#/alerts')
+  })
+  it('#/settings est reconnu, avec sa rubrique', () => {
+    expect(parseRoute('#/settings').name).toBe('settings')
+    const r = parseRoute('#/settings?section=hours')
+    expect(r.name).toBe('settings')
+    expect(r.params.get('section')).toBe('hours')
+    expect(routeHref('settings', { section: 'danger' })).toBe('#/settings?section=danger')
+  })
+  it('l’ancienne adresse #/alerts?tab=hours mène aux horaires des paramètres de l’usine ; les autres ancres d’alertes ne bougent pas', () => {
+    expect(legacyRedirect('#/alerts?tab=hours')).toBe('#/settings?section=hours')
+    expect(legacyRedirect('#/alerts?status=open&tab=hours')).toBe('#/settings?section=hours')
+    expect(legacyRedirect('#/alerts?tab=rules')).toBeNull()
+    expect(legacyRedirect('#/alerts')).toBeNull()
+    expect(legacyRedirect('#/flux?tab=hours')).toBeNull()
+    const r = parseRoute('#/alerts?tab=hours')
+    expect(r.name).toBe('settings')
+    expect(r.params.get('section')).toBe('hours')
   })
   it('routeHref écrit l’ancre et relit ce que parseRoute attend', () => {
     expect(routeHref('usine')).toBe('#/usine')

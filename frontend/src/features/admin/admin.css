@@ -1,0 +1,58 @@
+/* Administration : conteneur à sections, journal d'audit, fenêtres des comptes (le reste est dans auth.css). */
+.admin-head { display: flex; flex-direction: column; gap: 2px; }
+.admin-section { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.admin-section-desc { margin: 0; }
+.admin .al-tabs a { display: inline-flex; align-items: center; gap: 6px; }
+.cell-actions .row-actions { flex-wrap: wrap; }
+.admin-fieldset { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px 12px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.admin-fieldset legend { font-size: 13px; font-weight: 600; color: var(--ink-2); padding: 0 6px; }
+.admin-fieldset .field-hint { margin: 0; }
+.form-field select { max-width: 100%; }
+.admin-danger { border-top: 1px solid var(--danger); margin-top: 6px; padding-top: 14px; }
+.admin-danger h3 { font: 600 16px/1.2 var(--font-cond); color: var(--danger); }
+.admin-danger p { margin: 0; }
+
+/* sessions */
+.session-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.session { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; background: var(--surface-2); }
+.session.is-current { border-color: var(--accent); }
+.session-main { min-width: 0; flex: 1 1 240px; }
+.session-device, .session-meta { margin: 0; }
+.session-meta { display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: 12.5px; }
+.session .confirm { max-width: none; margin-left: 0; align-items: flex-start; text-align: left; flex: 1 1 100%; }
+.session-confirm { margin-left: auto; }
+
+/* journal d'audit */
+.audit-tools { display: flex; gap: 8px; flex-wrap: wrap; }
+.audit-filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; }
+.audit-filters .ffield select, .audit-filters .ffield input { min-width: 150px; max-width: 260px; }
+.audit-search { flex: 1 1 220px; max-width: 360px; align-self: flex-end; }
+.audit-search input { width: 100%; }
+.audit-table { width: 100%; border-collapse: collapse; }
+.audit-table th { white-space: nowrap; text-align: left; }
+.audit-table td { vertical-align: top; padding-top: 8px; padding-bottom: 8px; }
+.audit-table .cell-date { white-space: nowrap; color: var(--ink-2); }
+.audit-table .cell-person { overflow-wrap: anywhere; }
+.audit-table .no-actor .cell-person { color: var(--muted); font-style: italic; }
+.audit-table .cell-action { font-weight: 500; overflow-wrap: anywhere; }
+.audit-table .cell-toggle { text-align: right; white-space: nowrap; }
+.audit-detail-row td { background: var(--surface-2); padding: 8px 14px 12px; }
+.audit-detail { display: flex; flex-direction: column; gap: 6px; }
+.audit-changes, .audit-extras { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
+.audit-meta { margin: 0; display: flex; flex-wrap: wrap; gap: 2px 16px; font-size: 12.5px; }
+.audit-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.audit-empty { padding: 12px 0; }
+
+@media (max-width: 760px), (max-height: 520px) and (pointer: coarse) {
+  .audit-filters .ffield, .audit-filters .ffield select, .audit-filters .ffield input { width: 100%; max-width: none; }
+  .audit-search { max-width: none; flex-basis: 100%; }
+  .audit-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .audit-table, .audit-table tbody, .audit-table tr, .audit-table td { display: block; width: 100%; }
+  .audit-table tr.audit-row { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; margin-bottom: 8px; background: var(--surface); }
+  .audit-table tr.audit-row.is-open { margin-bottom: 0; border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+  .audit-table td { border: 0; padding: 3px 0; }
+  .audit-table td[data-label]::before { content: attr(data-label); display: block; color: var(--muted); font-size: 12px; font-weight: 400; }
+  .audit-table td.cell-toggle { text-align: left; padding-top: 6px; }
+  .audit-detail-row { margin-bottom: 8px; display: block; }
+  .audit-detail-row td { border: 1px solid var(--line); border-top: 0; border-radius: 0 0 10px 10px; }
+}

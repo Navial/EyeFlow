@@ -153,6 +153,26 @@ describe('fiche d’un flux (rendu)', () => {
     expect(out).toContain('Valeur')
     expect(out).toContain('Contrôle')
   })
+  it('étape Trajet d’un stock : champ « Seuil de stock bas » à côté du maximum ; absent pour une consommation', () => {
+    const stock = flow('sil>form:elec', { usage: 'storage', max: 8000, low_pct: 20 })
+    const seed = { flows: [stock, ...FLOWS] }
+    const out = sheet('sil>form:elec', 'trajet', seed)
+    expect(out).toContain('Seuil de stock bas')
+    expect(out).toContain('value="20"')
+    expect(out).toContain('fx-low')
+    expect(out).toContain('href="#/alerts?tab=rules"')
+    expect(out.indexOf('fe-max')).toBeLessThan(out.indexOf('fx-low'))
+    expect(sheet(code, 'trajet')).not.toContain('Seuil de stock bas')
+  })
+  it('étape Trajet d’un stock en lecture seule : le seuil, ou « défaut de la règle »', () => {
+    canEdit = false
+    const set = sheet('sil>form:elec', 'trajet', { flows: [flow('sil>form:elec', { usage: 'storage', max: 8000, low_pct: 20 }), ...FLOWS] })
+    expect(set).toContain('Seuil de stock bas')
+    expect(set).toContain('20 %')
+    const unset = sheet('sil>form:elec', 'trajet', { flows: [flow('sil>form:elec', { usage: 'storage', max: 8000 }), ...FLOWS] })
+    expect(unset).toContain('défaut de la règle')
+    expect(unset).not.toContain('0 %')
+  })
   it('étape Trajet : formulaire avec le droit, lecture seule sans', () => {
     const out = sheet(code, 'trajet')
     expect(out).toContain('fx-form')

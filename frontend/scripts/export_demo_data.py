@@ -1,8 +1,8 @@
 """Fige les réponses de l'API réelle dans un seul fichier JSON pour la démo statique (aucun serveur ni base à héberger).
 
 Usage : python scripts/export_demo_data.py [URL_API] [fichier_sortie]
-L'API (flowmon serve) doit tourner sur une base remplie par le simulateur. Le fichier produit alimente `src/api/staticDemo.ts`
-(build : npm run build:demo).
+L'API (flowmon serve) doit tourner sur une base remplie par le simulateur. Le fichier produit alimentait l'ancienne démo statique du navigateur
+(`src/api/staticDemo.ts`, supprimée : NOTES_O.md §9.1).
 """
 import datetime as dt
 import json

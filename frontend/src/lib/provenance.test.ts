@@ -159,16 +159,11 @@ describe('pointillés du diagramme', () => {
     expect(provenanceDash(0, 6, true)).toBe('5 5')
     expect(provenanceDash(1, 6, true)).toBe('5 5')
   })
-  it('estimé : tirets nets ; mixte : plus courts et plus espacés ; les deux grandissent avec l\'épaisseur', () => {
-    const dash = (s: string | undefined) => s!.split(' ').map(Number)
+  it('estimé ou mixte : trait plein pour l\'instant (le pointillé est retiré), l\'estimation reste signalée par « ≈ »', () => {
     for (const w of [1.6, 6, 12]) {
-      const [ed, eg] = dash(provenanceDash(1, w))
-      const [md, mg] = dash(provenanceDash(0.3, w))
-      expect(md).toBeLessThan(ed)
-      expect(mg).toBeGreaterThan(eg)
-      expect(ed).toBeGreaterThan(0)
+      expect(provenanceDash(1, w)).toBeUndefined()
+      expect(provenanceDash(0.3, w)).toBeUndefined()
     }
-    expect(dash(provenanceDash(1, 12))[0]).toBeGreaterThan(dash(provenanceDash(1, 3))[0])
   })
 })
 

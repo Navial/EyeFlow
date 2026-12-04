@@ -8,7 +8,7 @@ import { LANGS } from '../../i18n/core'
 import { prettyUnit } from '../../lib/format'
 import { ServerError } from './ConfirmDialog'
 import {
-  DEFAULT_DRIFT_TOLERANCE, KINDS, METHODS, buildInput, emptyForm, flowChoices, formFromSource, hardwareStatusChoices, newSourceCode, nextPriority, problemFor, protocolChoices,
+  DEFAULT_DRIFT_TOLERANCE, KINDS, METHODS, buildInput, emptyForm, flowChoices, formFromSource, hardwareStatusChoices, isDayEntry, newSourceCode, nextPriority, problemFor,
   validateForm, type FieldKey, type FlowChoice, type Problem, type ProblemCode, type SourceForm,
 } from './model'
 import { ScheduleEditor } from './ScheduleEditor'
@@ -23,16 +23,13 @@ export const METHOD_KEY: Record<SourceMethod, TKey> = {
 const METHOD_TEXT: Record<SourceMethod, TKey> = {
   fixed_rate: 'sources.method.fixedRate.text', flow_ratio: 'sources.method.flowRatio.text', nominal_power: 'sources.method.nominalPower.text', hourly_profile: 'sources.method.hourlyProfile.text',
 }
-export const PROTOCOL_KEY: Record<string, TKey> = {
-  simulated: 'sources.protocol.simulated', manual: 'sources.protocol.manual', modbus: 'sources.protocol.modbus', mqtt: 'sources.protocol.mqtt',
-  mbus: 'sources.protocol.mbus', api: 'sources.protocol.api', pulse: 'sources.protocol.pulse', other: 'sources.protocol.misc',
-}
 const HARDWARE_KEY: Record<string, TKey> = {
   planned: 'sources.hw.planned', installed: 'sources.hw.installed', faulty: 'sources.hw.faulty', removed: 'sources.hw.removed', simulated: 'sources.hw.simulated',
 }
 const PROBLEM_KEY: Record<ProblemCode, TKey> = {
   name_required: 'sources.problem.name', priority_invalid: 'sources.problem.priority', date_invalid: 'sources.problem.date', dates_order: 'sources.problem.datesOrder',
-  stale_invalid: 'sources.problem.stale', tolerance_invalid: 'sources.problem.tolerance', protocol_required: 'sources.problem.protocol', quantity_invalid: 'sources.problem.quantity',
+  stale_invalid: 'sources.problem.stale',
+  factor_invalid: 'sources.problem.factor', rollover_invalid: 'sources.problem.rollover', max_gap_invalid: 'sources.problem.maxGap', tolerance_invalid: 'sources.problem.tolerance', quantity_invalid: 'sources.problem.quantity',
   schedule_days: 'sources.problem.scheduleDays', schedule_hours: 'sources.problem.scheduleHours', flow_required: 'sources.problem.flowRequired',
   flow_same: 'sources.problem.flowSame', flow_unknown: 'sources.problem.flowUnknown', ratio_invalid: 'sources.problem.ratio', offset_invalid: 'sources.problem.offset',
   power_invalid: 'sources.problem.power', threshold_invalid: 'sources.problem.threshold', load_invalid: 'sources.problem.load', idle_invalid: 'sources.problem.idle',
@@ -85,7 +82,7 @@ export function SourceDialog({ flow, unit, sources, source, initialKind, onClose
   const set = <K extends keyof SourceForm>(k: K, v: SourceForm[K]) => setForm((f) => ({ ...f, [k]: v }))
 
   const anchors = useMemo(
-    () => new Set(sources.filter((s) => s.kind === 'manual' && s.status !== 'retired' && s.code !== source?.code).map((s) => s.code)),
+    () => new Set(sources.filter((s) => s.kind === 'manual' && !isDayEntry(s) && s.status !== 'retired' && s.code !== source?.code).map((s) => s.code)),   // une ancre est une source à relevés d'index
     [sources, source],
   )
   const ctx = useMemo(() => ({ flow, flowCodes: new Set(choices.map((c) => c.code)), anchors }), [flow, choices, anchors])
@@ -150,14 +147,28 @@ export function SourceDialog({ flow, unit, sources, source, initialKind, onClose
 
         {k === 'sensor' && (
           <div className="src-grid">
-            <Field id={`${uid}-protocol`} label={t('sources.sensor.protocol')} error={err('protocol')}>
-              <select {...aria(`${uid}-protocol`, err('protocol'))} value={form.protocol} onChange={(e) => set('protocol', e.target.value)}>
-                <option value="">{t('sources.sensor.protocolPick')}</option>
-                {protocolChoices(form.protocol).map((p) => <option key={p} value={p}>{PROTOCOL_KEY[p] ? t(PROTOCOL_KEY[p]) : p}</option>)}
-              </select>
-            </Field>
             <Field id={`${uid}-model`} label={t('sources.sensor.model')}>
               <input id={`${uid}-model`} value={form.model} onChange={(e) => set('model', e.target.value)} autoComplete="off" />
+            </Field>
+            <fieldset className="src-radios is-wide">
+              <legend>{t('sources.sensor.nature')}</legend>
+              <label className="check"><input type="radio" name={`${uid}-nature`} checked={form.nature === 'index'} onChange={() => set('nature', 'index')} />{t('sources.sensor.nature.index')}</label>
+              <label className="check"><input type="radio" name={`${uid}-nature`} checked={form.nature === 'rate'} onChange={() => set('nature', 'rate')} />{t('sources.sensor.nature.rate')}</label>
+              <div className="field-hint">{t(form.nature === 'index' ? 'sources.sensor.nature.indexHint' : 'sources.sensor.nature.rateHint', { unit: u })}</div>
+            </fieldset>
+            <Field id={`${uid}-factor`} label={t('sources.sensor.factor')} hint={t('sources.sensor.factorHint')} error={err('factor')}>
+              <input {...aria(`${uid}-factor`, err('factor'), true)} inputMode="decimal" autoComplete="off" value={form.factor} onChange={(e) => set('factor', e.target.value)} />
+            </Field>
+            {form.nature === 'index' && (
+              <Field id={`${uid}-rollover`} label={t('sources.sensor.rollover')} hint={t('sources.sensor.rolloverHint')} error={err('rollover')}>
+                <input {...aria(`${uid}-rollover`, err('rollover'), true)} inputMode="decimal" autoComplete="off" value={form.rollover} onChange={(e) => set('rollover', e.target.value)} />
+              </Field>
+            )}
+            <Field id={`${uid}-maxgap`} label={t('sources.sensor.maxGap')} hint={t('sources.sensor.maxGapHint')} error={err('maxGap')} wide>
+              <span className="src-unit-input">
+                <input {...aria(`${uid}-maxgap`, err('maxGap'), true)} inputMode="numeric" autoComplete="off" value={form.maxGapMinutes} onChange={(e) => set('maxGapMinutes', e.target.value)} />
+                <span className="src-unit">{t('sources.sensor.minutes')}</span>
+              </span>
             </Field>
             <Field id={`${uid}-hw`} label={t('sources.sensor.status')} hint={t('sources.sensor.statusHint')} wide>
               <select id={`${uid}-hw`} aria-describedby={`${uid}-hw-hint`} value={form.hardwareStatus} onChange={(e) => set('hardwareStatus', e.target.value)}>
@@ -174,11 +185,21 @@ export function SourceDialog({ flow, unit, sources, source, initialKind, onClose
 
         {k === 'manual' && (
           <div className="src-block">
+            {editing ? (
+              <p className="muted src-note">{t('sources.day.entryFixed', { mode: t(form.entry === 'day' ? 'sources.day.entryDay' : 'sources.day.entryIndex') })}</p>
+            ) : (
+              <fieldset className="src-radios">
+                <legend>{t('sources.day.entry')}</legend>
+                <label className="check"><input type="radio" name={`${uid}-entry`} checked={form.entry === 'index'} onChange={() => set('entry', 'index')} />{t('sources.day.entryIndex')}</label>
+                <label className="check"><input type="radio" name={`${uid}-entry`} checked={form.entry === 'day'} onChange={() => set('entry', 'day')} />{t('sources.day.entryDay')}</label>
+                <div className="field-hint">{t('sources.day.entryHint')}</div>
+              </fieldset>
+            )}
             <fieldset className="src-radios">
-              <legend>{t('sources.manual.distribute')}</legend>
+              <legend>{t(form.entry === 'day' ? 'sources.day.distribute' : 'sources.manual.distribute')}</legend>
               <label className="check"><input type="radio" name={`${uid}-dist`} checked={form.distribute === 'flat'} onChange={() => set('distribute', 'flat')} />{t('sources.manual.flat')}</label>
               <label className="check"><input type="radio" name={`${uid}-dist`} checked={form.distribute === 'profile'} onChange={() => set('distribute', 'profile')} />{t('sources.manual.profile')}</label>
-              <div className="field-hint">{t('sources.manual.hint')}</div>
+              <div className="field-hint">{t(form.entry === 'day' ? 'sources.day.distributeHint' : 'sources.manual.hint')}</div>
             </fieldset>
             {form.distribute === 'profile' && (
               <>
@@ -186,7 +207,7 @@ export function SourceDialog({ flow, unit, sources, source, initialKind, onClose
                 <WeightsEditor label={t('sources.profile.weekend')} cells={form.weekend} onChange={(c) => set('weekend', c)} error={err('weekend') ?? undefined} />
               </>
             )}
-            {!editing && <p className="muted src-note">{t('sources.manual.after')}</p>}
+            {!editing && <p className="muted src-note">{t(form.entry === 'day' ? 'sources.day.after' : 'sources.manual.after')}</p>}
           </div>
         )}
 

@@ -92,6 +92,12 @@ Où les voir (communs à UC-01 à UC-07) : **Usine** avec le curseur de temps (`
 * **Relevé** : fuite horaire 13/11 11:00 : 40,8 m3 → **12:00 : 96,1** → 14/11 02:00 : 99,0 → 15/11 06:00 : 41,0 ; par jour 944 (normal) → 1595 → **2291** → 1273 m3 ;
   compresseur la nuit 14/11 02:00 : 13,4 kWh contre 5,8–6,8 les autres nuits.
 
+### UC-35 — Pompe à vide du prémousseur restée en marche (EN COURS le jour de la démo) — ajouté par alerts-back (NOTES_M.md §5.7)
+* **Simulé** : `incidents[pompe_vide_oubliee]` — prémousseur, `extra_load`, `extra_kwh_per_h: 6`, du 17/11 22:00 au 18/11 22:00, sans `only_idle` (la nuit comme le jour). C'est le cas « en cours à 12 h » de trois règles d'alerte (voir §10).
+* **Flux** : `tableau_elec>premousseur:elec` (+ `reseau_elec>tableau_elec:elec`) ; son `max` est maintenant **17 kWh/h** (le prémousseur ne dépasse jamais ~16,5 en marche normale).
+* **Où** : Usine au curseur 17/11 23:00 ou 18/11 10:00 ; courbe du flux sur 2 jours ; **Alertes** (onglet Alertes).
+* **Relevé** : prémousseur la nuit **6,2 kWh/h** (contre 0,15), le jour 17,3 à 18,3 (contre ~11-12) ; 17/11 : 150,2 kWh (+12 kWh de nuit), 18/11 : 165,1 kWh ; réseau 17/11 : **1 303,5 kWh** (1 291 avant UC-35).
+
 ---------------------------------------------------------------------------------------------------------------------------------------------------------
 
 ## 2. Météo, électricité, prix
@@ -101,7 +107,7 @@ Où les voir (communs à UC-01 à UC-07) : **Usine** avec le curseur de temps (`
   * 10/11 (mar) `sun 0.08`, pluie 65 % ; 14/11 (sam) `sun 0.10`, pluie 60 % ; **15/11 (dim) `sun 0.97`** ; **17/11 (mar) `sun 0.95`**.
 * **Flux** : `panneau_solaire>tableau_elec:elec` (autoconsommation), `injection_pv` (surplus injecté, tarif de revenu 0,06 €/kWh), `reseau_elec>tableau_elec:elec`, `eau_pluie>adoucisseur:eau_brute`.
 * **Où** : Usine → panneau solaire et flèche d'injection vers le Réseau (curseur de temps à 12:00 le 15/11 puis le 17/11) ; Coûts → facture (barre du 15/11 plus basse : revenu d'injection) ; Couches → électricité.
-* **Relevé** (kWh/jour, PV autoconsommé / injecté / réseau) : **10/11 : 11,3 / 0 / 1492** ; 14/11 : 13,0 / 0 / 964 ; **15/11 (dim, ensoleillé) : 75,9 / 49,6 / 215** ; **17/11 (mar, ensoleillé) : 120,1 / 0 / 1291** — le même soleil n'injecte rien en semaine, tout est autoconsommé.
+* **Relevé** (kWh/jour, PV autoconsommé / injecté / réseau) : **10/11 : 11,3 / 0 / 1492** ; 14/11 : 13,0 / 0 / 964 ; **15/11 (dim, ensoleillé) : 75,9 / 49,6 / 215** ; **17/11 (mar, ensoleillé) : 120,1 / 0 / 1303** (1 291 avant UC-35 : +12 kWh de pompe à vide entre 22 h et minuit) — le même soleil n'injecte rien en semaine, tout est autoconsommé.
   Eau de pluie 10/11 : 7,1 m3 (65 % de l'eau brute réelle).
 
 ### UC-09 — Changement de contrat tarifaire daté (HP/HC → contrat dynamique)
@@ -317,19 +323,20 @@ Flux avec sources : 26 sur 35 (les 9 autres sont les flux calculés : 7 pertes /
 
 ### Décaler les dates (documenté aussi en tête de `config/usine_demo.simulation.yaml`)
 Ajouter N jours (multiple de 7 : lundi reste lundi) à chaque date : `incidents`, `weather.overrides`, `data_gaps`, `prices.spot_be.events` / `gaps`, `sensors.*.outages` / `bias_changes`, `manual_readings.rel_eau_ville_index.skip`,
-`tanks.*.delays` / `refill_overrides`, `closed_dates` ; et dans `config/usine_demo.yaml` : `valid_from` / `valid_to` des tarifs (`elec_2026`, `elec_dynamique_2026`) et des sources (`cpt_air_premousseur.valid_from`). Puis `flowmon load-config` et `flowmon simulate --days 60`.
+`tanks.*.delays` / `refill_overrides`, `closed_dates` ; et dans `config/usine_demo.yaml` : les dates de `site.closures` (mêmes jours fériés que `closed_dates`), `valid_from` / `valid_to` des tarifs (`elec_2026`, `elec_dynamique_2026`) et des sources (`cpt_air_premousseur.valid_from`). Puis `flowmon load-config` et `flowmon simulate --days 60`.
 Les dates sont validées au démarrage (`validate_scenarios`) : une faute de frappe donne une erreur claire.
 
 ### Nouveaux paramètres du fichier de simulation (tous optionnels)
 `incidents:` (types `stop | reduced | degraded | leak | standby | extra_load`, cascade du compresseur, bilans respectés), `weather.overrides`, `data_gaps`, `weekly_startup`,
 `prices.<série>.events` (`peak`, `negative`) et `.gaps`, `sensors.<code>.bias_changes`, `manual_readings.<code>.skip`, `tanks.<stock>.delays` / `.refill_overrides` / `.meter_bias`.
 Source de vérité `valid_from` / `valid_to` d'une source de capteur : lue dans `usine_demo.yaml`.
+Pour voir la base telle qu'elle est le jour de la démo : `flowmon simulate --days 60 --end "2026-11-18 12:00"` (`--end` accepte aussi `AAAA-MM-JJ HH:MM`, heure locale ; « maintenant » vaut alors la fin du rejeu).
 
 ### Fichiers modifiés
 * `backend/flowmon/simulator.py` : incidents, météo imposée, coupures de données, événements de prix, changements de biais, validité des capteurs, relevés oubliés, `validate_scenarios`, `drift_checkpoints`.
 * `backend/flowmon/tank_sim.py` : `delays`, `refill_overrides`, niveaux relevés à 6 décimales (reprise heure par heure sans écart).
 * `backend/flowmon/live.py` : coupures et prix avec trous dans l'écriture, `validate_scenarios` au démarrage, rejeu de l'historique des dérives (`drift_replay_steps`, `replay_drift_history`).
-* `backend/flowmon/cli.py` : `flowmon simulate` applique les mêmes scénarios et le rejeu des dérives.
+* `backend/flowmon/cli.py` : `flowmon simulate` applique les mêmes scénarios et le rejeu des dérives, puis rejoue les alertes (§10) ; `--end` accepte une heure ; `flowmon alerts evaluate|list`.
 * `config/usine_demo.simulation.yaml`, `config/usine_demo.yaml` (nouveau tarif dynamique ; trois flux avec sources : air du prémousseur, eau douce, circuit d'eau de la formeuse).
 * Tests : `backend/tests/test_incidents.py` (nouveau, 46 tests sans base : validation des incidents, effet de chaque type, cascade du compresseur, bilans de masse et d'énergie sur tout l'historique, déterminisme, météo, prix, coupures, stocks, capteurs, relevé oublié),
   `backend/tests/test_scenarios_db.py` (nouveau, 13 tests sur base : prix négatifs / sans prix, trous, stocks, cohérence, relevé oublié, capteur tardif, rejeu sans doublon),
@@ -337,3 +344,33 @@ Source de vérité `valid_from` / `valid_to` d'une source de capteur : lue dans 
 
 ### Vérifications automatiques utiles
 `python -m pytest -q` (base de test vidée à chaque module) : tout vert. Aucun test du frontend ne dépend du contenu de `usine_demo.yaml` (seulement le code de site `usine_demo`).
+
+---------------------------------------------------------------------------------------------------------------------------------------------------------
+
+## 10. Alertes du lot 1 (NOTES_M.md §5) : un cas visible par règle le 18/11/2026
+
+Ajouté par alerts-back (22/11/2026). `flowmon simulate` rejoue les alertes sur tout l'historique (sans e-mail) ; `flowmon alerts list --all` les liste. Chiffres lus en base
+(`flowmon_m_demo`, `flowmon simulate --days 60 --end "2026-11-18 12:00"`, c'est-à-dire la base telle qu'elle est le 18/11 à 12 h) : **93 alertes, dont 10 en cours** (8 `warning`, 2 `info`) et 83 résolues.
+Horaires de l'usine (`site.hours`) : lundi-vendredi 04:00-22:00, samedi 04:00-14:00, dimanche fermé ; fermetures 11/11, 25/12, 01/01 (les `closed_dates` du simulateur).
+
+| Règle | En cours le 18/11 à 12 h | Résolues (historique) |
+|---|---|---|
+| `no_data` | **2** : `tableau_elec>osmoseur:elec` et `osmoseur>egout:eau_sale`, depuis le 18/11 08:00 (UC-28, 4 h à 12 h) | **18** : coupure globale du 23/10 14:00-18:00 (UC-27, un seul épisode par flux) |
+| `off_hours_consumption` | **1** : `tableau_elec>premousseur:elec`, depuis le 17/11 22:00 (UC-35) | 10 : formeuse du 09/11 22:00, **78 h** (UC-06 : une seule alerte pour les quatre nuits, le jour férié 11/11 est neutre) ; compresseur 13/11 22:00 (fuite, UC-07) ; air de la formeuse (estimé) ; eau de ville chaque dimanche matin (relevé hebdomadaire réparti, voir « limites ») |
+| `abnormal_high` | **1** : `tableau_elec>premousseur:elec`, depuis le 18/11 09:00 (UC-35) | 31 : compresseur 13/11 21:00 (+12 h) et 14/11 14:00 (+16 h) (UC-07), formeuse 09/11-12/11 (UC-06), mazout, eau osmosée et électricité de la chaudière le 31/10 14:00 (UC-03, 39 h), eau douce (UC-21, capteur encrassé), eau de pluie (part de pluie tirée selon la météo) |
+| `max_exceeded` | **1** : `tableau_elec>premousseur:elec`, depuis le 18/11 04:00 (max 17 kWh/h, 7 h, UC-35) | 6 : compresseur (max 37) 13/11 12:00 (4 h), 14/11 08:00, 16/11 10:00 (UC-07) ; mazout de la chaudière (max 60 L/h) les lundis 28/09, 05/10, 19/10 (pic de remise en température, UC-29) |
+| `stock_low` | **1** : silo de billes brutes 13,5 % < 15 % depuis le 18/11 10:00 (UC-17). La citerne (seuil `low_pct: 20`) passe sous les 20 % **à 12 h** : 2 048 L à 11 h, 1 923 L à 12 h (UC-14), l'alerte s'ouvre donc à 12 h 00 (visible à partir de 13 h) | 10 dont **2 `critical`** : silo 13/10 07:00 (5,8 %) et **30/10 15:00 -> 31/10 09:00 (6,1 % : 731 kg, UC-16)** ; citerne 06/10 et 03/11 (avant le plein) |
+| `source_fallback` | **2** (`info`) : `reseau_elec>tableau_elec:elec` depuis le 17/11 14:00 (UC-19), `eau_ville>adoucisseur:eau_brute` depuis le 09/11 08:00 (UC-25) | 7 : UC-20 (13/11 09:00, 5 h ; chaudière 12/11 09:00, 6 h), UC-27 (23/10) |
+| `source_drift` | **2** : chaudière (+19 %) et air du prémousseur (+21 %) (UC-22) ; début = heure de construction de la base | 1 : eau douce 05/11 08:00 -> 14/11 09:00, 217 h (UC-21) |
+
+À 20 h le 18/11 : la pompe à vide (UC-35) est toujours là mais `max_exceeded` est résolu (le prémousseur est à l'arrêt) ; la citerne est sous son seuil (1 923 L).
+Après la dernière heure de l'incident (le 18/11 à 22 h), tout ce qui est lié à UC-35 se résout (clear_hours = 2). Une base reconstruite plus tard (par exemple le 21/11) n'a plus que les alertes
+de sources (UC-19, UC-22, UC-25) : voir §4 sur la dépendance à l'heure de construction.
+
+Limites connues de la démo (pas des défauts du moteur) : (1) l'eau de ville est alimentée par un relevé d'index hebdomadaire réparti sur les heures (qualité « estimée »), d'où une petite consommation
+le dimanche matin qui déclenche chaque semaine « hors ouverture » ; (2) l'air de la formeuse est estimé à partir de l'électricité de la formeuse (voir §8) : il reprend donc l'alerte de UC-06.
+Les flux jamais mesurés ne déclenchent pas `no_data` (pas de première valeur), et un flux calculé (pertes, livraisons) n'est jamais évalué.
+
+Modifications de configuration pour ces cas : `site.hours` / `site.closures`, `low_pct: 20` sur la citerne, `max: 60` sur le mazout de la chaudière (était 15, ce qui levait 998 alertes), `max: 17` sur l'électricité
+du prémousseur, `usage: transit` sur `injection_pv` (le surplus injecté n'est pas consommé : sans cela, chaque dimanche ensoleillé levait « consommation anormalement haute »).
+

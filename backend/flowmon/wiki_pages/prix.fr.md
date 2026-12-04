@@ -34,7 +34,7 @@ On peut aussi marquer un prix comme **revenu** (vente, injection) plutôt que co
 |---|---|---|
 | **Fixe** | Une valeur, jusqu'à ce que vous en saisissiez une autre | Eau, polystyrène |
 | **Grille horaire** | Le prix dépend du jour et de l'heure (24 h × 7 jours), avec les plages que vous définissez | Heures pleines et creuses |
-| **Prix du marché** | Le prix suit une série de valeurs, avec un coefficient et un supplément | Électricité day-ahead |
+| **Prix du marché** | Le prix suit une série de valeurs, avec un coefficient et un supplément | Électricité indexée sur une série de prix saisie |
 | **Période limitée** | Un prix valable entre deux dates | Promotion, estimation en attendant la facture |
 | **Par livraison** | Moyenne pondérée de vos livraisons, calculée à partir des pleins détectés | Mazout |
 
@@ -57,7 +57,7 @@ Une **série** est une suite de prix datés, par heure ou par jour. Un prix « m
 - **un prix sur une période** : le même prix pour chaque jour entre deux dates ;
 - **coller une liste** : une ligne par jour ou par heure, `date ; prix` (un copier-coller depuis un tableur fonctionne).
 
-Les séries du fichier d'usine, ou alimentées par un connecteur, ne se modifient pas ici. Une série qui n'est plus alimentée est signalée : les heures récentes n'ont alors pas de prix.
+Les séries du fichier d'usine ne se modifient pas ici. Aucune série ne se remplit automatiquement : ses valeurs sont celles que vous saisissez (dans la démonstration, celles du simulateur). Une série dont la dernière valeur date de plus de 48 heures est signalée : les heures récentes n'ont alors pas de prix.
 
 ## Bon à savoir
 

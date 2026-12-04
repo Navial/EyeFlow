@@ -4,7 +4,7 @@ Contrat : NOTES_H.md (§11.2) ; formes de réponse : frontend/src/api/types.ts (
 
 * GET   /flows/overview   (`router`, permission `data.read`, rangé dans la boucle de `app.py`) : une ligne par flux ACTIF, en un nombre
                           fixe de requêtes agrégées (jamais une requête par flux). Aucun euro.
-* PATCH /flows/{code}     (`edit_router`, permission `config.edit`) : usage, maximum, perte, description. Le trajet (de / vers /
+* PATCH /flows/{code}     (`edit_router`, permission `config.edit`) : usage, maximum, seuil de stock bas (`low_pct`), perte, description. Le trajet (de / vers /
                           ressource) ne change pas : il fait le code du flux. Même mécanisme que PATCH /entities/{code} : le fichier
                           d'usine est réécrit, validé et rechargé en base dans une seule transaction (`routes_edit._apply`).
 
@@ -18,12 +18,13 @@ from typing import Literal
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from .. import audit
 from .. import config_edit as ce
 from ..config import I18N_LANGS
 from .auth_deps import ApiError, require_permission
 from .i18n import Names, get_names
 from .queries import share_of
-from .routes_edit import _apply
+from .routes_edit import FLOW_FIELDS, _apply
 from .util import HOUR, data_end, get_conn
 
 router = APIRouter(tags=["Flux"])
@@ -39,7 +40,7 @@ def flows_overview(conn=Depends(get_conn), names: Names = Depends(get_names)):
     start = None if end is None else end - dt.timedelta(days=RECENT_DAYS)
     flows = conn.execute(
         """SELECT f.flow_id, f.code, f.resource_code AS resource, f.from_entity, f.to_entity, ef.name AS from_name, et.name AS to_name,
-                  f.is_loss, f.usage, f.max_quantity, f.measurement_mode, r.unit,
+                  f.is_loss, f.usage, f.max_quantity, f.low_level_pct, f.measurement_mode, r.unit,
                   EXISTS (SELECT 1 FROM measurement m WHERE m.flow_id = f.flow_id) AS has_data
            FROM flow f JOIN resource r ON r.code = f.resource_code
                        JOIN entity ef ON ef.code = f.from_entity JOIN entity et ON et.code = f.to_entity
@@ -72,6 +73,7 @@ def flows_overview(conn=Depends(get_conn), names: Names = Depends(get_names)):
             "from_name": f["from_name"], "from_names": names.of("entity", f["from_entity"]),
             "to_name": f["to_name"], "to_names": names.of("entity", f["to_entity"]),
             "loss": f["is_loss"], "usage": f["usage"], "max": f["max_quantity"],
+            "low_pct": None if f["low_level_pct"] is None else float(f["low_level_pct"]),      # seuil de « stock bas » (% de la capacité) de l'entrée d'un stock ; null = seuil par défaut de la règle
             "description": description, "descriptions": descriptions,
             "mode": "computed" if f["measurement_mode"] == "computed" else "measured",
             "unit": f["unit"],
@@ -90,6 +92,8 @@ class FlowPatch(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
     usage: Literal["consumption", "transit", "storage"] | None = Field(None, description="comment la destination utilise le flux")
     max: float | None = Field(None, gt=0, allow_inf_nan=False, description="consommation maximale par heure, ou capacité du stock ; null = retirer")
+    low_pct: float | None = Field(None, gt=0, lt=100, allow_inf_nan=False,
+                                  description="seuil de stock bas (% de la capacité) d'une entrée de stock ; null = retirer (seuil par défaut de la règle d'alerte)")
     loss: bool | None = Field(None, description="true = perte (ni usage ni maximum)")
     description: str | dict[str, str] | None = Field(None, description="texte, ou {en, fr, it} ; null ou vide = retirer")
 
@@ -112,10 +116,15 @@ class FlowPatch(BaseModel):
 
 
 @edit_router.patch("/flows/{code}", summary="Modifier un flux existant : usage, maximum, perte, description (le trajet ne change pas)")
-def update_flow(code: str, body: FlowPatch, request: Request, conn=Depends(get_conn)):
+def update_flow(code: str, body: FlowPatch, request: Request, conn=Depends(get_conn), user=Depends(require_permission("config.edit"))):
     given = body.model_fields_set
     for key in ("usage", "loss"):                          # absents = inchangés, mais jamais `null`
         if key in given and getattr(body, key) is None:
             raise ApiError(422, "edit_invalid", f"`{key}` ne peut pas être vide (omettez-le pour ne pas le changer)")
-    fields = {key: getattr(body, key) for key in ("usage", "max", "loss", "description") if key in given}
-    return {"code": code, **_apply(request, conn, lambda text: ce.update_flow(text, code, fields))}
+    fields = {key: getattr(body, key) for key in ("usage", "max", "low_pct", "loss", "description") if key in given}
+
+    def journal(before: dict, after: dict):
+        find = lambda data: next((f for f in data.get("flows") or [] if ce.flow_code(f) == code), None)
+        changes = audit.diff(find(before), find(after), FLOW_FIELDS)
+        return ("config.flow_edit", ("flow", code, None), {"changes": changes}) if changes else None
+    return {"code": code, **_apply(request, conn, lambda text: ce.update_flow(text, code, fields), user, journal)}

@@ -13,7 +13,7 @@ Une citerne de mazout, un silo de billes de polystyrène, un petit stock de sel 
 | **2. Sans capteur** | **déduit** et affiché avec **≈** | **saisies** à la main (« Saisir une livraison ») | stock de sel de régénération |
 | **3. Sans capteur, avec relevé de jauge** | recalé sur le niveau **lu** sur la jauge | idem | le sel, relevé de jauge chaque 1er du mois |
 
-Le capteur de niveau est un **matériel déclaré** (comme un capteur de débit) : il a un code, un protocole, un état. Dans la démo il est **simulé** (état *Simulé*). Un stock livré **sans** capteur déclaré passe automatiquement en niveau déduit.
+Le capteur de niveau est un **matériel déclaré** (comme un capteur de débit) : il a un code, un modèle, un état. Dans la démo il est **simulé** (état *Simulé*). Un stock livré **sans** capteur déclaré passe automatiquement en niveau déduit.
 
 ## Cas 1 : le capteur de niveau détecte les pleins
 
@@ -41,7 +41,7 @@ L'écran [Coûts](wiki:couts), bloc **Remplissages**, liste tous les pleins avec
 | **Chiffré** | prix saisi (**Corriger** pour le changer) |
 | **Pas une livraison** | écarté |
 
-Un prix marqué **fictif** a été inventé par le simulateur pour l'historique : saisissez le vrai pour le remplacer. Les pleins à chiffrer sont aussi rappelés dans l'[Administration](wiki:administration).
+Un prix marqué **fictif** a été inventé par le simulateur pour l'historique : saisissez le vrai pour le remplacer. Les pleins à chiffrer sont aussi rappelés sur l'écran [Usine](wiki:usine).
 
 Qui peut chiffrer ? Les administrateurs et les responsables. Les lecteurs voient la liste sans pouvoir la modifier.
 

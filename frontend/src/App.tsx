@@ -1,18 +1,21 @@
-import { Menu, X } from 'lucide-react'
+import { Menu, Settings, X } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { useGraph, useResources, useSite, useTree } from './api/queries'
 import { AuthGate } from './auth/AuthGate'
-import { useAuth, useCan } from './auth/AuthContext'
-import { canSeeCosts } from './auth/model'
+import { useAuth } from './auth/AuthContext'
+import { adminAccess, canManageAccounts, canReadData, canSeeCosts } from './auth/model'
 import { UserMenu } from './auth/UserMenu'
 import { Brand, BrandMark } from './components/Brand'
+import { NoDataBanner } from './components/NoDataBanner'
 import { Icon } from './components/Icon'
 import { ResourceTreeSelect } from './components/ResourceTreeSelect'
 import { ThemeButton } from './components/ThemeButton'
 import { TimeBar } from './components/TimeBar'
 import { ZoneTreeSelect } from './components/ZoneTreeSelect'
 import { ErrorText } from './components/ErrorText'
-import { AdminView } from './features/admin/AdminView'
+import { AdminShell } from './features/admin/AdminShell'
+import { AlertsBadge } from './features/alerts/AlertsBadge'
+import { AlertsView } from './features/alerts/AlertsView'
 import { AddMenu } from './features/edit/AddMenu'
 import { useCanEdit } from './features/edit/useCanEdit'
 import { EditProvider } from './features/edit/EditContext'
@@ -24,7 +27,9 @@ import { LanguageSwitch, RichText, useT } from './i18n'
 import { CostsView } from './features/costs/CostsView'
 import { DocsView } from './features/docs/DocsView'
 import { PricesView } from './features/prices/PricesView'
+import { SettingsView } from './features/settings/SettingsView'
 import { LayersView } from './features/layers/LayersView'
+import { showNoDataBanner } from './lib/noData'
 import { fmtHourStart } from './lib/time'
 import { useFilters } from './state/filters'
 import { ProjectScope, useProject } from './state/project'
@@ -40,16 +45,30 @@ function Message({ title, children }: { title: string; children: ReactNode }) {
   )
 }
 
+/** Engrenage de l'en-tête : paramètres de l'usine (#/settings). Une icône SEULE (pas un onglet de plus : l'en-tête est déjà serré à 1280 px). */
+function SettingsLink({ current }: { current: boolean }) {
+  const t = useT()
+  const allowed = canReadData(useAuth().state)
+  if (!allowed) return null
+  return (
+    <a className="icon-btn settings-link" href="#/settings" aria-label={t('settings.link')} title={t('settings.link')} aria-current={current ? 'page' : undefined}>
+      <Icon icon={Settings} size={18} />
+    </a>
+  )
+}
+
 /**
- * Fin de l'en-tête. Connecté : thème, puis menu utilisateur (qui contient le sélecteur de langue). Sans compte (serveur sans
- * authentification) : sélecteur de langue et thème, comme avant l'arrivée des comptes. `lead` : élément placé avant (état des données).
+ * Fin de l'en-tête. Connecté : engrenage des paramètres, thème, puis menu utilisateur (qui contient le sélecteur de langue). Sans compte (serveur sans
+ * authentification) : sélecteur de langue, engrenage et thème, comme avant l'arrivée des comptes. `lead` : élément placé avant (état des données).
+ * `settings` : montre l'engrenage (seulement quand les données de l'usine sont disponibles ; `current` = l'écran Paramètres est affiché).
  */
-function AccountTools({ lead }: { lead?: ReactNode }) {
+function AccountTools({ lead, settings }: { lead?: ReactNode; settings?: { current: boolean } }) {
   const { user } = useAuth()
-  if (!user) return <div className="top-right">{lead}<LanguageSwitch /><ThemeButton /></div>
+  const gear = settings ? <SettingsLink current={settings.current} /> : null
+  if (!user) return <div className="top-right">{lead}<LanguageSwitch />{gear}<ThemeButton /></div>
   return (
     <>
-      <div className="top-right">{lead}<ThemeButton /></div>
+      <div className="top-right">{lead}{gear}<ThemeButton /></div>
       <UserMenu />
     </>
   )
@@ -72,9 +91,10 @@ function Workspace() {
   const filtersApi = useFilters()
   const graphQ = useGraph(filtersApi.at, filtersApi.span)
   const { showLosses, setShowLosses, animate, setAnimate, hiddenEntities, hiddenResources } = useFilters()
-  // Administration des comptes : onglet visible seulement avec la permission `users.manage`, pastille = demandes en attente.
-  const canAdmin = useCan('users.manage')
-  const pending = usePendingCount(canAdmin)
+  // Administration : onglet visible dès qu'un des droits `users.manage`, `audit.read` ou `data.correct` est présent ; pastille = demandes en attente (`users.manage`).
+  const authState = useAuth().state
+  const canAdmin = adminAccess(authState) === 'allowed'
+  const pending = usePendingCount(canManageAccounts(authState))
   // Ajout / modification de zones, ressources et machines : permission `config.edit` et API qui connaît le fichier d'usine.
   const canEdit = useCanEdit()
   // Euros, tarifs et écran Coûts : permission `finance.read` (l'ouvrier ne les voit pas ; le serveur les lui refuse de toute façon).
@@ -93,8 +113,10 @@ function Workspace() {
   const tree = treeQ.data
   // L'administration des comptes ne dépend pas des données de l'usine : elle reste accessible même si l'API de données est en panne ou vide.
   const adminRoute = route.name === 'admin'
+  // Les paramètres de l'usine non plus : un projet vide (ou sans mesure) doit pouvoir être renommé, réglé et supprimé ; l'écran gère lui-même ses erreurs.
+  const selfContained = adminRoute || route.name === 'settings'
 
-  if (!adminRoute && (siteQ.isError || treeQ.isError)) {
+  if (!selfContained && (siteQ.isError || treeQ.isError)) {
     const err = (siteQ.error ?? treeQ.error) as Error
     return (
       <div className="app">
@@ -106,7 +128,7 @@ function Workspace() {
       </div>
     )
   }
-  if (!adminRoute && (!site || !tree)) {
+  if (!selfContained && (!site || !tree)) {
     return (
       <div className="app">
         <header className="topbar"><Brand name={t('app.title')} /><AccountTools /></header>
@@ -114,28 +136,14 @@ function Workspace() {
       </div>
     )
   }
-  // Projet par défaut sans aucune mesure : base à remplir (données fictives). Un autre projet vide est normal : on l'affiche et on le remplit à la main.
-  if (!adminRoute && project === null && site && (!site.measurements || site.measurements.rows === 0)) {
-    return (
-      <div className="app">
-        <header className="topbar"><Brand name={site.name} /><AccountTools /></header>
-        <Message title={t('app.empty.title')}>
-          <RichText k="app.empty.hint" values={{
-            command: <code>flowmon simulate --config config\usine_demo.yaml --sim-config config\usine_demo.simulation.yaml --days 60</code>,
-          }} />
-        </Message>
-      </div>
-    )
-  }
-
   const last = site?.measurements?.last ? Date.parse(site.measurements.last) : null
 
   const filtered = hiddenEntities.size > 0 || !showLosses || (route.name === 'usine' && hiddenResources.size > 0)
-  const screenTitle = route.name === 'usine' ? t('nav.factory') : route.name === 'couches' ? t('nav.layers') : route.name === 'flux' ? t('nav.flows') : route.name === 'couts' ? t('nav.costs') : route.name === 'prix' ? t('nav.prices') : route.name === 'docs' ? t('nav.docs') : t('nav.admin')
+  const screenTitle = route.name === 'usine' ? t('nav.factory') : route.name === 'couches' ? t('nav.layers') : route.name === 'flux' ? t('nav.flows') : route.name === 'alerts' ? t('nav.alerts') : route.name === 'couts' ? t('nav.costs') : route.name === 'prix' ? t('nav.prices') : route.name === 'docs' ? t('nav.docs') : route.name === 'settings' ? t('settings.title') : t('nav.admin')
   // Les filtres de zones et de ressources ne portent pas sur les écrans Administration et Coûts : pas de barre d'outils.
-  const noToolbar = adminRoute || route.name === 'couts' || route.name === 'prix' || route.name === 'docs' || route.name === 'flux'
-  // Fuseau pour les dates de l'administration : celui de l'usine, ou à défaut celui du navigateur.
-  const timezone = site?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone
+  const noToolbar = selfContained || route.name === 'couts' || route.name === 'prix' || route.name === 'docs' || route.name === 'flux' || route.name === 'alerts'
+  // Fuseau pour les dates de l'administration : celui de l'usine (réglable dans les Paramètres, relu après chaque changement), à défaut UTC. Jamais celui du navigateur.
+  const timezone = site?.timezone ?? 'UTC'
 
   return (
     <div className={`app${noToolbar ? ' no-toolbar' : ''}`}>
@@ -148,6 +156,7 @@ function Workspace() {
         <BrandMark size={22} />
         <span className="mbar-title">{screenTitle}</span>
         {adminRoute && <PendingBadge n={pending} />}
+        {!adminRoute && <AlertsBadge />}
       </div>
 
       <div id="app-chrome" className={`chrome${menuOpen ? ' is-open' : ''}`}>
@@ -157,6 +166,7 @@ function Workspace() {
             <a href="#/usine" aria-current={route.name === 'usine' ? 'page' : undefined}>{t('nav.factory')}</a>
             <a href="#/couches" aria-current={route.name === 'couches' ? 'page' : undefined}>{t('nav.layers')}</a>
             <a href="#/flux" aria-current={route.name === 'flux' ? 'page' : undefined}>{t('nav.flows')}</a>
+            <a href="#/alerts" aria-current={route.name === 'alerts' ? 'page' : undefined}>{t('nav.alerts')}<AlertsBadge /></a>
             {costsAllowed && <a href="#/couts" aria-current={route.name === 'couts' ? 'page' : undefined}>{t('nav.costs')}</a>}
             {costsAllowed && <a href="#/prix" aria-current={route.name === 'prix' ? 'page' : undefined}>{t('nav.prices')}</a>}
             <a href="#/docs" aria-current={route.name === 'docs' ? 'page' : undefined}>{t('nav.docs')}</a>
@@ -164,7 +174,7 @@ function Workspace() {
               <a href="#/admin" aria-current={adminRoute ? 'page' : undefined}>{t('nav.admin')}<PendingBadge n={pending} /></a>
             )}
           </nav>
-          <AccountTools lead={<>
+          <AccountTools settings={{ current: route.name === 'settings' }} lead={<>
             {last !== null && site ? <span className="data-status" title={t('app.dataUntilHint')}>{t('app.dataUntil', { when: fmtHourStart(last, site.timezone) })}</span> : null}
             {last !== null && site?.measurements?.simulated ? <span className="sim-pill" title={t('app.simulatedHint')}>{t('app.simulated')}</span> : null}
             {canEdit && !adminRoute && <AddMenu />}
@@ -193,8 +203,11 @@ function Workspace() {
       {menuOpen && <div className="chrome-backdrop" onClick={() => setMenuOpen(false)} aria-hidden="true" />}
 
       <main className="main">
+        {showNoDataBanner(site, route.name) && !(site && site.counts.entities === 0 && project !== null) && <NoDataBanner />}
         {adminRoute ? (
-          <AdminView timezone={timezone} />
+          <AdminShell params={route.params} timezone={timezone} />
+        ) : route.name === 'settings' ? (
+          <SettingsView params={route.params} />
         ) : site && tree && site.counts.entities === 0 && project !== null ? (
           <Message title={t('project.empty.title')}>{t('project.empty.text')}</Message>
         ) : site && tree ? (
@@ -204,6 +217,8 @@ function Workspace() {
             ? <DocsView timezone={timezone} />
             : route.name === 'flux'
             ? <FlowsView params={route.params} navigate={navigate} />
+            : route.name === 'alerts'
+            ? <AlertsView params={route.params} timezone={timezone} />
             : route.name === 'prix'
             ? (costsAllowed
               ? <PricesView site={site} />

@@ -23,6 +23,7 @@ from .config import default_flow_code
 
 CODE_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 _PLAIN_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_\-]*$")
+_TZ_PLAIN_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_+\-/]*$")
 _RESERVED = {"y", "n", "yes", "no", "on", "off", "true", "false", "null"}
 _QUOTED_KEYS = {"name", "description", "note"}      # textes libres : toujours entre guillemets, comme dans le fichier
 MAX_WIDTH = 130
@@ -289,6 +290,8 @@ def _edit_flow(text: str, entity: str, flow: str, usage: str | None = None, maxi
             item["max"] = maximum
         if usage == "transit":
             item.pop("max", None)
+        if item.get("loss") or item.get("usage") != "storage":      # le seuil de stock bas ne vaut que pour l'entrée d'un stock
+            item.pop("low_pct", None)
         return text if item == f else replace_item(text, "flows", index, item)
     raise EditError(f"flux inconnu : {flow}", 404)
 
@@ -297,7 +300,7 @@ def update_flow(text: str, flow: str, fields: dict) -> str:
     """Modifie un flux existant du fichier, désigné par son code (le trajet : de / vers / ressource, ne change jamais).
 
     `fields` ne contient que ce qui change, parmi `usage` (consumption|transit|storage), `max` (nombre > 0, None = retirer), `loss` (bool),
-    `description` (texte ou {en, fr, it} ; None ou vide = retirer). Mêmes règles que le formulaire d'un équipement (`_edit_flow`) :
+    `low_pct` (seuil de stock bas, % de la capacité, 0 < x < 100 ; None = retirer ; réservé à l'usage « stockage »), `description` (texte ou {en, fr, it} ; None ou vide = retirer). Mêmes règles que le formulaire d'un équipement (`_edit_flow`) :
     « consumption » est la valeur par défaut (la clé est retirée) ; une perte n'a ni usage ni maximum ; un flux en transit n'a pas de maximum.
     Les règles sont ici appliquées au résultat final : un usage ou un maximum demandé pour une perte, ou un maximum demandé pour un flux
     en transit, est refusé (EditError 422) au lieu d'être ignoré en silence. Les clés que la page ne gère pas (sources, capteur, mode...)
@@ -336,6 +339,16 @@ def update_flow(text: str, flow: str, fields: dict) -> str:
             item.pop("max", None)
         elif usage == "transit":
             item.pop("max", None)
+        if fields.get("low_pct") is not None and (loss or usage != "storage"):
+            raise EditError("le seuil de stock bas ne vaut que pour un flux d'usage « stockage » (entrée d'un stock)")
+        if "low_pct" in fields:
+            if fields["low_pct"] is None:
+                item.pop("low_pct", None)
+            else:
+                value = fields["low_pct"]
+                item["low_pct"] = int(value) if isinstance(value, float) and value.is_integer() else value
+        if loss or usage != "storage":              # le seuil de stock bas n'a de sens que sur l'entrée d'un stock
+            item.pop("low_pct", None)
         if "description" in fields:
             if fields["description"] in (None, "", {}):
                 item.pop("description", None)
@@ -477,3 +490,75 @@ def set_groups(text: str, order: list[str]) -> str:
     if (load(out).get("groups") or []) != list(order):
         raise EditError("écriture de `groups` incorrecte")
     return out
+
+
+# ----------------------------------------------------------------------------- site (nom, description)
+def _site_keys(text: str):
+    """(nœud `site`, {clé: (nœud clé, nœud valeur)}) ; le bloc `site:` doit être un dictionnaire en style bloc (comme dans tous les fichiers produits ici)."""
+    _, node = _section(text, "site")
+    if not isinstance(node, yaml.MappingNode):
+        raise EditError("section `site` introuvable ou illisible dans le fichier")
+    if node.flow_style:
+        raise EditError("la section `site` est écrite sur une ligne `{ ... }` : réécrivez-la en bloc (une clé par ligne) pour pouvoir la modifier")
+    return node, {k.value: (k, v) for k, v in node.value if isinstance(k, yaml.ScalarNode)}
+
+
+def _line_bounds(text: str, start: int, end: int) -> tuple[int, int]:
+    """Lignes entières de `start` à `end` (saut de ligne final compris)."""
+    first = text.rfind("\n", 0, start) + 1
+    last = text.find("\n", end)
+    return first, len(text) if last < 0 else last + 1
+
+
+def update_site(text: str, fields: dict) -> str:
+    """Change `site.name` (UN texte, 1 à 80 caractères : le nom d'une usine n'est pas traduit, NOTES_N.md §6), `site.description`
+    (texte ; None ou "" = retirer la clé) et / ou `site.timezone` (nom IANA, obligatoire : la clé n'est jamais retirée).
+
+    Seules les clés citées dans `fields` bougent ; les commentaires, l'ordre et les autres clés (horaires, fuseau...) restent tels quels.
+    `name` est toujours écrit comme une chaîne : un ancien dictionnaire {en, fr, it} du fichier est remplacé par ce texte."""
+    if not text.endswith("\n"):
+        text += "\n"
+    unknown = set(fields) - {"name", "description", "timezone"}
+    if unknown:
+        raise EditError(f"champ du site non modifiable : {', '.join(sorted(unknown))}")
+    expected = {}
+    for key in ("name", "description", "timezone"):
+        if key not in fields:
+            continue
+        value = fields[key]
+        if key == "timezone":                                           # nom IANA (la route l'a validé) ; écrit sans guillemets quand c'est possible, comme à la création du projet
+            if not isinstance(value, str) or not value.strip():
+                raise EditError("le fuseau horaire de l'usine est un texte non vide")
+            value = value.strip()
+        elif key == "name":
+            if not isinstance(value, str) or not value.strip():
+                raise EditError("le nom de l'usine est un texte non vide")
+            value = value.strip()
+            if len(value) > 80:
+                raise EditError("le nom de l'usine : 80 caractères au plus")
+        elif not value:
+            value = None
+        expected[key] = value
+        _, keys = _site_keys(text)
+        entry = keys.get(key)
+        if value is None:                                               # retirer la clé (lignes entières de `description`)
+            if entry is not None:
+                first, last = _line_bounds(text, entry[0].start_mark.index, _end(entry[1]))
+                text = text[:first] + text[last:]
+            continue
+        rendered = value if key == "timezone" and _TZ_PLAIN_RE.match(value) and value.lower() not in _RESERVED else _value(key, value)
+        if entry is not None:                                           # remplacer la valeur, ce qui suit sur la ligne (commentaire) reste
+            text = text[:entry[1].start_mark.index] + rendered + text[_end(entry[1]):]
+        else:                                                           # ajouter après `name`, sinon après `code`, sinon en fin de bloc, même indentation
+            anchor = keys.get("name") or keys.get("code")
+            before = anchor[1] if anchor else list(keys.values())[-1][1] if keys else None
+            if before is None:
+                raise EditError("section `site` vide : impossible d'y ajouter une clé")
+            indent = " " * (list(keys.values())[0][0].start_mark.column)
+            _, last = _line_bounds(text, before.start_mark.index, _end(before))
+            text = text[:last] + f"{indent}{key}: {rendered}\n" + text[last:]
+    written = load(text).get("site") or {}
+    for key, value in expected.items():
+        if written.get(key) != value:
+            raise EditError(f"écriture de `site.{key}` incorrecte (relu : {written.get(key)!r})")
+    return text

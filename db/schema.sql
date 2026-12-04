@@ -218,7 +218,7 @@ CREATE TABLE tariff (
     rhythm        TEXT NOT NULL DEFAULT 'fixed' CHECK (rhythm IN ('fixed', 'schedule', 'market', 'period', 'delivery')),
     origin        TEXT NOT NULL DEFAULT 'file' CHECK (origin IN ('file', 'app', 'delivery')),
     status        TEXT NOT NULL DEFAULT 'confirmed' CHECK (status IN ('estimated', 'confirmed')),
-    created_by    INTEGER REFERENCES app_user(id) ON DELETE SET NULL,
+    created_by    INTEGER,                              -- clé étrangère vers app_user ajoutée plus bas (app_user est créé après, dans le bloc GLOBAL)
     updated_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
     CHECK (entity_code IS NULL OR flow_id IS NULL),
     CHECK (valid_to IS NULL OR valid_to > valid_from)
@@ -531,6 +531,14 @@ CREATE TABLE IF NOT EXISTS app_session (
 CREATE INDEX IF NOT EXISTS app_session_user_idx    ON app_session (user_id);
 CREATE INDEX IF NOT EXISTS app_session_expires_idx ON app_session (expires_at);
 
+-- `session_id` : identifiant OPAQUE d'une session, exposé par l'API d'administration (jamais `token_hash`, qui dérive du jeton du cookie).
+-- Les sessions déjà ouvertes en reçoivent un à l'ajout de la colonne (valeur par défaut volatile : une valeur par ligne).
+ALTER TABLE app_session ADD COLUMN IF NOT EXISTS session_id TEXT NOT NULL DEFAULT gen_random_uuid()::text;
+CREATE UNIQUE INDEX IF NOT EXISTS app_session_session_id_key ON app_session (session_id);
+-- IP du visiteur au moment de la connexion et navigateur (tronqué à 200 caractères par l'application) ; NULL pour les sessions antérieures.
+ALTER TABLE app_session ADD COLUMN IF NOT EXISTS ip TEXT;
+ALTER TABLE app_session ADD COLUMN IF NOT EXISTS user_agent TEXT;
+
 -- Projets (usines) : un projet = un schéma PostgreSQL qui contient toutes les tables de configuration et de mesures.
 -- Le projet par défaut (is_default) est le schéma `public` (les tables d'avant les projets). Identique à db/migrations/006_projects.sql.
 CREATE TABLE IF NOT EXISTS project (
@@ -553,7 +561,65 @@ CREATE TABLE IF NOT EXISTS wiki_image (
     created_by   INTEGER     REFERENCES app_user(id) ON DELETE SET NULL,
     created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- Jetons d'ingestion (NOTES_O.md §15.1) : un par collecteur ou usage, au niveau de l'USINE (`project` = code du projet). Le secret (`fmi_` + 32 octets aléatoires en
+-- base64 « URL-safe ») n'est affiché qu'à la création et n'est JAMAIS stocké : seul son SHA-256 l'est (haute entropie : pas de sel). `prefix` (8 premiers caractères)
+-- sert à reconnaître un jeton dans la liste. Un jeton révoqué (`revoked_at`) ne s'efface pas : il reste dans la liste, refusé. Supprimer l'usine supprime ses jetons.
+CREATE TABLE IF NOT EXISTS ingest_token (
+    token_id     INTEGER     GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    project      TEXT        NOT NULL REFERENCES project(code) ON DELETE CASCADE,
+    name         TEXT        NOT NULL CHECK (length(btrim(name)) BETWEEN 1 AND 80),
+    prefix       TEXT        NOT NULL,
+    token_hash   TEXT        NOT NULL UNIQUE,
+    created_by   INTEGER     REFERENCES app_user(id) ON DELETE SET NULL,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_used_at TIMESTAMPTZ,
+    revoked_at   TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS ingest_token_prefix_idx  ON ingest_token (prefix);
+CREATE INDEX IF NOT EXISTS ingest_token_project_idx ON ingest_token (project, created_at DESC);
+-- Qui a fait quoi, quand, sur quelle usine, avec l'ancienne et la nouvelle valeur. Table COMMUNE à tous les projets, en AJOUT SEUL : le déclencheur
+-- ci-dessous refuse UPDATE et DELETE (TRUNCATE reste possible : nettoyage des bases de test). Un superutilisateur PostgreSQL peut le contourner : c'est une
+-- protection contre l'erreur et l'abus applicatif, pas contre un administrateur de base.
+-- `actor_id` et `project_code` n'ont VOLONTAIREMENT pas de clé étrangère : un compte ou un projet supprimé ne doit pas toucher au journal (un
+-- ON DELETE SET NULL serait un UPDATE, refusé par le déclencheur) ; `actor_email` et `actor_name` sont des copies prises au moment de l'action.
+CREATE TABLE IF NOT EXISTS audit_log (
+    audit_id     BIGINT      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    ts           TIMESTAMPTZ NOT NULL DEFAULT now(),
+    actor_id     INTEGER,                                     -- NULL = pas d'auteur (CLI, API sans authentification)
+    actor_email  TEXT,
+    actor_name   TEXT,
+    source       TEXT        NOT NULL DEFAULT 'api' CHECK (source IN ('api', 'cli')),
+    category     TEXT        NOT NULL CHECK (category IN ('auth', 'account', 'config', 'data')),
+    action       TEXT        NOT NULL,                        -- code stable du catalogue (flowmon/audit.py : ACTIONS)
+    project_code TEXT,                                        -- NULL = action commune (comptes)
+    target_type  TEXT,
+    target_code  TEXT,
+    target_label TEXT,
+    details      JSONB       NOT NULL DEFAULT '{}'::jsonb,    -- {"changes": {"champ": [ancien, nouveau]}} + paramètres utiles à la phrase affichée ; jamais de secret
+    ip           TEXT                                         -- NULL pour la CLI
+);
+CREATE INDEX IF NOT EXISTS audit_log_ts_idx       ON audit_log (ts DESC);
+CREATE INDEX IF NOT EXISTS audit_log_category_idx ON audit_log (category, ts DESC);
+CREATE INDEX IF NOT EXISTS audit_log_actor_idx    ON audit_log (actor_id, ts DESC);
+CREATE INDEX IF NOT EXISTS audit_log_project_idx  ON audit_log (project_code, ts DESC);
+
+CREATE OR REPLACE FUNCTION audit_log_append_only() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    RAISE EXCEPTION 'audit_log est en ajout seul : % refusé', TG_OP USING ERRCODE = 'restrict_violation';
+END;
+$$;
+CREATE OR REPLACE TRIGGER audit_log_append_only BEFORE UPDATE OR DELETE ON audit_log
+    FOR EACH ROW EXECUTE FUNCTION audit_log_append_only();
 -- [[GLOBAL:END]]
+
+-- Clé étrangère de tariff.created_by (hors du bloc GLOBAL : elle vise la table commune `app_user`, de `public`, visible depuis chaque schéma de projet).
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'tariff'::regclass AND conname = 'tariff_created_by_fkey') THEN
+        ALTER TABLE tariff ADD CONSTRAINT tariff_created_by_fkey FOREIGN KEY (created_by) REFERENCES app_user(id) ON DELETE SET NULL;
+    END IF;
+END
+$$;
 
 -- Migrations déjà appliquées à CE schéma (utile aux schémas de projet ; le schéma `public` rejoue tout, les scripts étant idempotents).
 CREATE TABLE IF NOT EXISTS schema_migration (
@@ -776,3 +842,197 @@ CREATE TABLE IF NOT EXISTS storage_gauge (
     created_at    TIMESTAMPTZ      NOT NULL DEFAULT now(),
     UNIQUE (entity_code, resource_code, ts)
 );
+
+-- =====================================================================
+-- SECTION 10 — HORAIRES DE L'USINE, ALERTES, NOTIFICATIONS (identique à db/migrations/017_alerts.sql ; voir NOTES_M.md §5)
+-- =====================================================================
+-- Horaires d'ouverture hebdomadaires, en heures LOCALES du site (`site.timezone`), fin exclue. Plusieurs intervalles par jour possibles ;
+-- pas de passage de minuit (un poste de nuit s'écrit en deux intervalles sur deux jours, « 22:00 » -> « 24:00 » puis « 00:00 » -> « 06:00 »).
+-- Aucune ligne = horaires NON déclarés : les règles qui en dépendent sont inactives (jamais « toujours fermé »).
+CREATE TABLE IF NOT EXISTS site_hours (
+    hours_id   INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    weekday    SMALLINT NOT NULL CHECK (weekday BETWEEN 1 AND 7),            -- ISO : 1 = lundi ... 7 = dimanche
+    start_time TIME     NOT NULL,
+    end_time   TIME     NOT NULL,                                           -- '24:00' accepté (fin de journée) ; fin exclue
+    CHECK (start_time < end_time)
+);
+CREATE INDEX IF NOT EXISTS site_hours_weekday_idx ON site_hours (weekday, start_time);
+
+-- Fermetures (`closed` : arrêt planifié, jour férié, congés) et ouvertures exceptionnelles (`open` : le site est ouvert toute la journée). Dates incluses.
+-- `origin` : le fichier d'usine n'écrase jamais ce qui a été enregistré dans l'application (voir `site.schedule_origin`).
+CREATE TABLE IF NOT EXISTS site_closure (
+    closure_id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    date_from  DATE NOT NULL,
+    date_to    DATE NOT NULL,
+    label      TEXT NOT NULL DEFAULT '',
+    kind       TEXT NOT NULL DEFAULT 'closed' CHECK (kind IN ('closed', 'open')),
+    origin     TEXT NOT NULL DEFAULT 'file' CHECK (origin IN ('file', 'app')),
+    CHECK (date_from <= date_to)
+);
+-- `file` : horaires et fermetures viennent du fichier d'usine (rechargés à chaque `load-config`) ; `app` : enregistrés dans l'application, le fichier n'y touche plus.
+ALTER TABLE site ADD COLUMN IF NOT EXISTS schedule_origin TEXT NOT NULL DEFAULT 'file' CHECK (schedule_origin IN ('file', 'app'));
+
+-- Seuil de « stock bas » (en % de la capacité) d'un stock livré, porté par l'entrée d'usage `storage` (YAML : `low_pct`). NULL = seuil par défaut de la règle (15 %).
+ALTER TABLE flow ADD COLUMN IF NOT EXISTS low_level_pct NUMERIC CHECK (low_level_pct > 0 AND low_level_pct < 100);
+
+-- Alertes. Une alerte = un épisode (début, fin) d'une règle sur un flux / un équipement / un stock. Jamais supprimée (historique d'audit).
+--   status      : open -> (acknowledged) -> resolved ; résolue automatiquement quand la règle n'est plus vraie pendant `clear_hours` heures consécutives.
+--   dedupe_key  : `<règle>:<flux>` (ou `<règle>:<stock>:<ressource>`), `event:<id>` pour les alertes qui reprennent un événement de source ; unique TANT QUE l'alerte n'est pas résolue.
+--   started_at  : première heure concernée ; last_seen_at : dernière heure où la condition était vraie ; ended_at : première heure où elle ne l'est plus.
+--   detail      : faits de l'alerte (valeur mesurée, valeur attendue, unité...) ; le message affiché est calculé par l'API (clé de traduction + paramètres), jamais stocké.
+--   ack_*       : acquittement (`ack_name` garde le nom si le compte est supprimé ou si l'authentification est coupée : NULL) ; notified_at : e-mails traités.
+CREATE TABLE IF NOT EXISTS alert (
+    alert_id      INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    rule          TEXT        NOT NULL,
+    severity      TEXT        NOT NULL CHECK (severity IN ('info', 'warning', 'critical')),
+    flow_id       INTEGER     REFERENCES flow(flow_id),
+    entity_code   TEXT        REFERENCES entity(code),
+    resource_code TEXT        REFERENCES resource(code),
+    started_at    TIMESTAMPTZ NOT NULL,
+    last_seen_at  TIMESTAMPTZ NOT NULL,
+    ended_at      TIMESTAMPTZ,
+    status        TEXT        NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'acknowledged', 'resolved')),
+    dedupe_key    TEXT        NOT NULL,
+    detail        JSONB       NOT NULL DEFAULT '{}',
+    ack_user      INTEGER     REFERENCES app_user(id) ON DELETE SET NULL,
+    ack_name      TEXT,
+    ack_at        TIMESTAMPTZ,
+    ack_comment   TEXT,
+    notified_at   TIMESTAMPTZ,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CHECK ((status = 'resolved') = (ended_at IS NOT NULL))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS alert_open_key_idx ON alert (dedupe_key) WHERE status <> 'resolved';
+CREATE INDEX IF NOT EXISTS alert_started_idx ON alert (started_at DESC);
+CREATE INDEX IF NOT EXISTS alert_status_idx  ON alert (status, severity);
+CREATE INDEX IF NOT EXISTS alert_flow_idx    ON alert (flow_id);
+
+-- Réglage des règles : les valeurs par défaut sont dans le code (flowmon/alerts.py) ; une ligne n'existe que si quelqu'un a changé quelque chose
+-- (`params` ne contient que les écarts, `severity` NULL = gravité par défaut de la règle).
+CREATE TABLE IF NOT EXISTS alert_rule (
+    rule       TEXT        PRIMARY KEY,
+    enabled    BOOLEAN     NOT NULL DEFAULT TRUE,
+    severity   TEXT        CHECK (severity IN ('info', 'warning', 'critical')),
+    params     JSONB       NOT NULL DEFAULT '{}',
+    updated_by INTEGER     REFERENCES app_user(id) ON DELETE SET NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Notifications par e-mail : une ligne par (alerte, destinataire) ; `skipped` = pas d'envoi (SMTP non configuré, rejeu d'historique) ; `failed` est retenté.
+CREATE TABLE IF NOT EXISTS alert_notification (
+    alert_id INTEGER     NOT NULL REFERENCES alert(alert_id) ON DELETE CASCADE,
+    user_id  INTEGER     NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
+    sent_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    status   TEXT        NOT NULL CHECK (status IN ('sent', 'failed', 'skipped')),
+    error    TEXT,
+    PRIMARY KEY (alert_id, user_id)
+);
+
+-- Destinataires : chaque utilisateur choisit s'il reçoit les alertes par e-mail et à partir de quelle gravité (table COMMUNE à tous les projets).
+ALTER TABLE public.app_user ADD COLUMN IF NOT EXISTS alert_email BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE public.app_user ADD COLUMN IF NOT EXISTS alert_min_severity TEXT NOT NULL DEFAULT 'warning' CHECK (alert_min_severity IN ('info', 'warning', 'critical'));
+
+-- =====================================================================
+-- SECTION 11 — DESCRIPTION DE L'USINE (identique à db/migrations/018_site_description.sql ; voir NOTES_N.md §2)
+-- =====================================================================
+-- Description libre de l'usine (mini-Markdown, <= 5000 caractères, UNE seule langue comme la description d'un équipement). NULL = aucune.
+-- Clé YAML `site.description` ; modifiable depuis « Paramètres de l'usine » (PATCH /site).
+ALTER TABLE site ADD COLUMN IF NOT EXISTS description TEXT;
+
+-- =====================================================================
+-- SECTION 12 — CORRECTIONS DE VALEURS HORAIRES (identique à db/migrations/021_measurement_correction.sql ; voir NOTES_N.md §7.4)
+-- =====================================================================
+-- Corrections manuelles d'une valeur horaire (NOTES_N.md §7.4). Corriger une heure = écrire `measurement(flux, heure)` avec origin = 'manual',
+-- quality = 0 et source_id NULL (mesure directe : le résolveur de sources ne l'écrase jamais) ; cette table garde la valeur d'origine, le motif
+-- et l'auteur. Jamais supprimée (historique), même si le flux est désactivé.
+--   status : active = la correction en vigueur ; reverted = annulée (état d'origine rétabli) ; superseded = remplacée par une correction plus récente.
+--   original_* : état de la ligne `measurement` AVANT la première correction de l'heure (NULL = l'heure n'avait pas de valeur : trou comblé) ;
+--   une nouvelle correction de la même heure recopie les `original_*` de la précédente (jamais la valeur déjà corrigée).
+CREATE TABLE IF NOT EXISTS measurement_correction (
+    correction_id      INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    flow_id            INTEGER          NOT NULL REFERENCES flow(flow_id),
+    ts                 TIMESTAMPTZ      NOT NULL,                          -- début de l'heure corrigée
+    new_quantity       DOUBLE PRECISION NOT NULL CHECK (new_quantity >= 0),
+    original_quantity  DOUBLE PRECISION,
+    original_quality   SMALLINT,
+    original_origin    TEXT,
+    original_source_id INTEGER,                                            -- sans clé étrangère : la source peut être supprimée plus tard
+    reason             TEXT             NOT NULL CHECK (length(btrim(reason)) BETWEEN 5 AND 500),
+    status             TEXT             NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'reverted', 'superseded')),
+    created_by         INTEGER          REFERENCES app_user(id) ON DELETE SET NULL,
+    created_at         TIMESTAMPTZ      NOT NULL DEFAULT now(),
+    reverted_by        INTEGER          REFERENCES app_user(id) ON DELETE SET NULL,
+    reverted_at        TIMESTAMPTZ
+);
+-- Une seule correction active par flux et par heure.
+CREATE UNIQUE INDEX IF NOT EXISTS measurement_correction_active_idx ON measurement_correction (flow_id, ts) WHERE status = 'active';
+CREATE INDEX IF NOT EXISTS measurement_correction_flow_idx ON measurement_correction (flow_id, ts DESC);
+CREATE INDEX IF NOT EXISTS measurement_correction_created_idx ON measurement_correction (created_at DESC);
+
+-- =====================================================================
+-- SECTION 13 — ORIGINE DES RELEVÉS D'INDEX MANUELS (identique à db/migrations/022_reading_origin.sql ; voir NOTES_O.md §11)
+-- =====================================================================
+-- Origine d'un relevé d'index d'une source manuelle (NOTES_O.md §11) : `manual` = saisi par une personne, `simulated` = écrit par le simulateur de la démo.
+-- Sans cette colonne, la commande `flowmon purge-simulated` ne pourrait pas distinguer les relevés simulés des vrais.
+-- Reprise des lignes existantes : un relevé sans auteur (`created_by` NULL) dans une base qui contient des mesures simulées est considéré comme simulé
+-- (le simulateur n'écrit jamais d'auteur). Seul cas d'erreur possible : le relevé d'une personne dont le compte a été supprimé ; la commande de purge
+-- affiche ses comptes avant de supprimer quoi que ce soit.
+ALTER TABLE flow_source_reading ADD COLUMN IF NOT EXISTS origin TEXT NOT NULL DEFAULT 'manual' CHECK (origin IN ('manual', 'simulated'));
+UPDATE flow_source_reading SET origin = 'simulated'
+ WHERE origin = 'manual' AND created_by IS NULL AND EXISTS (SELECT 1 FROM measurement WHERE origin = 'simulated');
+
+-- =====================================================================
+-- SECTION 14 — VALEUR ESTIMÉE DU JOUR SAISIE PAR L'UTILISATEUR (identique à db/migrations/023_source_day.sql ; voir NOTES_O.md §13.1)
+-- =====================================================================
+-- Quantité estimée PAR JOUR LOCAL, saisie à la main pour une source manuelle `params.entry = 'day'` (NOTES_O.md §13.1). Elle est répartie sur les heures
+-- du jour (changement d'heure compris) dans `flow_source_value` (origin 'manual', qualité 1 : valeur estimée) ; un jour sans ligne ne produit rien (jamais 0).
+--   day    : jour de l'usine (date locale, fuseau du site) ; quantity : total du jour dans l'unité de la ressource (>= 0).
+--   origin : `manual` = saisi par une personne ; `simulated` est réservé (le simulateur n'écrit rien ici, la règle « on n'invente rien » l'interdit).
+CREATE TABLE IF NOT EXISTS flow_source_day (
+    source_id  INTEGER          NOT NULL REFERENCES flow_source(source_id) ON DELETE CASCADE,
+    day        DATE             NOT NULL,
+    quantity   DOUBLE PRECISION NOT NULL CHECK (quantity >= 0),
+    created_by INTEGER          REFERENCES app_user(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ      NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ      NOT NULL DEFAULT now(),
+    origin     TEXT             NOT NULL DEFAULT 'manual' CHECK (origin IN ('manual', 'simulated')),
+    PRIMARY KEY (source_id, day)
+);
+
+-- =====================================================================
+-- SECTION 15 — LECTURES BRUTES DES CAPTEURS RÉELS (identique à db/migrations/024_sensor_reading.sql ; voir NOTES_O.md §15.1)
+-- =====================================================================
+-- Réglages d'un capteur RÉEL qui envoie ses lectures brutes (NOTES_O.md §15.1), appliqués par `flowmon/ingest.py` :
+--   nature          : `index` = compteur cumulatif (la quantité d'une heure = index de fin - index de début) ; `rate` = grandeur par heure (débit, puissance :
+--                     moyenne pondérée dans le temps, valeur maintenue jusqu'à la lecture suivante).
+--   factor          : multiplicateur (> 0) de la valeur de l'heure, pour passer à l'unité de la ressource (ex. 0,001 : Wh -> kWh).
+--   rollover        : valeur à laquelle un compteur d'index revient à zéro (NULL = aucun) ; toute baisse de l'index est alors lue comme un rebouclage.
+--   max_gap_minutes : écart maximal toléré entre une borne d'heure et la lecture qui la porte (index), ou entre deux lectures (rate) ; au-delà, l'heure n'a PAS de valeur.
+-- Les capteurs de niveau des stocks (`entity_code`) ne sont pas concernés : leurs lectures ne passent pas par l'ingestion.
+ALTER TABLE sensor ADD COLUMN IF NOT EXISTS nature TEXT NOT NULL DEFAULT 'index' CONSTRAINT sensor_nature_check CHECK (nature IN ('index', 'rate'));
+ALTER TABLE sensor ADD COLUMN IF NOT EXISTS factor DOUBLE PRECISION NOT NULL DEFAULT 1
+    CONSTRAINT sensor_factor_check CHECK (factor > 0 AND factor < 'Infinity'::float8);
+ALTER TABLE sensor ADD COLUMN IF NOT EXISTS rollover DOUBLE PRECISION
+    CONSTRAINT sensor_rollover_check CHECK (rollover IS NULL OR (rollover > 0 AND rollover < 'Infinity'::float8));
+ALTER TABLE sensor ADD COLUMN IF NOT EXISTS max_gap_minutes INTEGER NOT NULL DEFAULT 15 CONSTRAINT sensor_max_gap_minutes_check CHECK (max_gap_minutes >= 1);
+
+-- Lectures brutes reçues par `POST /ingest/readings`, à la cadence du capteur. `ts` = instant de la lecture (UTC, précision : la seconde ; la fraction de seconde est
+-- ignorée), `value` = valeur envoyée (finie ; jamais négative pour un index), `received_at` = instant de réception (ou de la dernière correction de la valeur).
+-- Une seule valeur par (capteur, instant) : renvoyer la même valeur ne change rien, une autre valeur corrige. Aucune adresse IP n'est conservée.
+-- Les valeurs horaires qui en sont tirées vont dans `flow_source_value` (origin `sensor`, qualité 0), jamais directement dans `measurement`.
+CREATE TABLE IF NOT EXISTS sensor_reading (
+    sensor_id   INTEGER          NOT NULL REFERENCES sensor(sensor_id) ON DELETE CASCADE,
+    ts          TIMESTAMPTZ      NOT NULL,
+    value       DOUBLE PRECISION NOT NULL CHECK (value > '-Infinity'::float8 AND value < 'Infinity'::float8),
+    received_at TIMESTAMPTZ      NOT NULL DEFAULT now(),
+    PRIMARY KEY (sensor_id, ts)
+);
+
+-- Avec TimescaleDB (production), la table devient une hypertable comme `measurement` ; sans l'extension (base de développement ou de test) cette instruction ne fait rien.
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'timescaledb') THEN
+        PERFORM create_hypertable('sensor_reading', 'ts', chunk_time_interval => INTERVAL '1 month', if_not_exists => TRUE);
+    END IF;
+END
+$$;

@@ -17,10 +17,10 @@ from __future__ import annotations
 
 import datetime as dt
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
-from .. import pricing
+from .. import audit, pricing
 from .auth_deps import ApiError, require_permission
 from .i18n import Names, get_names
 from .util import get_conn, get_site, local_iso
@@ -69,6 +69,27 @@ class VersionIn(VersionContent):
     entity: str | None = None
     flow: str | None = None
     is_revenue: bool = False
+
+
+# Journal d'audit (NOTES_N.md §7.2) : champs d'une version de prix et d'une série qui entrent dans `details.changes`.
+VERSION_FIELDS = ("rhythm", "status", "label", "description", "valid_from", "valid_to", "series_code", "series_multiplier", "series_adder", "periods")
+SERIES_FIELDS = ("name", "description")
+MAX_VALUES_SHOWN = 50
+
+
+def _snapshot(conn, tz, version_id: int) -> dict | None:
+    found = pricing._versions(conn, tz, tariff_id=version_id)
+    return found[0] if found else None
+
+
+def _version_details(snap: dict | None, changes: dict) -> dict:
+    scope = snap or {}
+    return {"resource": scope.get("resource"), "entity": scope.get("entity"), "flow": scope.get("flow"), "is_revenue": scope.get("is_revenue"),
+            "changes": changes}
+
+
+def _version_target(version_id: int, snap: dict | None) -> tuple:
+    return ("price_version", str(version_id), (snap or {}).get("label") or (snap or {}).get("resource"))
 
 
 def _site_now(site) -> dt.datetime:
@@ -133,20 +154,45 @@ def curve(resource: str, entity: str | None = None, flow: str | None = None, is_
 
 
 @router.post("/pricing/versions", status_code=201, summary="Ajouter une version de prix à partir d'une date")
-def add_version(body: VersionIn, user=edit, conn=Depends(get_conn), site=Depends(get_site)):
+def add_version(body: VersionIn, request: Request, user=edit, conn=Depends(get_conn), site=Depends(get_site)):
     data = {**body.content(), "resource": body.resource, "entity": body.entity, "flow": body.flow, "is_revenue": body.is_revenue}
-    return {"id": _run(conn, lambda: pricing.create_version(conn, data, site["tz"], user["id"] if user else None))}
+    project = audit.project_code(request, conn)
+
+    def action():
+        version_id = pricing.create_version(conn, data, site["tz"], user["id"] if user else None)
+        snap = _snapshot(conn, site["tz"], version_id)
+        audit.record(conn, user, "config.price_version_add", project=project, target=_version_target(version_id, snap), request=request,
+                     details=_version_details(snap, audit.added(snap, VERSION_FIELDS)))
+        return version_id
+    return {"id": _run(conn, action)}
 
 
 @router.put("/pricing/versions/{version_id}", summary="Corriger une version saisie dans l'application")
-def change_version(version_id: int, body: VersionContent, user=edit, conn=Depends(get_conn), site=Depends(get_site)):
-    _run(conn, lambda: pricing.update_version(conn, version_id, body.content(), site["tz"]))
+def change_version(version_id: int, body: VersionContent, request: Request, user=edit, conn=Depends(get_conn), site=Depends(get_site)):
+    project = audit.project_code(request, conn)
+
+    def action():
+        before = _snapshot(conn, site["tz"], version_id)
+        pricing.update_version(conn, version_id, body.content(), site["tz"])
+        after = _snapshot(conn, site["tz"], version_id)
+        changes = audit.diff(before, after, VERSION_FIELDS)
+        if changes:
+            audit.record(conn, user, "config.price_version_edit", project=project, target=_version_target(version_id, after), request=request,
+                         details=_version_details(after, changes))
+    _run(conn, action)
     return {"id": version_id}
 
 
 @router.delete("/pricing/versions/{version_id}", status_code=204, summary="Supprimer une version saisie dans l'application")
-def remove_version(version_id: int, user=edit, conn=Depends(get_conn)):
-    _run(conn, lambda: pricing.delete_version(conn, version_id))
+def remove_version(version_id: int, request: Request, user=edit, conn=Depends(get_conn), site=Depends(get_site)):
+    project = audit.project_code(request, conn)
+
+    def action():
+        before = _snapshot(conn, site["tz"], version_id)
+        pricing.delete_version(conn, version_id)
+        audit.record(conn, user, "config.price_version_delete", project=project, target=_version_target(version_id, before), request=request,
+                     details=_version_details(before, audit.diff(before, None, VERSION_FIELDS)))
+    _run(conn, action)
 
 
 # --------------------------------------------------------------------------- séries
@@ -182,19 +228,44 @@ def series(conn=Depends(get_conn), site=Depends(get_site), names: Names = Depend
 
 
 @router.post("/pricing/series", status_code=201, summary="Créer une série de prix (les valeurs se saisissent ensuite, ou arrivent d'un connecteur)")
-def add_series(body: SeriesIn, user=edit, conn=Depends(get_conn)):
-    return {"code": _run(conn, lambda: pricing.create_series(conn, body.name, body.resource, body.description))}
+def add_series(body: SeriesIn, request: Request, user=edit, conn=Depends(get_conn)):
+    project = audit.project_code(request, conn)
+
+    def action():
+        code = pricing.create_series(conn, body.name, body.resource, body.description)
+        row = pricing._series(conn, code)
+        audit.record(conn, user, "config.price_series_add", project=project, target=("price_series", code, row["name"]), request=request,
+                     details={"resource": body.resource, "changes": audit.added(row, SERIES_FIELDS)})
+        return code
+    return {"code": _run(conn, action)}
 
 
 @router.put("/pricing/series/{code}", summary="Renommer une série créée dans l'application")
-def change_series(code: str, body: SeriesChange, user=edit, conn=Depends(get_conn)):
-    _run(conn, lambda: pricing.update_series(conn, code, body.name, body.description))
+def change_series(code: str, body: SeriesChange, request: Request, user=edit, conn=Depends(get_conn)):
+    project = audit.project_code(request, conn)
+
+    def action():
+        before = pricing._series(conn, code)
+        pricing.update_series(conn, code, body.name, body.description)
+        after = pricing._series(conn, code)
+        changes = audit.diff(before, after, SERIES_FIELDS)
+        if changes:
+            audit.record(conn, user, "config.price_series_edit", project=project, target=("price_series", code, after["name"]), request=request,
+                         details={"resource": after["resource_code"], "changes": changes})
+    _run(conn, action)
     return {"code": code}
 
 
 @router.delete("/pricing/series/{code}", status_code=204, summary="Supprimer une série créée dans l'application (si aucun prix ne l'utilise)")
-def remove_series(code: str, user=edit, conn=Depends(get_conn)):
-    _run(conn, lambda: pricing.delete_series(conn, code))
+def remove_series(code: str, request: Request, user=edit, conn=Depends(get_conn)):
+    project = audit.project_code(request, conn)
+
+    def action():
+        before = pricing._series(conn, code)
+        pricing.delete_series(conn, code)
+        audit.record(conn, user, "config.price_series_delete", project=project, target=("price_series", code, before["name"]), request=request,
+                     details={"resource": before["resource_code"], "changes": audit.diff(before, None, SERIES_FIELDS)})
+    _run(conn, action)
 
 
 @router.get("/pricing/series/{code}/values", summary="Valeurs d'une série, jour par jour")
@@ -211,6 +282,14 @@ def values(code: str, start: str | None = Query(None, alias="from"), end: str | 
 
 
 @router.put("/pricing/series/{code}/values", summary="Saisir des prix à la main (un prix par jour ou par heure)")
-def put_values(code: str, body: ValuesIn, user=edit, conn=Depends(get_conn), site=Depends(get_site)):
-    n = _run(conn, lambda: pricing.write_series_values(conn, code, body.granularity, [v.model_dump() for v in body.values], site["tz"]))
-    return {"written": n}
+def put_values(code: str, body: ValuesIn, request: Request, user=edit, conn=Depends(get_conn), site=Depends(get_site)):
+    project = audit.project_code(request, conn)
+
+    def action():
+        n = pricing.write_series_values(conn, code, body.granularity, [v.model_dump() for v in body.values], site["tz"])
+        series = pricing._series(conn, code)
+        audit.record(conn, user, "config.price_values_edit", project=project, target=("price_series", code, series["name"]), request=request,
+                     details={"granularity": body.granularity, "count": len(body.values),
+                              "values": [v.model_dump() for v in body.values[:MAX_VALUES_SHOWN]]})
+        return n
+    return {"written": _run(conn, action)}

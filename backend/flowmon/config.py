@@ -8,11 +8,14 @@ from __future__ import annotations
 
 import datetime as dt
 import hashlib
+import math
 import re
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
+
+from .schedule import validate_site_schedule
 
 SUPPORTED_VERSION = 1
 FLOW_USAGES = {"consumption", "transit", "storage"}
@@ -23,6 +26,11 @@ DEFAULT_GROUP_ORDER = ("energy", "utility", "water", "material")     # ordre des
 FLOW_MODES = {"measured", "estimated", "computed"}
 SENSOR_PROTOCOLS = {"simulated", "manual", "modbus", "mqtt", "mbus", "api", "pulse", "other"}
 SENSOR_STATUSES = {"planned", "installed", "simulated", "faulty", "removed"}
+# Réglages d'un capteur réel qui envoie ses lectures (NOTES_O.md §15.1) : mêmes noms dans le YAML, la base et l'API.
+SENSOR_NATURES = ("index", "rate")                 # index cumulatif de compteur (défaut) | grandeur par heure (débit, puissance)
+DEFAULT_SENSOR_NATURE = "index"
+DEFAULT_SENSOR_FACTOR = 1
+DEFAULT_SENSOR_MAX_GAP_MINUTES = 15
 # Sources de valeur d'un flux (lot H, NOTES_H.md)
 SOURCE_KINDS = ("sensor", "estimate", "manual")
 SOURCE_STATUSES = {"planned", "active", "faulty", "retired"}                # statuts d'une source (estimation, manuel) ; pour un capteur : celui du matériel
@@ -39,6 +47,9 @@ COLOR_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
 ICON_RE = re.compile(r"^[a-z0-9-]+$")
 RESOURCE_VALUATIONS = {"tariff"}
 RESERVED_TARIFF_PREFIXES = ("app_", "plein_", "achat_")      # codes des tarifs créés dans l'application ou dérivés des pleins
+SITE_NAME_MAX = 80                   # longueur maximale de `site.name` (un texte unique, NON traduit : NOTES_N.md §6)
+SITE_DESCRIPTION_MAX = 5000          # longueur maximale de `site.description` (mini-Markdown, une seule langue)
+
 # Langues de l'interface. Un `name` (et la `description` d'un flux) est un texte OU un dictionnaire {en:, fr:, it:}.
 I18N_LANGS = ("en", "fr", "it")
 
@@ -78,6 +89,14 @@ def i18n_split(value):
         names = {lang: value[lang].strip() for lang in I18N_LANGS if lang in value}
         return names.get("en") or next(iter(names.values())), names
     return value, None
+
+
+def site_name(value):
+    """Nom d'une usine : un texte unique. Un ancien dictionnaire {en, fr, it} reste accepté (compatibilité) : on garde `en`, à défaut la
+    première langue dans l'ordre en > fr > it. Retourne None si le nom est absent ou vide."""
+    if isinstance(value, dict):
+        value = next((value[lang] for lang in I18N_LANGS if isinstance(value.get(lang), str) and value[lang].strip()), None)
+    return value.strip() if isinstance(value, str) and value.strip() else None
 
 
 def _check_i18n(value, where, label, errors, *, required):
@@ -236,6 +255,34 @@ def stock_resources(cfg: dict, entity: str) -> list[str]:
                    if isinstance(f, dict) and f.get("to") == entity and f.get("usage") == "storage" and f.get("resource")})
 
 
+def _finite_number(value) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def sensor_settings_errors(settings: dict, where: str) -> list[str]:
+    """Erreurs des réglages d'un capteur réel (`nature`, `factor`, `rollover`, `max_gap_minutes`) : MÊMES règles pour le fichier d'usine, l'API des sources
+    et l'interface (NOTES_O.md §15.1). `settings` porte ces clés à plat (entrée d'une source ou capteur d'un flux) ; une clé absente ou `None` = défaut.
+    `nature` : `index` ou `rate` ; `factor` : nombre fini > 0 ; `rollover` : nombre fini > 0, facultatif, seulement pour un index ;
+    `max_gap_minutes` : entier >= 1."""
+    errors: list[str] = []
+    nature = settings.get("nature")
+    if nature is not None and nature not in SENSOR_NATURES:
+        errors.append(f"{where} : `nature` '{nature}' invalide (attendu : {', '.join(SENSOR_NATURES)})")
+    factor = settings.get("factor")
+    if factor is not None and not (_finite_number(factor) and factor > 0):
+        errors.append(f"{where} : `factor` doit être un nombre supérieur à 0")
+    rollover = settings.get("rollover")
+    if rollover is not None:
+        if not (_finite_number(rollover) and rollover > 0):
+            errors.append(f"{where} : `rollover` doit être un nombre supérieur à 0 (valeur à laquelle le compteur revient à zéro)")
+        elif (nature or DEFAULT_SENSOR_NATURE) != "index":
+            errors.append(f"{where} : `rollover` n'a de sens que pour un capteur d'index (`nature: index`)")
+    gap = settings.get("max_gap_minutes")
+    if gap is not None and not (isinstance(gap, int) and not isinstance(gap, bool) and gap >= 1):
+        errors.append(f"{where} : `max_gap_minutes` doit être un entier >= 1 (minutes)")
+    return errors
+
+
 def level_sensor_target(cfg: dict, entity: dict) -> str | None:
     """Ressource suivie par le capteur de niveau d'un équipement (`level_sensor.resource`, sinon l'unique ressource stockée), None si indéterminée."""
     sensor = entity.get("level_sensor")
@@ -325,7 +372,13 @@ def validate(cfg: dict):
     for key in ("code", "name", "timezone"):
         if not site.get(key):
             err(f"site.{key} : valeur manquante")
-    _check_i18n(site.get("name"), "site", "name", errors, required=False)
+    _check_i18n(site.get("name"), "site", "name", errors, required=False)      # un ancien dictionnaire {en, fr, it} reste accepté (voir `site_name`)
+    name = site_name(site.get("name")) if isinstance(site.get("name"), (str, dict)) else None
+    if name is not None and len(name) > SITE_NAME_MAX:
+        err(f"site.name : {SITE_NAME_MAX} caractères au plus ({len(name)} fournis)")
+    _check_text(site.get("description"), "site", "description", errors)
+    if isinstance(site.get("description"), str) and len(site["description"]) > SITE_DESCRIPTION_MAX:
+        err(f"site.description : {SITE_DESCRIPTION_MAX} caractères au plus ({len(site['description'])} fournis)")
     if site.get("timezone"):
         try:
             ZoneInfo(site["timezone"])
@@ -334,6 +387,7 @@ def validate(cfg: dict):
     interval = site["sampling_interval_minutes"]
     if not isinstance(interval, int) or isinstance(interval, bool) or interval <= 0:
         err("site.sampling_interval_minutes : entier positif attendu")
+    errors.extend(f"site : {message}" for message in validate_site_schedule(site))        # `hours` et `closures` (NOTES_M.md §5.1)
 
     # --- groupes de ressources (ordre d'affichage)
     if not all(isinstance(g, str) for g in cfg["groups"]) or any(g not in RESOURCE_CATEGORIES for g in cfg["groups"]):
@@ -429,6 +483,11 @@ def validate(cfg: dict):
                 err(f"flux '{code}' : `max` doit être un nombre positif (consommation maximale par heure, ou capacité du stock)")
             elif f.get("usage") == "transit":
                 err(f"flux '{code}' : `max` n'a pas de sens pour un flux en transit")
+        if f.get("low_pct") is not None:
+            if not _is_number(f["low_pct"]) or not 0 < f["low_pct"] < 100:
+                err(f"flux '{code}' : `low_pct` doit être un nombre entre 0 et 100 exclus (seuil de stock bas, en % de la capacité)")
+            elif f.get("usage") != "storage" or f.get("loss"):
+                err(f"flux '{code}' : `low_pct` n'a de sens que pour un flux d'usage `storage` (entrée d'un stock)")
         if f.get("mode") not in FLOW_MODES:
             err(f"flux '{code}' : mode '{f.get('mode')}' invalide (attendu : {', '.join(sorted(FLOW_MODES))})")
         sensor = f.get("sensor")
@@ -445,6 +504,10 @@ def validate(cfg: dict):
                     err(f"capteur '{sensor['code']}' : statut '{sensor.get('status')}' invalide")
                 if "connection" in sensor and not isinstance(sensor["connection"], dict):
                     err(f"capteur '{sensor['code']}' : `connection` doit être un dictionnaire")
+                errors.extend(sensor_settings_errors(sensor, f"capteur '{sensor['code']}'"))
+        for s in (f.get("sources") if isinstance(f.get("sources"), list) else []):          # réglages de réception des capteurs déclarés comme source (NOTES_O.md §15.1)
+            if isinstance(s, dict) and s.get("kind") == "sensor":
+                errors.extend(sensor_settings_errors(s, f"flux '{code}', source '{s.get('code')}'"))
     from .sources import value_sources_config_errors      # import tardif : sources.py importe ce module
     errors.extend(value_sources_config_errors(cfg))
     errors.extend(level_sensor_config_errors(cfg, sensor_codes))

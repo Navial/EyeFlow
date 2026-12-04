@@ -28,6 +28,8 @@ _U = ", ".join(f"u.{c.strip()}" for c in USER_COLUMNS.split(","))
 _EMAIL_RE = re.compile(r"^[^@\s]{1,64}@[^@\s.]+(\.[^@\s.]+)+$")
 MAX_EMAIL_LENGTH = 254
 MAX_NAME_LENGTH = 100
+MAX_USER_AGENT_LENGTH = 200         # `app_session.user_agent` est tronqué (un navigateur peut envoyer un texte très long)
+MAX_IP_LENGTH = 64                  # largement assez pour une adresse IPv6 (45 caractères au plus)
 
 
 class AccountError(Exception):
@@ -41,6 +43,8 @@ class EmailTaken(AccountError): ...
 class UserNotFound(AccountError): ...
 class LastAdmin(AccountError): ...
 class InvalidState(AccountError): ...      # ex. approuver un compte qui n'est pas en attente
+class SelfDelete(AccountError): ...        # un administrateur ne supprime pas son propre compte
+class SessionNotFound(AccountError): ...   # session inconnue, ou qui n'appartient pas à ce compte
 
 
 # ----------------------------------------------------------------------------- validation
@@ -162,6 +166,13 @@ def reset_password(conn, user_id: int) -> str:
 # ----------------------------------------------------------------------------- actions d'administration
 def approve_user(conn, user_id: int, approver_id: int | None) -> dict:
     """pending -> active. Déjà actif : sans effet (deux admins qui valident en même temps). Désactivé : refusé."""
+    return approve_user_changed(conn, user_id, approver_id)[0]
+
+
+def approve_user_changed(conn, user_id: int, approver_id: int | None) -> tuple[dict, bool]:
+    """Comme `approve_user`, et dit si le compte vient VRAIMENT de passer en attente -> actif (pour le journal d'audit :
+    deux validations simultanées ne produisent qu'une entrée)."""
+    changed = False
     with conn.transaction(), _rows(conn) as cur:
         row = cur.execute("SELECT status FROM app_user WHERE id = %s FOR UPDATE", (user_id,)).fetchone()
         if row is None:
@@ -171,18 +182,20 @@ def approve_user(conn, user_id: int, approver_id: int | None) -> dict:
         if row["status"] == "pending":
             cur.execute("UPDATE app_user SET status = 'active', approved_at = now(), approved_by = %s WHERE id = %s",
                         (approver_id, user_id))
-    return get_user(conn, user_id)
+            changed = True
+    return get_user(conn, user_id), changed
 
 
-def reject_user(conn, user_id: int) -> None:
-    """Supprime un compte en attente (jamais un compte déjà validé : on le désactive à la place)."""
+def reject_user(conn, user_id: int) -> dict:
+    """Supprime un compte en attente (jamais un compte déjà validé : on le désactive à la place). Retourne le compte supprimé."""
     with conn.transaction(), _rows(conn) as cur:
-        row = cur.execute("SELECT status FROM app_user WHERE id = %s FOR UPDATE", (user_id,)).fetchone()
+        row = cur.execute(f"SELECT {USER_COLUMNS} FROM app_user WHERE id = %s FOR UPDATE", (user_id,)).fetchone()
         if row is None:
             raise UserNotFound("User not found")
         if row["status"] != "pending":
             raise InvalidState("Only a pending account can be rejected; disable an active account instead")
         cur.execute("DELETE FROM app_user WHERE id = %s", (user_id,))
+    return row
 
 
 def update_user(conn, user_id: int, changes: dict[str, Any], actor_id: int | None) -> dict:
@@ -216,13 +229,117 @@ def update_user(conn, user_id: int, changes: dict[str, Any], actor_id: int | Non
     return get_user(conn, user_id)
 
 
+# ----------------------------------------------------------------------------- création, édition et suppression par un admin
+def create_account(conn, *, email: str, display_name: str, role: str, language: str | None = None,
+                   approver_id: int | None = None) -> tuple[dict, str]:
+    """Compte créé par un administrateur : ACTIF, avec un mot de passe temporaire (retourné UNE fois) à changer à la première
+    connexion. Le nom est obligatoire (pas de valeur de repli, comme à l'inscription)."""
+    name = normalize_name(display_name)
+    temporary = generate_temporary_password()
+    user = create_user(conn, email=email, password=temporary, display_name=name, role=role, status="active",
+                       language=language, must_change_password=True, approved_by=approver_id)
+    return user, temporary
+
+
+def edit_fields(conn, user_id: int, *, display_name: str | None = None, email: str | None = None,
+                keep_token_hash: str | None = None) -> tuple[dict, dict[str, list]]:
+    """Modifie le nom d'affichage et/ou l'e-mail (même validation que l'inscription). Retourne (compte, {champ: [ancien, nouveau]})
+    avec les seuls champs qui changent VRAIMENT. Changer l'e-mail coupe les sessions du compte (l'ancien identifiant ne doit plus
+    servir), sauf `keep_token_hash` (la session de l'administrateur qui modifie SON propre compte).
+    Lève `InvalidName`, `InvalidEmail`, `EmailTaken`, `UserNotFound`."""
+    new_name = None if display_name is None else normalize_name(display_name)
+    new_email = None if email is None else normalize_email(email)
+    changes: dict[str, list] = {}
+    with conn.transaction():
+        with _rows(conn) as cur:
+            # Même ordre de verrous que `update_user` (admins actifs par id, PUIS le compte) : sinon deux modifications simultanées
+            # peuvent se bloquer mutuellement (interblocage).
+            cur.execute("SELECT id FROM app_user WHERE role = 'admin' AND status = 'active' ORDER BY id FOR UPDATE")
+            before = cur.execute(f"SELECT {USER_COLUMNS} FROM app_user WHERE id = %s FOR UPDATE", (user_id,)).fetchone()
+            if before is None:
+                raise UserNotFound("User not found")
+            if new_name is not None and new_name != before["display_name"]:
+                changes["display_name"] = [before["display_name"], new_name]
+            if new_email is not None and new_email != before["email"]:
+                changes["email"] = [before["email"], new_email]
+            if changes:
+                try:
+                    cur.execute("UPDATE app_user SET display_name = %s, email = %s WHERE id = %s",
+                                (new_name if "display_name" in changes else before["display_name"],
+                                 new_email if "email" in changes else before["email"], user_id))
+                except psycopg.errors.UniqueViolation:
+                    raise EmailTaken("An account with this email already exists") from None
+        if "email" in changes:
+            delete_user_sessions(conn, user_id, except_token_hash=keep_token_hash)
+    return get_user(conn, user_id), changes
+
+
+def apply_account_changes(conn, user_id: int, changes: dict[str, Any], actor_id: int | None,
+                          keep_token_hash: str | None = None) -> tuple[dict, list[tuple[str, dict]]]:
+    """PATCH d'un compte : nom, e-mail, rôle, statut, en UNE transaction. Retourne (compte, événements d'audit) où chaque
+    événement est (code d'action, details) : UN par changement, dans l'ordre `account.edit`, `account.role_change`, puis
+    `account.disable` / `account.enable` / `account.approve` (statut). Rien n'est écrit si l'un des changements est refusé.
+    """
+    role, status = changes.get("role"), changes.get("status")
+    if role is not None:
+        check_role(role)
+    if status is not None and status not in ("active", "disabled"):
+        raise ValueError("statut invalide")
+    events: list[tuple[str, dict]] = []
+    with conn.transaction():
+        before = get_user(conn, user_id)
+        if before is None:
+            raise UserNotFound("User not found")
+        after, edits = before, {}
+        if "display_name" in changes or "email" in changes:
+            after, edits = edit_fields(conn, user_id, display_name=changes.get("display_name"), email=changes.get("email"),
+                                       keep_token_hash=keep_token_hash if actor_id == user_id else None)
+        if edits:
+            events.append(("account.edit", {"changes": edits}))
+        if (role is not None and role != before["role"]) or (status is not None and status != before["status"]):
+            after = update_user(conn, user_id, {"role": role, "status": status}, actor_id)
+            if after["role"] != before["role"]:
+                events.append(("account.role_change", {"changes": {"role": [before["role"], after["role"]]}}))
+            if after["status"] != before["status"]:
+                action = ("account.disable" if after["status"] == "disabled"
+                          else "account.enable" if before["status"] == "disabled" else "account.approve")
+                events.append((action, {"changes": {"status": [before["status"], after["status"]]}}))
+    return after, events
+
+
+def check_deletable(conn, user_id: int, actor_id: int | None) -> dict:
+    """Verrouille le compte et vérifie qu'on peut le supprimer : il existe (`UserNotFound`), ce n'est pas l'appelant
+    (`SelfDelete`) et il est désactivé (`InvalidState`). À appeler dans la même transaction que `delete_user`."""
+    with _rows(conn) as cur:
+        user = cur.execute(f"SELECT {USER_COLUMNS} FROM app_user WHERE id = %s FOR UPDATE", (user_id,)).fetchone()
+    if user is None:
+        raise UserNotFound("User not found")
+    if actor_id is not None and user_id == actor_id:
+        raise SelfDelete("You cannot delete your own account")
+    if user["status"] != "disabled":
+        raise InvalidState("Only a disabled account can be deleted; disable it first")
+    return user
+
+
+def delete_user(conn, user_id: int, actor_id: int | None) -> dict:
+    """Supprime un compte DÉSACTIVÉ (jamais soi-même). Les sessions partent en cascade ; `created_by`, `priced_by`, `ack_user`...
+    passent à NULL (clés étrangères `ON DELETE SET NULL`) : l'historique reste, sans nom. Retourne le compte supprimé."""
+    with conn.transaction():
+        user = check_deletable(conn, user_id, actor_id)
+        conn.execute("DELETE FROM app_user WHERE id = %s", (user_id,))
+    return user
+
+
 # ----------------------------------------------------------------------------- sessions
-def create_session(conn, user_id: int, hours: int) -> str:
-    """Ouvre une session et retourne le JETON (valeur du cookie). En base : son hachage seulement."""
+def create_session(conn, user_id: int, hours: int, *, ip: str | None = None, user_agent: str | None = None) -> str:
+    """Ouvre une session et retourne le JETON (valeur du cookie). En base : son hachage seulement, plus un identifiant opaque
+    (`session_id`, généré par la base), l'IP et le navigateur (tronqué à 200 caractères) affichés aux administrateurs."""
     token = new_token()
+    ua = user_agent.replace("\x00", "")[:MAX_USER_AGENT_LENGTH] if user_agent else None
     conn.execute(
-        "INSERT INTO app_session (token_hash, user_id, expires_at) VALUES (%s, %s, now() + make_interval(hours => %s))",
-        (hash_token(token), user_id, hours))
+        """INSERT INTO app_session (token_hash, user_id, expires_at, ip, user_agent)
+           VALUES (%s, %s, now() + make_interval(hours => %s), %s, %s)""",
+        (hash_token(token), user_id, hours, ip[:MAX_IP_LENGTH] if ip else None, ua or None))
     return token
 
 
@@ -248,9 +365,38 @@ def delete_session(conn, token_hash: str) -> None:
     conn.execute("DELETE FROM app_session WHERE token_hash = %s", (token_hash,))
 
 
-def delete_user_sessions(conn, user_id: int, except_token_hash: str | None = None) -> None:
-    conn.execute("DELETE FROM app_session WHERE user_id = %s AND (%s::text IS NULL OR token_hash <> %s::text)",
-                 (user_id, except_token_hash, except_token_hash))
+def delete_user_sessions(conn, user_id: int, except_token_hash: str | None = None) -> int:
+    """Supprime les sessions d'un compte (sauf `except_token_hash`). Retourne le nombre de sessions supprimées."""
+    with conn.cursor() as cur:
+        cur.execute("DELETE FROM app_session WHERE user_id = %s AND (%s::text IS NULL OR token_hash <> %s::text)",
+                    (user_id, except_token_hash, except_token_hash))
+        return cur.rowcount
+
+
+def list_sessions(conn, user_id: int, current_token_hash: str | None = None) -> list[dict]:
+    """Sessions NON expirées d'un compte, la plus récemment active d'abord. `id` = `session_id` (opaque). `current` : c'est la
+    session de l'appelant (`current_token_hash`, comparé en SQL : le hachage ne sort jamais de la base). Lève `UserNotFound`."""
+    if get_user(conn, user_id) is None:
+        raise UserNotFound("User not found")
+    with _rows(conn) as cur:
+        return cur.execute(
+            """SELECT session_id AS id, created_at, last_seen_at, expires_at, ip, user_agent,
+                      coalesce(token_hash = %s::text, FALSE) AS current
+               FROM app_session WHERE user_id = %s AND expires_at > now()
+               ORDER BY last_seen_at DESC, created_at DESC, session_id""", (current_token_hash, user_id)).fetchall()
+
+
+def revoke_session(conn, user_id: int, session_id: str) -> dict:
+    """Supprime UNE session du compte (par son identifiant opaque) : la personne est déconnectée. Retourne {"id", "ip", "user_agent"}.
+    Lève `UserNotFound` / `SessionNotFound` (aussi quand la session existe mais appartient à un autre compte)."""
+    if get_user(conn, user_id) is None:
+        raise UserNotFound("User not found")
+    with _rows(conn) as cur:
+        row = cur.execute("DELETE FROM app_session WHERE user_id = %s AND session_id = %s RETURNING session_id AS id, ip, user_agent",
+                          (user_id, session_id)).fetchone()
+    if row is None:
+        raise SessionNotFound("Session not found")
+    return row
 
 
 def purge_expired_sessions(conn) -> int:

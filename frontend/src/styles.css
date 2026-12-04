@@ -96,6 +96,11 @@ code { font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace; font-siz
 .app { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr); height: 100dvh; }
 .app > .fullmsg { grid-row: 2 / 4; }
 .main { position: relative; min-height: 0; overflow: hidden; }
+/* Bandeau « aucune mesure » : une ligne discrète au-dessus de l'écran ; l'écran prend le reste de la hauteur. */
+.nodata-banner { display: flex; align-items: center; gap: 8px; padding: 6px 16px; background: var(--accent-soft); color: var(--ink-2); border-bottom: 1px solid var(--line); font-size: 13px; flex: none; }
+.nodata-banner svg { flex: none; color: var(--accent); }
+.main:has(> .nodata-banner) { display: flex; flex-direction: column; }
+.main:has(> .nodata-banner) > :not(.nodata-banner):not(.busy) { flex: 1 1 0; min-height: 0; position: relative; }
 
 /* ------------------------------------------------------------------ barre du haut */
 .topbar {
@@ -107,20 +112,47 @@ code { font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace; font-siz
 .brand p { font-size: 12px; color: var(--muted); }
 .tabs { display: flex; gap: 4px; align-self: stretch; margin-left: 6px; }
 .tabs a {
-  display: flex; align-items: center; padding: 0 14px; color: var(--ink-2); text-decoration: none; font-weight: 500;
+  display: flex; align-items: center; padding: 0 11px; color: var(--ink-2); text-decoration: none; font-weight: 500;
   border-bottom: 3px solid transparent; margin-bottom: -9px; padding-bottom: 0; min-height: 40px;
 }
 .tabs a:hover { color: var(--ink); }
 .tabs a[aria-current='page'] { color: var(--accent); border-bottom-color: var(--accent); }
 .top-right { margin-left: auto; display: flex; align-items: center; gap: 12px; }
 .data-status { font-size: 12.5px; color: var(--muted); }
+/* Écrans moyens (portable 1280 px, fenêtre 1100 px) : sept à huit onglets + état des données + pastille « simulé » + Ajouter + engrenage + thème + compte tiennent sur UNE ligne,
+   dans les trois langues (le français et l'italien sont plus longs). Ce qui peut se réduire se réduit, dans cet ordre : le nom de l'usine (points de suspension), l'état des données
+   (points de suspension, le texte complet est dans l'infobulle), puis le nom du compte (l'avatar reste, le nom est dans son libellé). Les onglets, eux, ne passent jamais à la ligne.
+   Contrôle : `scrollWidth` de `.topbar` ne doit pas dépasser sa `clientWidth`. */
+.brand > div { min-width: 0; }
+.tabs { flex: none; }
+.tabs a { white-space: nowrap; }
+.top-right { flex: 0 1 auto; min-width: 0; }
+.data-status { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sim-pill { flex: none; }
+.top-right > * { flex: none; }
+.top-right > .data-status { flex: 0 1 auto; }
+@media (max-width: 1560px) and (min-width: 761px) { .brand p { display: none; } }
+@media (max-width: 1400px) and (min-width: 761px) {
+  .topbar { gap: 12px; padding: 8px 12px; }
+  .tabs { margin-left: 0; gap: 0; }
+  .tabs a { padding: 0 9px; }
+  .brand p { display: none; }
+  .top-right { gap: 8px; }
+}
+@media (max-width: 1200px) and (min-width: 761px) {
+  .topbar { gap: 8px; }
+  .tabs a { padding: 0 6px; }
+  .brand h1 { font-size: 16px; }
+  .data-status { font-size: 11.5px; }
+  .user-trigger-name { display: none; }
+}
 
 /* ------------------------------------------------------------------ boutons et champs */
 .btn, .icon-btn, select, input[type='date'], input[type='search'] {
   font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--line-strong); border-radius: 8px;
 }
 .btn { height: 34px; padding: 0 12px; display: inline-flex; align-items: center; gap: 8px; cursor: pointer; text-decoration: none; white-space: nowrap; }
-.btn:hover, .icon-btn:hover:not(:disabled) { background: var(--accent-soft); }
+.btn:hover:not(:disabled), .icon-btn:hover:not(:disabled) { background: var(--accent-soft); }
 .btn-primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); margin-top: 14px; }
 .btn-primary:hover { background: var(--accent); filter: brightness(1.08); }
 .icon-btn { width: 34px; height: 34px; padding: 0; display: inline-grid; place-items: center; cursor: pointer; color: var(--ink-2); }

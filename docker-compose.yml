@@ -1,4 +1,5 @@
-# Base de données du projet : PostgreSQL 16 + TimescaleDB.
+# Base de données du projet : PostgreSQL 16 + TimescaleDB. (L'API tourne hors Docker en développement : la simulation en continu y est éteinte par défaut,
+# on la lance avec `flowmon serve --simulate` ou la variable FLOWMON_SIMULATION=on ; le compose de production la règle par SIMULATION dans le .env.)
 #   docker compose up -d      démarre la base (le schéma est appliqué au 1er démarrage)
 #   docker compose down       arrête (les données sont conservées)
 #   docker compose down -v    arrête ET efface les données (le schéma sera réappliqué)

@@ -26,8 +26,14 @@ courante comme `now` : le résolveur respecte ainsi le délai de grâce (un capt
 source suivante prend le relais et un événement s'ouvre). Chaque passe reprend aussi les dernières heures encore en attente.
 Seuls les flux `computed` (pertes, livraisons) sont écrits directement dans `measurement` ; un flux `measured` sans source n'a aucune valeur.
 
+Parties facultatives (NOTES_O.md §11.1) : `values` (les capteurs simulés, leurs relevés manuels, scénarios, incidents, trous de données) est la simulation
+elle-même ; `computed` (flux de mode `computed` : pertes, rendement), `stocks` (niveaux, pleins, livraisons et jauges simulés, opérateur) et `prices`
+(série de prix du marché) se désactivent par `FLOWMON_SIMULATION_PARTS` / `--simulate-parts` (voir `parse_simulation_parts`). Une partie désactivée
+n'écrit AUCUNE ligne : ce qui n'a plus de valeur reste absent (jamais 0). Toute ligne écrite porte `origin = 'simulated'` (8 tables, dont les relevés d'index).
+
 Plus tard, avec de vrais capteurs : les mesures porteront `origin = 'sensor'` à côté des `'simulated'` ; ce
-module ne regarde et n'écrit que `origin = 'simulated'` et s'arrête avec le simulateur (FLOWMON_LIVE=off).
+module ne regarde et n'écrit que `origin = 'simulated'` et s'arrête avec le simulateur (qui est ÉTEINT PAR DÉFAUT : voir
+`simulation_requested`, NOTES_O.md §9.2).
 """
 from __future__ import annotations
 
@@ -45,6 +51,7 @@ from zoneinfo import ZoneInfo
 import psycopg
 import yaml
 
+from . import alerts
 from .config import ConfigError, read_config
 from .simulator import (HOUR, UTC, SimulationError, _floor_hour, _hours, apply_data_gaps, drift_checkpoints, generate, generate_prices, generate_sensor_values,
                         load_sim_config, refresh_daily_aggregate, split_series, validate_scenarios, write_manual_readings,
@@ -65,7 +72,21 @@ RETRY_MIN, RETRY_MAX = 30.0, 300.0                       # secondes entre deux t
 STANDBY_RETRY = 15.0                                     # secondes entre deux demandes de verrou quand un autre processus écrit
 WAIT_SLICE = 1.0                                         # on attend par tranches d'1 s : Ctrl+C reste réactif sous Windows
 LOCK_KEY = 0x666C6F776C697665                            # « flowlive » : verrou consultatif propre à la base (= à l'usine)
-FALSE_WORDS = {"off", "0", "false", "no", "non", "disabled", "desactive"}
+TRUE_WORDS = ("on", "1", "true", "yes", "oui")           # FLOWMON_SIMULATION : lancer la simulation
+FALSE_WORDS = ("off", "0", "false", "no", "non")         # FLOWMON_SIMULATION : ne pas la lancer (valeur par défaut)
+SIMULATION_VAR = "FLOWMON_SIMULATION"
+REMOVED_LIVE_VAR = "FLOWMON_LIVE"                        # supprimée : sa seule présence est une erreur (jamais ignorée en silence)
+SIMULATION_PARTS_VAR = "FLOWMON_SIMULATION_PARTS"
+OPTIONAL_PARTS = ("computed", "stocks", "prices")         # parties facultatives de la simulation (`values` = la simulation elle-même, jamais facultative)
+ALL_PARTS = frozenset(OPTIONAL_PARTS)
+NO_PARTS_WORD = "none"
+PARTS_IGNORED_MESSAGE = f" {SIMULATION_PARTS_VAR} est renseignée mais sans effet tant que la simulation est éteinte."
+SIMULATION_OFF_MESSAGE = ("Simulation éteinte (par défaut) : l'API ne reçoit pas de données simulées. "
+                          "Pour la lancer : --simulate ou FLOWMON_SIMULATION=on.")
+
+
+class SimulationSettingError(ValueError):
+    """Réglage de lancement de la simulation illisible ou supprimé (FLOWMON_SIMULATION inconnue, FLOWMON_LIVE, --no-live) : le démarrage échoue."""
 
 
 class LiveUnavailable(Exception):
@@ -143,7 +164,7 @@ def live_status(last_ts: dt.datetime | None, now: dt.datetime, tz: ZoneInfo, *, 
                 margin: dt.timedelta = DEFAULT_MARGIN) -> dict:
     """Bloc `live` de `GET /api/v1/site`.
 
-    * enabled : le simulateur est actif sur ce serveur (pas coupé par --no-live / FLOWMON_LIVE=off) ;
+    * enabled : le simulateur est actif sur ce serveur (lancé par --simulate / FLOWMON_SIMULATION=on ; éteint par défaut) ;
     * mode : « simulated » (plus tard « sensor » quand de vrais capteurs alimenteront la base) ;
     * last_generated_hour : début de la dernière heure simulée en base (ISO, heure locale de l'usine), ou null ;
     * next_hour_at : prochaine échéance à laquelle une nouvelle heure sera écrite (heure pleine + marge, ISO local),
@@ -173,10 +194,69 @@ def format_hour(ts: dt.datetime, tz: ZoneInfo) -> str:
     return text
 
 
-def live_disabled_by_env(env=None) -> bool:
-    """FLOWMON_LIVE=off (ou 0, false, no, non) coupe le simulateur en continu."""
+def simulation_requested(env=None, flag: bool = False) -> bool:
+    """La simulation en continu est-elle demandée ? ÉTEINTE PAR DÉFAUT (NOTES_O.md §9.2).
+
+    * `FLOWMON_SIMULATION` : absente ou vide = non ; `on`, `1`, `true`, `yes`, `oui` = oui ; `off`, `0`, `false`, `no`, `non` = non
+      (casse et espaces ignorés) ; toute autre valeur lève `SimulationSettingError` (jamais d'interprétation silencieuse).
+    * `flag` : l'option `--simulate` de `flowmon serve` ; elle l'emporte sur la variable (qui doit tout de même être lisible).
+    * `FLOWMON_LIVE` (ancienne variable) : si elle est présente, quelle que soit sa valeur, `SimulationSettingError` : un ancien
+      réglage ne doit pas être ignoré en silence.
+    """
     env = os.environ if env is None else env
-    return str(env.get("FLOWMON_LIVE", "")).strip().lower() in FALSE_WORDS
+    if REMOVED_LIVE_VAR in env:
+        raise SimulationSettingError(
+            f"la variable {REMOVED_LIVE_VAR} n'existe plus : la simulation est éteinte par défaut. Pour la lancer, utiliser "
+            f"{SIMULATION_VAR}=on (ou flowmon serve --simulate) ; retirer {REMOVED_LIVE_VAR} de l'environnement ou du fichier .env.")
+    raw = str(env.get(SIMULATION_VAR, "")).strip().lower()
+    if raw and raw not in TRUE_WORDS and raw not in FALSE_WORDS:
+        raise SimulationSettingError(
+            f"{SIMULATION_VAR}={env.get(SIMULATION_VAR)!r} n'est pas reconnue : valeurs acceptées {', '.join(TRUE_WORDS)} (lancer la simulation) "
+            f"ou {', '.join(FALSE_WORDS)} (l'éteindre, valeur par défaut).")
+    return bool(flag) or raw in TRUE_WORDS
+
+
+def parse_simulation_parts(raw) -> frozenset[str]:
+    """Parties FACULTATIVES de la simulation à écrire, d'après `FLOWMON_SIMULATION_PARTS` / `--simulate-parts` (NOTES_O.md §11.1).
+
+    Liste séparée par des virgules, casse et espaces ignorés : `computed` (flux calculés), `stocks` (niveaux, pleins, livraisons, jauges),
+    `prices` (prix du marché). Absent ou vide = toutes ; `none` (seul) = aucune. Tout autre nom, y compris `values` (la simulation elle-même,
+    jamais facultative) ou `none` mêlé à d'autres noms, lève `SimulationSettingError` (jamais ignoré en silence).
+    """
+    text = "" if raw is None else str(raw).strip()
+    if not text:
+        return ALL_PARTS
+    names = [name.strip().lower() for name in text.split(",")]
+    names = [name for name in names if name]
+    if names == [NO_PARTS_WORD]:
+        return frozenset()
+    bad = [name for name in names if name not in ALL_PARTS]
+    if NO_PARTS_WORD in names and len(names) > 1:
+        raise SimulationSettingError(f"{NO_PARTS_WORD!r} (aucune partie facultative) ne se combine pas avec d'autres noms : {text!r}.")
+    if bad or not names:
+        extra = " `values` est la simulation elle-même : elle n'est jamais facultative." if "values" in bad else ""
+        raise SimulationSettingError(
+            f"partie(s) de simulation inconnue(s) : {', '.join(repr(b) for b in bad) or repr(text)} ; parties facultatives acceptées : "
+            f"{', '.join(OPTIONAL_PARTS)} (liste séparée par des virgules ; {NO_PARTS_WORD!r} = aucune ; vide = toutes).{extra}")
+    return frozenset(names)
+
+
+def simulation_parts(env=None, option=None) -> frozenset[str]:
+    """Parties facultatives actives : l'option `--simulate-parts` (si donnée) l'emporte sur `FLOWMON_SIMULATION_PARTS`. Voir `parse_simulation_parts`."""
+    env = os.environ if env is None else env
+    return parse_simulation_parts(option if option is not None else env.get(SIMULATION_PARTS_VAR))
+
+
+def parts_requested(env=None, option=None) -> bool:
+    """Une liste de parties est-elle renseignée (option ou variable non vide) ? Sert à dire qu'elle est sans effet quand la simulation est éteinte."""
+    env = os.environ if env is None else env
+    return bool(str(option if option is not None else env.get(SIMULATION_PARTS_VAR, "")).strip())
+
+
+def describe_parts(parts: frozenset[str]) -> str:
+    """Texte du message de démarrage : « values + computed, stocks, prices » (les parties facultatives actives, dans l'ordre fixe)."""
+    active = [name for name in OPTIONAL_PARTS if name in parts]
+    return "values" + (" + " + ", ".join(active) if active else " seulement")
 
 
 def default_config_paths() -> tuple[Path, Path]:
@@ -222,6 +302,7 @@ class LiveSettings:
     standby_retry: float = STANDBY_RETRY
     clock: Callable[[], dt.datetime] = utc_now
     sleep: Callable[[float], bool] | None = field(default=None, repr=False)
+    parts: frozenset = ALL_PARTS                      # parties facultatives écrites (`computed`, `stocks`, `prices`) ; défaut : toutes
 
 
 def prepare_settings(config_path, sim_config_path, *, days: int = DEFAULT_DAYS,
@@ -251,18 +332,24 @@ def prepare_settings(config_path, sim_config_path, *, days: int = DEFAULT_DAYS,
 def settings_from_env(env=None) -> LiveSettings | None:
     """Réglages d'après les variables d'environnement, pour `app_factory` (uvicorn --workers N ...). None = pas de simulation.
 
-    FLOWMON_LIVE (off pour couper), FLOWMON_CONFIG, FLOWMON_SIM_CONFIG, FLOWMON_LIVE_DAYS, FLOWMON_LIVE_MARGIN (secondes).
+    Éteinte par défaut : FLOWMON_SIMULATION=on pour la lancer (SimulationSettingError si la valeur est inconnue ou si l'ancienne
+    FLOWMON_LIVE est présente). Puis FLOWMON_CONFIG, FLOWMON_SIM_CONFIG, FLOWMON_LIVE_DAYS, FLOWMON_LIVE_MARGIN (secondes).
     """
     env = os.environ if env is None else env
     configure_logging()
-    if live_disabled_by_env(env):
-        log.info("simulation en continu coupée (FLOWMON_LIVE=off)")
+    requested = simulation_requested(env)
+    parts = simulation_parts(env)                 # SimulationSettingError si un nom est inconnu, même simulation éteinte (jamais ignoré en silence)
+    if not requested:
+        log.info(SIMULATION_OFF_MESSAGE + (PARTS_IGNORED_MESSAGE if parts_requested(env) else ""))
         return None
     default_config, default_sim = default_config_paths()
     try:
-        return prepare_settings(env.get("FLOWMON_CONFIG") or default_config, env.get("FLOWMON_SIM_CONFIG") or default_sim,
-                                days=int(env.get("FLOWMON_LIVE_DAYS") or DEFAULT_DAYS),
-                                margin=dt.timedelta(seconds=float(env.get("FLOWMON_LIVE_MARGIN") or DEFAULT_MARGIN.total_seconds())))
+        settings = prepare_settings(env.get("FLOWMON_CONFIG") or default_config, env.get("FLOWMON_SIM_CONFIG") or default_sim,
+                                    days=int(env.get("FLOWMON_LIVE_DAYS") or DEFAULT_DAYS),
+                                    margin=dt.timedelta(seconds=float(env.get("FLOWMON_LIVE_MARGIN") or DEFAULT_MARGIN.total_seconds())),
+                                    parts=parts)
+        log.info("Simulation en continu : parties simulées : %s.", describe_parts(parts))
+        return settings
     except (LiveUnavailable, ValueError) as exc:
         log.warning("simulation en continu désactivée, l'API démarre sans elle : %s", exc)
         return None
@@ -319,7 +406,7 @@ def refresh_value_sources(conn, start: dt.datetime, end: dt.datetime, now: dt.da
     À appeler dans la transaction qui vient d'écrire les mesures et les valeurs des capteurs. La plage est élargie : en arrière de
     (délai de grâce le plus long + 2 h) pour reprendre les heures d'un capteur muet restées « en attente » (elles basculent dès que l'échéance est
     passée), et de 9 jours avant un nouveau relevé d'index (la consommation de l'intervalle précédent et le profil qui s'en déduit changent). Jamais
-    avant la première mesure en base. Sans aucune source en base : rien à faire (None).
+    avant la première mesure en base (sans mesure : jamais avant `start`). Sans aucune source en base : rien à faire (None).
     """
     try:
         from . import sources
@@ -333,8 +420,9 @@ def refresh_value_sources(conn, start: dt.datetime, end: dt.datetime, now: dt.da
     if new_readings:
         first = min(first, min(min(times) for times in new_readings.values()) - dt.timedelta(days=9))
     oldest = conn.execute("SELECT min(ts) FROM measurement").fetchone()[0]
-    if oldest is not None:
-        first = max(first, oldest)
+    # Base sans aucune mesure (première plage écrite, ou partie `computed` désactivée : aucune mesure directe n'a posé de plancher) : la plage commence à `start`,
+    # sinon les estimations (profil horaire...) et la répartition d'un relevé d'index écriraient des valeurs AVANT le début de la simulation.
+    first = max(first, start if oldest is None else oldest)
     return sources.refresh_all(conn, _floor_hour(first), end, now=now)
 
 
@@ -402,8 +490,20 @@ class LiveSimulator:
         if done:
             self._replay_drifts(conn, hours[0], hours[done - 1] + HOUR)
         self._advance_tanks(conn)
+        if done:
+            self._evaluate_alerts(conn, hours[0], hours[done - 1] + HOUR)
         self._maybe_refresh_aggregate(conn, done)
         return done
+
+    def _evaluate_alerts(self, conn, first: dt.datetime, end: dt.datetime) -> None:
+        """Alertes pour les heures qui viennent d'être écrites (voir alerts.py) ; une erreur ici n'arrête jamais les mesures."""
+        try:
+            summary = alerts.evaluate(conn, as_of=end, since=first)
+        except psycopg.Error as exc:      # y compris base sans la migration 017 : journalisé, les mesures continuent
+            log.warning("alertes non évaluées : %s", _first_line(exc))
+            return
+        if summary.get("created") or summary.get("resolved"):
+            log.info("alertes : %d créée(s), %d résolue(s)", summary["created"], summary["resolved"])
 
     def _replay_drifts(self, conn, first: dt.datetime, end: dt.datetime) -> None:
         """Historique des dérives d'un rattrapage (voir `drift_replay_steps`) ; une erreur ici n'arrête pas les mesures."""
@@ -415,7 +515,9 @@ class LiveSimulator:
 
     def _advance_tanks(self, conn) -> None:
         """Niveau de la citerne et pleins détectés pour les heures écrites. Une erreur ici n'arrête pas les mesures : journalisée,
-        et la passe suivante repart du dernier relevé en base."""
+        et la passe suivante repart du dernier relevé en base. Partie `stocks` désactivée : rien n'est écrit (ni niveau, ni plein, ni livraison, ni jauge)."""
+        if "stocks" not in self.s.parts:
+            return
         try:
             with conn.transaction():
                 report = advance_tanks(conn, self.s.cfg, self.s.sim)
@@ -435,10 +537,10 @@ class LiveSimulator:
         start, end = batch[0], batch[-1] + HOUR
         # strict=False : un flux simulé retiré depuis l'interface est laissé de côté au lieu d'arrêter la simulation.
         timestamps, series = generate(self.s.cfg, self.s.sim, start, end, strict=False)
-        _, prices = generate_prices(self.s.cfg, self.s.sim, start, end, with_gaps=True)
+        prices = generate_prices(self.s.cfg, self.s.sim, start, end, with_gaps=True)[1] if "prices" in self.s.parts else {}      # partie `prices` désactivée : aucune ligne price_hourly
         if timestamps != batch:           # ne devrait jamais arriver : on ne l'écrit pas plutôt que d'écrire de travers
             raise LiveError("les heures générées ne correspondent pas aux heures demandées")
-        direct, truth = split_series(self.s.cfg, series)       # flux calculés (pertes, livraisons) : directement dans `measurement` ; flux mesurés : la vérité reste ici (capteurs simulés)
+        direct, truth = split_series(self.s.cfg, series, computed="computed" in self.s.parts)       # flux calculés (pertes, livraisons) : directement dans `measurement` ; flux mesurés : la vérité reste ici (capteurs simulés)
         direct = apply_data_gaps(self.s.cfg, self.s.sim, timestamps, direct)      # coupures de communication : aucune ligne pour ces heures
         sensor_values = generate_sensor_values(self.s.cfg, self.s.sim, timestamps, truth)
         with conn.transaction():          # un lot est écrit en entier (mesures + prix + sources) ou pas du tout

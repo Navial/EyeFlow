@@ -60,11 +60,42 @@ export function hasPermission(user: Pick<AuthUser, 'permissions'> | null | undef
 }
 
 export type AdminAccess = 'allowed' | 'denied' | 'auth-off'
+/** Sections de l'écran Administration (`#/admin?section=...`), dans l'ordre des onglets. */
+export type AdminSection = 'accounts' | 'audit' | 'data'
+export const ADMIN_SECTIONS: readonly AdminSection[] = ['accounts', 'audit', 'data']
 
-/** Accès à la page d'administration : permission `users.manage` ; sans authentification il n'y a pas de comptes à gérer. */
+const readyWith = (state: AuthState, permission: string): boolean => state.kind === 'ready' && hasPermission(state.user, permission)
+
+/** Section Comptes : permission `users.manage`. Sans authentification il n'y a pas de comptes à gérer (faux). */
+export const canManageAccounts = (state: AuthState): boolean => readyWith(state, 'users.manage')
+/** Section Journal : permission `audit.read` (le serveur la ferme aussi sans authentification : faux). */
+export const canReadAudit = (state: AuthState): boolean => readyWith(state, 'audit.read')
+/** Section Données (corriger une valeur horaire) : permission `data.correct` (admin et gestionnaire). */
+export const canCorrectData = (state: AuthState): boolean => readyWith(state, 'data.correct')
+
+/** Sections ouvertes à l'utilisateur, dans l'ordre des onglets (vide : aucune). */
+export function allowedAdminSections(state: AuthState): AdminSection[] {
+  return ADMIN_SECTIONS.filter((s) => (s === 'accounts' ? canManageAccounts(state) : s === 'audit' ? canReadAudit(state) : canCorrectData(state)))
+}
+
+/** Section demandée par `?section=` ; null si absente ou inconnue (on prend alors la première section autorisée). */
+export function parseAdminSection(value: string | null | undefined): AdminSection | null {
+  return (ADMIN_SECTIONS as readonly string[]).includes(value ?? '') ? (value as AdminSection) : null
+}
+
 /** Ajouter / modifier zones, ressources et équipements : permission `config.edit` ; sans authentification le serveur ouvre tout. */
 export function canEditConfig(state: AuthState): boolean {
   return state.kind === 'off' || (state.kind === 'ready' && hasPermission(state.user, 'config.edit'))
+}
+
+/** Supprimer une usine : permission `users.manage` ; sans authentification le serveur ouvre tout (comme les autres routes d'édition). */
+export function canDeleteProject(state: AuthState): boolean {
+  return state.kind === 'off' || (state.kind === 'ready' && hasPermission(state.user, 'users.manage'))
+}
+
+/** Lire les données (et donc les paramètres de l'usine) : permission `data.read` (tous les rôles) ; sans authentification le serveur ouvre tout. */
+export function canReadData(state: AuthState): boolean {
+  return state.kind === 'off' || (state.kind === 'ready' && hasPermission(state.user, 'data.read'))
 }
 
 /** Écran Coûts et montants en euros : permission `finance.read` (tous les rôles sauf ouvrier) ; sans authentification le serveur ouvre tout. */
@@ -82,9 +113,18 @@ export function canWriteDocs(state: AuthState): boolean {
   return state.kind === 'off' || (state.kind === 'ready' && hasPermission(state.user, 'wiki.edit'))
 }
 
+/** Acquitter une alerte : permission `alerts.ack` (admin, gestionnaire, ouvrier ; pas le lecteur) ; sans authentification le serveur ouvre tout. */
+export function canAckAlerts(state: AuthState): boolean {
+  return state.kind === 'off' || (state.kind === 'ready' && hasPermission(state.user, 'alerts.ack'))
+}
+
+/**
+ * Accès à l'écran Administration : il suffit d'UNE des trois permissions (`users.manage`, `audit.read`, `data.correct`) ;
+ * sans authentification il n'y a pas de comptes à gérer ('auth-off').
+ */
 export function adminAccess(state: AuthState): AdminAccess {
   if (state.kind === 'off') return 'auth-off'
-  return state.kind === 'ready' && hasPermission(state.user, 'users.manage') ? 'allowed' : 'denied'
+  return allowedAdminSections(state).length > 0 ? 'allowed' : 'denied'
 }
 
 /** Initiales pour la pastille du menu : deux lettres au plus, première lettre du premier et du dernier mot. */

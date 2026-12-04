@@ -10,10 +10,14 @@ import type { FlowOverview, FlowUsage, SaveResult } from './types'
 
 const MINUTE = 60_000
 
-/** Corps de `PATCH /flows/{code}` : champs absents = inchangés ; `max: null` enlève le plafond, `description: null` l'efface. Réponse : `SaveResult`. */
+/**
+ * Corps de `PATCH /flows/{code}` : champs absents = inchangés ; `max: null` enlève le plafond, `description: null` l'efface. Réponse : `SaveResult`.
+ * `low_pct` : seuil de stock bas en % de la capacité (entrée d'usage `storage`), `null` = seuil par défaut de la règle.
+ */
 export interface FlowPatchBody {
   usage?: FlowUsage
   max?: number | null
+  low_pct?: number | null
   loss?: boolean
   description?: string | null
 }

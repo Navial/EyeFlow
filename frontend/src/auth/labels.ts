@@ -15,6 +15,9 @@ export const PERMISSION_KEYS: Record<string, TKey> = {
   'users.manage': 'permission.users.manage',
   'config.edit': 'permission.config.edit',
   'wiki.edit': 'permission.wiki.edit',
+  'alerts.ack': 'permission.alerts.ack',
+  'audit.read': 'permission.audit.read',
+  'data.correct': 'permission.data.correct',
 }
 
 /** Rôles proposés quand la liste de l'API n'est pas (encore) disponible, dans l'ordre du serveur. */

@@ -5,7 +5,7 @@ import { hasKey, setCurrentLang, translate, translateIn, LANGS } from '../i18n'
 import { authErrorKey, authErrorTone, isKnownCode, isRateLimited, retryAfterOf } from './errors'
 import { PERMISSION_KEYS, ROLE_KEYS, permissionLabel, roleLabel } from './labels'
 import {
-  MIN_PASSWORD, adminAccess, canEditConfig, canEditPrices, canSeeCosts, hasPermission, initials, looksLikeEmail, passwordChecks, passwordOk, resolveAuthState, sameUser, secondsLeft, userOf,
+  MIN_PASSWORD, adminAccess, allowedAdminSections, canAckAlerts, canCorrectData, canManageAccounts, canReadAudit, parseAdminSection, canReadData, canEditConfig, canEditPrices, canSeeCosts, hasPermission, initials, looksLikeEmail, passwordChecks, passwordOk, resolveAuthState, sameUser, secondsLeft, userOf,
 } from './model'
 
 const user = (over: Partial<AuthUser> = {}): AuthUser => ({
@@ -62,6 +62,42 @@ describe('permissions', () => {
     expect(adminAccess({ kind: 'must_change', user: admin })).toBe('denied')
     expect(adminAccess({ kind: 'off' })).toBe('auth-off')
   })
+  it('administration : une des trois permissions suffit (users.manage, audit.read, data.correct)', () => {
+    const only = (...permissions: string[]) => ({ kind: 'ready', user: user({ permissions: ['data.read', ...permissions] }) }) as const
+    expect(adminAccess(only('audit.read'))).toBe('allowed')
+    expect(adminAccess(only('data.correct'))).toBe('allowed')
+    expect(adminAccess(only('users.manage'))).toBe('allowed')
+    expect(adminAccess(only())).toBe('denied')
+    expect(adminAccess({ kind: 'must_change', user: user({ permissions: ['audit.read'] }) })).toBe('denied')
+  })
+  it('une fonction par section : comptes, journal, données (jamais ouvertes sans authentification)', () => {
+    const only = (...permissions: string[]) => ({ kind: 'ready', user: user({ permissions }) }) as const
+    expect([canManageAccounts(only('users.manage')), canReadAudit(only('users.manage')), canCorrectData(only('users.manage'))]).toEqual([true, false, false])
+    expect([canManageAccounts(only('audit.read')), canReadAudit(only('audit.read')), canCorrectData(only('audit.read'))]).toEqual([false, true, false])
+    expect([canManageAccounts(only('data.correct')), canReadAudit(only('data.correct')), canCorrectData(only('data.correct'))]).toEqual([false, false, true])
+    for (const f of [canManageAccounts, canReadAudit, canCorrectData]) {
+      expect(f({ kind: 'off' })).toBe(false)
+      expect(f({ kind: 'anonymous' })).toBe(false)
+      expect(f({ kind: 'must_change', user: user({ permissions: ['users.manage', 'audit.read', 'data.correct'] }) })).toBe(false)
+    }
+  })
+  it('sections autorisées dans l’ordre des onglets : l’administrateur voit trois sections, le gestionnaire seulement « Données »', () => {
+    const admin3 = { kind: 'ready', user: user({ role: 'admin', permissions: ['data.read', 'users.manage', 'audit.read', 'data.correct'] }) } as const
+    const manager = { kind: 'ready', user: user({ role: 'manager', permissions: ['data.read', 'data.correct', 'config.edit'] }) } as const
+    expect(allowedAdminSections(admin3)).toEqual(['accounts', 'audit', 'data'])
+    expect(allowedAdminSections(manager)).toEqual(['data'])
+    expect(allowedAdminSections({ kind: 'ready', user: user() })).toEqual([])
+    expect(allowedAdminSections({ kind: 'off' })).toEqual([])
+  })
+  it('?section= : valeur connue ou null', () => {
+    expect(parseAdminSection('audit')).toBe('audit')
+    expect(parseAdminSection('accounts')).toBe('accounts')
+    expect(parseAdminSection('data')).toBe('data')
+    expect(parseAdminSection('autre')).toBeNull()
+    expect(parseAdminSection('')).toBeNull()
+    expect(parseAdminSection(null)).toBeNull()
+    expect(parseAdminSection('constructor')).toBeNull()
+  })
   it('édition de la configuration : permission config.edit ; sans authentification, ouverte comme le serveur', () => {
     expect(canEditConfig({ kind: 'ready', user: user({ role: 'manager', permissions: ['data.read', 'config.edit'] }) })).toBe(true)
     expect(canEditConfig({ kind: 'ready', user: user() })).toBe(false)
@@ -77,6 +113,20 @@ describe('permissions', () => {
     expect(canEditConfig({ kind: 'must_change', user: user({ permissions: ['config.edit'] }) })).toBe(false)
     expect(canEditConfig({ kind: 'anonymous' })).toBe(false)
     expect(canEditConfig({ kind: 'off' })).toBe(true)
+  })
+  it('acquitter une alerte : permission alerts.ack (pas le lecteur) ; sans authentification, ouvert comme le serveur', () => {
+    expect(canAckAlerts({ kind: 'ready', user: user({ role: 'ouvrier', permissions: ['data.read', 'alerts.ack'] }) })).toBe(true)
+    expect(canAckAlerts({ kind: 'ready', user: user() })).toBe(false)
+    expect(canAckAlerts({ kind: 'must_change', user: user({ permissions: ['alerts.ack'] }) })).toBe(false)
+    expect(canAckAlerts({ kind: 'anonymous' })).toBe(false)
+    expect(canAckAlerts({ kind: 'off' })).toBe(true)
+  })
+  it('paramètres de l’usine (engrenage) : permission data.read, donc tout compte actif ; sans authentification, ouvert', () => {
+    expect(canReadData({ kind: 'ready', user: user() })).toBe(true)
+    expect(canReadData({ kind: 'ready', user: user({ permissions: [] }) })).toBe(false)
+    expect(canReadData({ kind: 'must_change', user: user() })).toBe(false)
+    expect(canReadData({ kind: 'anonymous' })).toBe(false)
+    expect(canReadData({ kind: 'off' })).toBe(true)
   })
   it('sameUser : égalité de toutes les données affichées (la relecture périodique ne redessine rien si rien n’a changé)', () => {
     expect(sameUser(admin, { ...admin, permissions: [...admin.permissions] })).toBe(true)
@@ -201,9 +251,10 @@ describe('libellés des rôles et des permissions', () => {
     expect(roleLabel(t, 'stagiaire', 'Intern')).toBe('Intern')
     expect(roleLabel(t, 'stagiaire')).toBe('stagiaire')
   })
-  it('permissions du registre du serveur (data.read, finance.read, finance.edit, users.manage, config.edit, wiki.edit) traduites ; une inconnue reste son code', () => {
+  it('permissions du registre du serveur (data.read, finance.read, finance.edit, users.manage, config.edit, wiki.edit, alerts.ack, audit.read, data.correct) traduites ; une inconnue reste son code', () => {
     const t = (k: Parameters<typeof translate>[0]) => translate(k)
-    expect(Object.keys(PERMISSION_KEYS).sort()).toEqual(['config.edit', 'data.read', 'finance.edit', 'finance.read', 'users.manage', 'wiki.edit'])
+    expect(Object.keys(PERMISSION_KEYS).sort()).toEqual(['alerts.ack', 'audit.read', 'config.edit', 'data.correct', 'data.read', 'finance.edit', 'finance.read', 'users.manage', 'wiki.edit'])
+    expect(permissionLabel(t, 'alerts.ack')).toBe('Acknowledge alerts')
     expect(permissionLabel(t, 'users.manage')).toBe('Manage user accounts and roles')
     expect(permissionLabel(t, 'reports.export')).toBe('reports.export')
   })

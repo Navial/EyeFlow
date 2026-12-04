@@ -521,7 +521,7 @@ LANGS = {"en", "fr", "it"}
 
 def test_site_and_resources_carry_names_and_name_stays_english(client):
     site = j(client, "/site")
-    assert site["name"] == "Demo plant (fictitious)" and site["names"]["fr"] == "Usine démo (fictive)"
+    assert site["name"] == "Usine démo (fictive)" and site["names"] is None          # le nom du site est un texte unique, non traduit (NOTES_N.md §6)
     res = {r["code"]: r for r in j(client, "/resources")}
     assert len(res) == 13 and all(set(r["names"]) == LANGS for r in res.values())
     assert res["mazout"]["name"] == "Heating oil" and res["mazout"]["names"] == {
@@ -532,7 +532,7 @@ def test_site_and_resources_carry_names_and_name_stays_english(client):
 
 def test_tree_nodes_carry_names(client):
     tree = j(client, "/tree")
-    assert tree["names"]["en"] == "Demo plant (fictitious)"
+    assert tree["name"] == "Usine démo (fictive)" and tree["names"] is None
     seen = []
 
     def walk(node):
@@ -540,7 +540,7 @@ def test_tree_nodes_carry_names(client):
         for c in node.get("children", []):
             walk(c)
     walk(tree)
-    assert len(seen) == 1 + 6 + 24 and all(set(n["names"]) == LANGS for n in seen)
+    assert len(seen) == 1 + 6 + 24 and all(set(n["names"]) == LANGS for n in seen[1:])      # tout sauf la racine : le nom du site n'est pas traduit
     chaudiere = next(n for n in seen if n["code"] == "chaudiere")
     assert chaudiere["name"] == "Boiler" and chaudiere["names"]["it"] == "Caldaia"
 
@@ -584,7 +584,7 @@ def test_entities_balance_series_and_other_routes_carry_names(client):
     assert all(set(r["from_names"]) == LANGS for r in loss)
     by_entity = j(client, f"/costs/by-entity?{WEEK}")["rows"]
     assert by_entity and all(set(r["entity_names"]) == LANGS for r in by_entity)
-    assert j(client, "/config")["site"]["names"]["it"] == "Stabilimento demo (fittizio)"
+    assert j(client, "/config")["site"]["names"] is None and j(client, "/config")["site"]["name"] == "Usine démo (fictive)"
 
 
 def test_csv_exports_keep_their_stable_english_columns(client):

@@ -861,16 +861,17 @@ def unsourced_measured_flows(cfg: dict, series: dict | None = None) -> list[str]
     return [f["code"] for f in cfg["flows"] if not _is_computed(f) and f["code"] not in sourced and (series is None or f["code"] in series)]
 
 
-def split_series(cfg: dict, series: dict) -> tuple[dict, dict]:
+def split_series(cfg: dict, series: dict, *, computed: bool = True) -> tuple[dict, dict]:
     """Sépare la sortie de `generate` : (séries à écrire DIRECTEMENT dans `measurement`, vérité des flux à sources).
 
     Directement : seulement les flux `computed` (pertes, livraisons : valeur déduite d'un bilan, aucune source possible). Un flux `measured`
     n'est JAMAIS écrit sans source : s'il en a, sa vérité reste ici (les capteurs simulés en tirent leur série) ; sinon il est laissé de côté
     (pas de valeur plutôt qu'une valeur sans origine : `unsourced_measured_flows`).
+    `computed=False` (partie `computed` de la simulation désactivée, NOTES_O.md §11.1) : aucune série directe, ces flux restent sans valeur.
     """
     sourced = sourced_flows(cfg)
-    computed = {f["code"] for f in cfg["flows"] if _is_computed(f) and f["code"] not in sourced}
-    return ({c: v for c, v in series.items() if c in computed}, {c: v for c, v in series.items() if c in sourced})
+    direct = {f["code"] for f in cfg["flows"] if computed and _is_computed(f) and f["code"] not in sourced}
+    return ({c: v for c, v in series.items() if c in direct}, {c: v for c, v in series.items() if c in sourced})
 
 
 def generate_sensor_values(cfg: dict, sim: dict, timestamps: list, truth: dict) -> dict:
@@ -989,7 +990,7 @@ def write_manual_readings(conn, cfg: dict, sim: dict, start: dt.datetime, end: d
             indices = manual_indices(cfg, sim, code, todo)
             for t in todo:
                 if t in indices:
-                    cur.execute("""INSERT INTO flow_source_reading (source_id, ts, index_value) VALUES (%s, %s, %s)
+                    cur.execute("""INSERT INTO flow_source_reading (source_id, ts, index_value, origin) VALUES (%s, %s, %s, 'simulated')
                                    ON CONFLICT (source_id, ts) DO NOTHING""", (ids[code], t, indices[t]))
                     out.setdefault(code, []).append(t)
     return out

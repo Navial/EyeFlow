@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from .. import audit
 from ..auth import store
 from ..auth.passwords import WeakPassword, dummy_hash, verify_password
 from ..auth.permissions import DEFAULT_ROLE, permissions_for
@@ -58,11 +59,12 @@ def me_payload(user: dict) -> dict:
 
 
 def _account_error(exc: store.AccountError) -> ApiError:
-    """Erreurs métier de la couche base -> codes du contrat (+ trois codes ajoutés : invalid_email, invalid_display_name, invalid_state)."""
+    """Erreurs métier de la couche base -> codes du contrat (+ codes ajoutés : invalid_email, invalid_display_name, invalid_state, self_delete)."""
     table = {store.InvalidEmail: (422, "invalid_email"), store.InvalidName: (422, "invalid_display_name"),
              store.InvalidRole: (422, "invalid_role"), store.EmailTaken: (409, "email_taken"),
              store.UserNotFound: (404, "not_found"), store.LastAdmin: (409, "last_admin"),
-             store.InvalidState: (409, "invalid_state")}
+             store.InvalidState: (409, "invalid_state"), store.SelfDelete: (409, "self_delete"),
+             store.SessionNotFound: (404, "not_found")}
     status, code = table[type(exc)]
     return ApiError(status, code, str(exc))
 
@@ -106,9 +108,19 @@ def register(body: RegisterBody, request: Request, conn=Depends(get_conn),
     if pending >= request.app.state.max_pending:
         raise error("registrations_full")
     name = store.normalize_name(body.display_name)          # obligatoire ici (la CLI, elle, a une valeur de repli)
-    store.create_user(conn, email=body.email, password=body.password, display_name=name, role=DEFAULT_ROLE,
-                      status="pending", language=body.language)
+    with conn.transaction():
+        user = store.create_user(conn, email=body.email, password=body.password, display_name=name, role=DEFAULT_ROLE,
+                                 status="pending", language=body.language)
+        audit.record(conn, None, "account.register", target=("user", str(user["id"]), user["email"]),
+                     details={"language": body.language}, request=request)
     return {"status": "pending"}
+
+
+def _journal_refused_login(conn, request: Request, user: dict, action: str, details: dict) -> None:
+    """Connexion refusée sur un compte existant. Personne n'est authentifié : pas d'auteur (`actor` NULL), le compte visé est la cible
+    (ainsi le filtre « actions de X » du journal ne montre pas les tentatives d'un tiers sur le compte de X)."""
+    with conn.transaction():
+        audit.record(conn, None, action, target=("user", str(user["id"]), user["email"]), details=details, request=request)
 
 
 @router.post("/login", summary="Connexion : pose le cookie de session")
@@ -125,19 +137,23 @@ def login(body: LoginBody, request: Request, response: Response, conn=Depends(ge
     password_ok = verify_password(body.password, user["password_hash"] if user else dummy_hash())
     if user is None or not password_ok:
         limiter.record_failure(key)
+        if user is not None:             # compte EXISTANT seulement : un e-mail inconnu n'écrit rien (sinon n'importe qui remplit le journal)
+            _journal_refused_login(conn, request, user, "auth.login_failed", {})
         raise error("invalid_credentials")
     limiter.record_success(key)
     # Mot de passe correct : seulement maintenant on révèle l'état du compte.
-    if user["status"] == "pending":
-        raise error("account_pending")
-    if user["status"] == "disabled":
-        raise error("account_disabled")
+    if user["status"] in ("pending", "disabled"):
+        _journal_refused_login(conn, request, user, "auth.login_blocked", {"reason": user["status"]})
+        raise error("account_pending" if user["status"] == "pending" else "account_disabled")
     user.pop("password_hash")
-    store.purge_expired_sessions(conn)
-    if previous is not None:                                  # nouvelle session = nouveau jeton (pas de fixation de session)
-        store.delete_session(conn, previous.token_hash)
-    token = store.create_session(conn, user["id"], settings.session_hours)
-    store.record_login(conn, user["id"])
+    with conn.transaction():
+        store.purge_expired_sessions(conn)
+        if previous is not None:                              # nouvelle session = nouveau jeton (pas de fixation de session)
+            store.delete_session(conn, previous.token_hash)
+        token = store.create_session(conn, user["id"], settings.session_hours, ip=client_ip(request),
+                                     user_agent=request.headers.get("user-agent"))
+        store.record_login(conn, user["id"])
+        audit.record(conn, user, "auth.login", request=request)
     set_session_cookie(response, token, settings)
     return {"user": me_payload(user)}
 
@@ -166,6 +182,23 @@ def update_me(body: ProfileBody, conn=Depends(get_conn), session: SessionInfo = 
     return {"user": me_payload(store.update_profile(conn, session.user["id"], changes))}
 
 
+def check_account_password(conn, request: Request, user: dict, password: str, limiter: LoginRateLimiter) -> None:
+    """Revérifie le mot de passe du compte connecté (`user` = celui de la session) : change-password et suppression d'un projet.
+
+    429 `too_many_attempts` (+ `Retry-After`) si le couple (IP, e-mail) est bloqué ; 401 `invalid_credentials` si le mot de passe est
+    faux (l'échec compte pour le blocage, partagé avec la connexion) ; sinon remet le compteur à zéro. Le mot de passe n'est jamais journalisé.
+    """
+    key = limiter.key(client_ip(request), user["email"])
+    wait = limiter.retry_after(key)
+    if wait:
+        raise error("too_many_attempts", headers={"Retry-After": str(wait)})
+    row = store.get_user_by_email(conn, user["email"])
+    if row is None or not verify_password(password, row["password_hash"]):
+        limiter.record_failure(key)
+        raise error("invalid_credentials", "Current password is incorrect")
+    limiter.record_success(key)
+
+
 @router.post("/change-password", status_code=204, response_class=Response,
              summary="Change le mot de passe (efface must_change_password, coupe les AUTRES sessions)")
 @account_errors
@@ -173,16 +206,10 @@ def change_password(body: ChangePasswordBody, request: Request, conn=Depends(get
                     session: SessionInfo = Depends(current_session),
                     limiter: LoginRateLimiter = Depends(login_limiter)):
     user = session.user
-    key = limiter.key(client_ip(request), user["email"])
-    wait = limiter.retry_after(key)
-    if wait:
-        raise error("too_many_attempts", headers={"Retry-After": str(wait)})
-    row = store.get_user_by_email(conn, user["email"])
-    if row is None or not verify_password(body.current_password, row["password_hash"]):
-        limiter.record_failure(key)
-        raise error("invalid_credentials", "Current password is incorrect")
-    limiter.record_success(key)
+    check_account_password(conn, request, user, body.current_password, limiter)
     if body.new_password == body.current_password:
         raise ApiError(422, "weak_password", "The new password must differ from the current one")
-    store.set_password(conn, user["id"], body.new_password, must_change=False, keep_token_hash=session.token_hash)
+    with conn.transaction():
+        store.set_password(conn, user["id"], body.new_password, must_change=False, keep_token_hash=session.token_hash)
+        audit.record(conn, user, "auth.password_change", request=request)
     return Response(status_code=204)

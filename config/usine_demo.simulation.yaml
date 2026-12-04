@@ -113,6 +113,10 @@ incidents:
   - { code: fuite_air, label: "Grosse fuite d'air comprimé (raccord arraché)",
       machine: compresseur, type: leak, extra_m3_per_h: 55.0, from: "2026-11-13 12:00", until: "2026-11-15 06:00" }
 
+  # UC-35 : pompe à vide du prémousseur restée en marche (la nuit comme le jour, coupée le soir du 18/11) : électricité anormale EN COURS le jour de la démo (alertes : hors ouverture, trop haut, maximum dépassé)
+  - { code: pompe_vide_oubliee, label: "Prémousseur : pompe à vide restée en marche (+6 kWh/h)",
+      machine: premousseur, type: extra_load, extra_kwh_per_h: 6.0, from: "2026-11-17 22:00", until: "2026-11-18 22:00" }
+
 # ---------------------------------------------------------------------
 # MÉTÉO imposée de certains jours : `sun` de 0,1 (couvert) à 1 (ciel dégagé) pilote le solaire ET le creux de prix de mi-journée ; `rain_share` = part de
 # l'eau de pluie dans l'eau brute (par défaut : tirée selon le temps). Les autres jours gardent la météo tirée de (graine, date).

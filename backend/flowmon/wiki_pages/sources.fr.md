@@ -9,7 +9,7 @@ Un flux peut avoir **plusieurs sources** : un compteur, un deuxième compteur de
 
 | Type | C'est… | Exemple |
 |---|---|---|
-| **Capteur** | un appareil de mesure installé sur le flux | compteur d'énergie de la chaudière |
+| **Capteur** | un appareil de mesure qui envoie ses lectures à flowmon | compteur d'énergie de la chaudière |
 | **Estimation** | une valeur calculée, quand il n'y a pas de mesure | puissance nominale × temps de marche |
 | **Manuel** | l'index d'un compteur relevé à la main | compteur d'eau de ville relevé chaque lundi |
 
@@ -24,6 +24,8 @@ Les quatre **méthodes d'estimation** :
 
 Un **relevé manuel** se saisit sous forme d'**index** (le chiffre du compteur). flowmon répartit la consommation entre deux relevés sur les heures qui les séparent, à parts égales ou selon un profil horaire.
 
+Une source manuelle peut aussi se saisir en **quantité par jour** (choix fait à la création, non modifiable ensuite) : on indique la quantité estimée de chaque jour de l'usine, et flowmon la répartit sur les heures de ce jour, à parts égales ou selon un profil horaire. Ces valeurs sont toujours marquées **estimées** (≈). Un jour sans saisie reste sans valeur (jamais 0) ; un jour futur est refusé.
+
 ## Quelle valeur est affichée ?
 
 Les sources d'un flux ont une **priorité** (1 = utilisée en premier). Pour chaque heure, la valeur affichée est celle de **la première source qui a une valeur**. Si le capteur principal se tait, la source suivante prend le relais **automatiquement**, et quand il revient, il reprend sa place.
@@ -33,7 +35,7 @@ Les sources d'un flux ont une **priorité** (1 = utilisée en premier). Pour cha
 - Un capteur (ou un relevé manuel) a un **délai avant bascule** (3 heures par défaut) : on laisse à la valeur le temps d'arriver avant de passer à la source suivante.
 - Une **estimation** n'attend jamais : elle est calculée tout de suite.
 - Une source **Prévue** (pas encore installée), **En défaut** ou **Retirée** ne fournit jamais de valeur.
-- Dans la démonstration, les capteurs ont le protocole **simulé** : leurs valeurs sont générées, d'où le badge **Simulé** dans la liste des flux. Un flux mesuré sans aucune source n'a pas de valeur.
+- Dans la démonstration, les capteurs sont **simulés** : leurs valeurs sont générées, d'où le badge **Simulé** dans la liste des flux. Un flux mesuré sans aucune source n'a pas de valeur.
 - Les valeurs de toutes les sources sont conservées : on peut les comparer, même quand ce n'est pas elles qui font référence.
 
 > **Rien n'est perdu.** Quand un capteur en retard envoie enfin ses valeurs, elles remplacent celles de l'estimation qui avait pris le relais.
@@ -43,7 +45,6 @@ Les sources d'un flux ont une **priorité** (1 = utilisée en premier). Pour cha
 Une valeur qui ne vient pas d'une mesure est **toujours signalée** :
 
 - **≈** devant le chiffre (sur les flèches, dans les tableaux, sur les montants en euros) ;
-- un trait **en pointillés** sur le diagramme ;
 - « **dont 12 % estimé** » dans les totaux.
 
 Un flux mélangeant mesure et estimation sur la période (une panne de quelques heures, par exemple) montre la part estimée.
@@ -69,6 +70,10 @@ Sur l'écran [Coûts](wiki:couts), le bandeau **Couverture mesurée** donne la p
 - Le message reste **neutre** : il dit que deux sources s'écartent, pas laquelle a tort. Un capteur peut se dérégler, une estimation peut être périmée : c'est à vous de trancher.
 
 Les alertes en cours apparaissent dans la fiche du flux (étape **Contrôle**), dans la section **Sources** du panneau de détail, et dans la colonne **Alertes** de la liste des flux.
+
+## Brancher un capteur
+
+Un capteur **envoie ses lectures à flowmon** avec un jeton ; flowmon ne va pas les chercher. Le réglage, la création du jeton, le format d'envoi et le cas de Home Assistant sont décrits dans [Brancher un capteur (jeton et Home Assistant)](wiki:capteurs). Règle d'or : une heure sans lecture suffisante n'a **pas de valeur** (jamais 0), et la source suivante prend le relais.
 
 ## Gérer les sources d'un flux
 

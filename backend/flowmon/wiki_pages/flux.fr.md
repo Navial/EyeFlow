@@ -17,11 +17,11 @@ Une ligne par flux. Les colonnes se trient d'un clic sur leur titre.
 | **De → Vers** | les deux équipements reliés |
 | **Usage / maximum** | consommation, transit, stockage ou perte, avec son maximum s'il y en a un |
 | **Origine de la valeur** | **Mesurée par un capteur**, **≈ Estimée**, **≈ Mixte** (mesure et estimation sur la période), **Relevé manuel**, **Valeur de démo (non mesurée)** (pertes, livraisons : pas mesurables directement ; dans la démo le simulateur en fournit la valeur, l'application ne calcule pas encore de bilan), ou **Aucune source** (voir ci-dessous). Dans la démonstration, un badge **Simulé** s'ajoute quand la valeur vient d'un capteur simulé |
-| **Alertes** | les bascules et dérives en cours (voir [Origine de la valeur](wiki:sources)) |
+| **Alertes** | les bascules et dérives en cours (voir [Origine de la valeur](wiki:sources)) ; les autres alertes (maximum dépassé, hors ouverture…) sont dans [Alertes](wiki:alertes) |
 
 Au-dessus, une recherche (ressource, équipement ou code) et trois filtres : la ressource, **Sans source** et **En alerte**. Ces deux cases affichent leur effectif : on voit d'un coup d'œil combien de flux restent à documenter ou à surveiller.
 
-> **« Aucune source » ne veut pas dire « aucune valeur ».** Un flux sans source déclarée peut recevoir ses valeurs directement (saisie ou import). La mention signale que flowmon ne sait pas d'où elles viennent, donc qu'il ne peut ni basculer sur une autre source, ni détecter une dérive. Dans la démonstration, tous les flux mesurés ont une source : un capteur de protocole **simulé** (badge **Simulé**), et un flux sans source n'y reçoit aucune valeur.
+> **« Aucune source » ne veut pas dire « aucune valeur ».** Un flux sans source déclarée ne reçoit de valeurs que par saisie directe, une heure à la fois (vue **Données** de l'[Administration](wiki:administration)) ; il n'y a pas d'import de fichier. La mention signale que flowmon ne sait pas d'où elles viennent, donc qu'il ne peut ni basculer sur une autre source, ni détecter une dérive. Dans la démonstration, tous les flux mesurés ont une source : un capteur **simulé** (badge **Simulé**), et un flux sans source n'y reçoit aucune valeur.
 
 ## La fiche d'un flux
 
@@ -29,7 +29,7 @@ Un clic sur une ligne ouvre la fiche. Elle se lit en trois étapes, toujours dan
 
 ![La fiche d'un flux : l'étape Valeur](img:flux-fiche-valeur.png)
 
-1. **Trajet** : la ressource, l'équipement de départ et d'arrivée, flux utile ou **perte**, usage (consommation, transit, stockage) et maximum, description. Le trajet ne change plus après la création, parce qu'il identifie le flux et son historique ; l'usage, le maximum, la perte et la description restent modifiables.
+1. **Trajet** : la ressource, l'équipement de départ et d'arrivée, flux utile ou **perte**, usage (consommation, transit, stockage), maximum (une alerte est levée quand une consommation le dépasse), **seuil de stock bas** pour un stockage, description. Le trajet ne change plus après la création, parce qu'il identifie le flux et son historique ; l'usage, le maximum, la perte et la description restent modifiables.
 2. **Valeur** : les sources du flux, par ordre de priorité. On y ajoute un capteur, une estimation ou un relevé manuel (voir [Origine de la valeur](wiki:sources)).
 3. **Contrôle** : l'**écart toléré** de chaque source et l'historique des alertes.
 

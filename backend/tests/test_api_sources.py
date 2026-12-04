@@ -226,7 +226,8 @@ def test_a_flow_with_three_sources_is_read_with_state_stats_and_events(admin):
     assert r["reference_shares"]["sensor"] == pytest.approx(1320 / 1608) and r["reference_shares"]["estimate"] == pytest.approx(288 / 1608)
     assert r["reference_shares"]["manual"] == 0
     assert (s["cpt_main"]["kind"], s["est_fixed"]["method"], s["est_fixed"]["params"], s["est_fixed"]["origin"]) == ("sensor", "fixed_rate", {"quantity_per_hour": 8}, "app")
-    assert s["cpt_main"]["sensor"] == {"code": "cpt_main", "model": "Compteur X", "protocol": "modbus", "status": "installed", "connection": {}}
+    assert s["cpt_main"]["sensor"] == {"code": "cpt_main", "model": "Compteur X", "protocol": "modbus", "status": "installed", "connection": {},
+                                         "nature": "index", "factor": 1.0, "rollover": None, "max_gap_minutes": 15}      # réglages de réception par défaut (NOTES_O.md §15.1)
     assert s["est_fixed"]["sensor"] is None and s["cpt_main"]["name"] == "Compteur principal" and s["cpt_main"]["stale_after_hours"] == 3
     assert s["cpt_main"]["valid_from"] is None and s["cpt_main"]["priority"] == 1
     assert [e["source_code"] for e in r["events"]] == ["cpt_main", "cpt_main"]                      # le plus récent d'abord
@@ -432,7 +433,8 @@ def test_creating_an_estimate_fills_the_gaps_with_the_core_module(admin):
 def test_creating_a_sensor_creates_its_hardware(admin, spy):
     made = call(admin, "POST", f"/flows/{F5}/sources", {"code": "cpt_air", "kind": "sensor", "priority": 1, "stale_after_hours": 6,
                                                         "sensor": {"protocol": "mqtt", "model": "Débitmètre", "connection": {"topic": "usine/air"}}}, 201)
-    assert made["sensor"] == {"code": "cpt_air", "model": "Débitmètre", "protocol": "mqtt", "status": "installed", "connection": {"topic": "usine/air"}}
+    assert made["sensor"] == {"code": "cpt_air", "model": "Débitmètre", "protocol": "mqtt", "status": "installed", "connection": {"topic": "usine/air"},
+                              "nature": "index", "factor": 1.0, "rollover": None, "max_gap_minutes": 15}
     assert made["kind"] == "sensor" and made["method"] is None and made["stale_after_hours"] == 6 and made["priority"] == 1
     hw = sql("SELECT s.flow_id = f.flow_id AS same_flow, s.status FROM sensor s JOIN flow f ON f.code = %s WHERE s.code = 'cpt_air'", (F5,))
     assert hw == [{"same_flow": True, "status": "installed"}]

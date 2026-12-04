@@ -16,10 +16,12 @@ order: 10
 | Comprendre un équipement ou une ressource en détail | [Couches](wiki:couches) |
 | Connaître la facture et le coût de chaque équipement | [Coûts](wiki:couts) |
 | Savoir d'où vient la valeur d'un flux, configurer ses capteurs et estimations | [Flux](wiki:flux), [Origine de la valeur](wiki:sources) |
+| Être prévenu d'une anomalie (donnée absente, consommation hors ouverture, stock bas) | [Alertes](wiki:alertes) |
+| Renommer l'usine, régler ses horaires d'ouverture, créer ou supprimer une usine | [Paramètres de l'usine](wiki:projet) |
 | Suivre une citerne ou un silo et chiffrer les livraisons | [Stocks livrés et pleins](wiki:stocks) |
 | Voir quoi observer dans la démonstration | [Parcours de démonstration](wiki:demo) |
 | Voir ou changer le prix d'une ressource | [Prix](wiki:prix) |
-| Gérer les comptes et les droits | [Administration](wiki:administration) |
+| Gérer les comptes et les droits, lire le journal, corriger une valeur fausse | [Administration](wiki:administration) |
 | Ajouter un équipement, une ressource, une zone ou une autre usine | [Ajouter et modifier](wiki:ajouter) |
 | Retrouver un équipement dans une grande usine, lire sa fiche | [Fiches d'équipement](wiki:equipements) |
 | Écrire ou traduire cette documentation | [Documentation](wiki:documentation) |

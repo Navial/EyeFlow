@@ -13,7 +13,8 @@ Ce module ne dépend ni de la simulation ni de l'API. Les fonctions travaillent 
 1. ESTIMATIONS (`refresh_estimates`) : quatre méthodes (voir `_estimate_values`) qui lisent la valeur de référence d'AUTRES flux
    (`measurement`). Sans entrée nécessaire, pas de ligne (jamais 0 inventé). La série d'une estimation est une fonction pure des
    paramètres, de la validité de la source et des entrées : les lignes `computed` de la fenêtre qui ne sont plus produites sont retirées.
-2. RELEVÉS MANUELS (`refresh_manual`) : la consommation entre deux relevés d'index est répartie sur les heures de l'intervalle.
+2. SAISIES MANUELLES (`refresh_manual`) : la consommation entre deux relevés d'index est répartie sur les heures de l'intervalle, ou (`entry: day`)
+   la quantité saisie pour un jour local est répartie sur les heures de ce jour.
 3. RÉFÉRENCE (`resolve`) : voir `_resolve_flow`. Quand une source est ajoutée, retirée ou réordonnée, rejouer la fenêtre réécrit
    l'historique de référence avec les sources du moment (un statut `retired` ne fournit plus jamais de valeur, même passée :
    pour terminer une source en gardant l'historique, lui donner `valid_to`).
@@ -320,7 +321,8 @@ _ESTIMATE_KEYS = {
     "nominal_power": {"power_per_hour", "running_flow", "running_threshold", "load", "idle_per_hour"},
     "hourly_profile": {"weekday", "weekend", "total_per_day", "anchor"},
 }
-_MANUAL_KEYS = {"distribute", "weekday", "weekend"}
+_MANUAL_KEYS = {"entry", "distribute", "weekday", "weekend"}
+MANUAL_ENTRIES = ("index", "day")                 # saisie : index cumulé d'un compteur (défaut) ou quantité par jour local
 
 
 def estimate_params_errors(method: str, params) -> list[str]:
@@ -371,8 +373,13 @@ def estimate_params_errors(method: str, params) -> list[str]:
     return errors
 
 
+def is_day_entry(params) -> bool:
+    """Vrai pour une source manuelle dont la saisie est une quantité par jour (`params.entry: day`) ; sinon (défaut) des relevés d'index."""
+    return isinstance(params, dict) and params.get("entry") == "day"
+
+
 def manual_params_errors(params) -> list[str]:
-    """Erreurs de forme des paramètres d'une source manuelle (`distribute`: flat | profile, avec `weekday` / `weekend` pour profile)."""
+    """Erreurs de forme des paramètres d'une source manuelle (`entry`: index | day ; `distribute`: flat | profile, avec `weekday` / `weekend` pour profile)."""
     if params is None:
         return []
     if not isinstance(params, dict):
@@ -381,6 +388,8 @@ def manual_params_errors(params) -> list[str]:
     extra = sorted(set(params) - _MANUAL_KEYS)
     if extra:
         errors.append(f"paramètres inconnus pour une source manuelle : {', '.join(extra)}")
+    if params.get("entry") is not None and params["entry"] not in MANUAL_ENTRIES:
+        errors.append("`entry` doit valoir 'index' (relevés d'index cumulés) ou 'day' (quantité par jour)")
     distribute = params.get("distribute") or "flat"
     if distribute not in ("flat", "profile"):
         errors.append("`distribute` doit valoir 'flat' ou 'profile'")
@@ -421,7 +430,7 @@ def value_sources_config_errors(cfg) -> list[str]:
             continue
         if sources and f.get("mode") == "computed":
             errors.append(f"flux '{fcode}' : un flux `mode: computed` (déduit d'un bilan) ne peut pas avoir de `sources`")
-        manual_codes = {s.get("code") for s in sources if isinstance(s, dict) and s.get("kind") == "manual"}
+        manual_codes = {s.get("code") for s in sources if isinstance(s, dict) and s.get("kind") == "manual" and not is_day_entry(s.get("params"))}
         for i, s in enumerate(sources, start=1):
             if not isinstance(s, dict):
                 errors.append(f"flux '{fcode}', source n°{i} : doit être un dictionnaire")
@@ -505,7 +514,7 @@ def _estimate_errors(s, flow, where, flow_codes, manual_codes, errors, edges) ->
             edges[own].add(target)
     anchor = params.get("anchor")
     if method == "hourly_profile" and isinstance(anchor, str) and anchor and anchor not in manual_codes:
-        errors.append(f"{where} : `anchor` : '{anchor}' n'est pas une source manuelle (kind: manual) du même flux")
+        errors.append(f"{where} : `anchor` : '{anchor}' n'est pas une source manuelle à relevés d'index (kind: manual, sans `entry: day`) du même flux")
 
 
 def _cycle_errors(edges: dict[str, set[str]]) -> list[str]:
@@ -666,10 +675,28 @@ def _estimate_flow(conn, ctx: _Context, flow_id: int, table: list[_Hour]) -> int
 def _distribute(readings: list[dict], params: dict, tz) -> dict:
     """Répartit la consommation entre relevés consécutifs sur les heures de l'intervalle -> {ts: quantité}.
 
-    Une baisse d'index (compteur remis à zéro) ignore l'intervalle. Répartition `flat` : à parts égales ; `profile` : selon les poids
-    de l'heure locale (si tous les poids de l'intervalle sont nuls, à parts égales : la consommation ne disparaît pas). Une heure
-    coupée par un relevé reçoit la part de chaque intervalle ; une heure qui n'est pas entièrement couverte par des intervalles
-    valides (avant le premier relevé, après le dernier, ou touchant une remise à zéro) n'est pas écrite.
+    Une baisse d'index (compteur remis à zéro) ignore l'intervalle. Voir `_spread` pour la répartition.
+    """
+    spans = [(a["ts"], b["ts"], b["index_value"] - a["index_value"]) for a, b in zip(readings, readings[1:])]
+    return _spread(spans, params, tz)
+
+
+def _day_spans(days: list[tuple[dt.date, float]], tz) -> list[tuple[dt.datetime, dt.datetime, float]]:
+    """Quantités saisies par jour local -> intervalles (début du jour local, début du suivant, quantité), instants UTC.
+
+    Un jour de changement d'heure dure 23 ou 25 heures : la quantité est répartie sur ses heures réelles.
+    """
+    midnight = lambda day: dt.datetime.combine(day, dt.time(), tzinfo=tz).astimezone(UTC)
+    return [(midnight(day), midnight(day + dt.timedelta(days=1)), quantity) for day, quantity in days]
+
+
+def _spread(spans: list[tuple[dt.datetime, dt.datetime, float]], params: dict, tz) -> dict:
+    """Répartit une quantité sur les heures de son intervalle [début, fin[ -> {ts: quantité}.
+
+    Répartition `flat` : à parts égales (au prorata des secondes) ; `profile` : selon les poids de l'heure locale (si tous les poids de
+    l'intervalle sont nuls, à parts égales : la consommation ne disparaît pas). Une heure coupée par la limite de deux intervalles reçoit la
+    part de chacun ; une heure qui n'est pas entièrement couverte par des intervalles valides (avant le premier, après le dernier, après un
+    trou, ou touchant un intervalle ignoré : quantité négative = remise à zéro d'un compteur) n'est pas écrite.
     """
     profile = (params or {}).get("distribute") == "profile"
 
@@ -679,9 +706,7 @@ def _distribute(readings: list[dict], params: dict, tz) -> dict:
 
     quantity: dict = defaultdict(float)
     covered: dict = defaultdict(float)
-    for a, b in zip(readings, readings[1:]):
-        t0, t1 = a["ts"], b["ts"]
-        delta = b["index_value"] - a["index_value"]
+    for t0, t1, delta in spans:
         if delta < 0 or t1 <= t0:
             continue
         parts = []                                                # (heure, secondes de l'heure dans l'intervalle)
@@ -701,10 +726,17 @@ def _distribute(readings: list[dict], params: dict, tz) -> dict:
     return {hour: q for hour, q in quantity.items() if covered[hour] >= 3600.0 - EPSILON}
 
 
-def refresh_manual(conn, source_code: str) -> int:
-    """(Re)répartit les relevés d'index d'une source manuelle -> flow_source_value (origin 'manual', qualité 1) ; retourne le nombre de lignes.
+def _day_entries(conn, source_id: int) -> list[tuple[dt.date, float]]:
+    """Quantités saisies par jour local d'une source (`flow_source_day`), du plus ancien au plus récent."""
+    return [(r["day"], r["quantity"]) for r in _q(conn, "SELECT day, quantity FROM flow_source_day WHERE source_id = %s ORDER BY day", (source_id,))]
 
-    Avant le premier relevé et après le dernier : rien. Les lignes que les relevés ne produisent plus sont retirées ; les valeurs
+
+def refresh_manual(conn, source_code: str) -> int:
+    """(Re)répartit les saisies d'une source manuelle -> flow_source_value (origin 'manual', qualité 1) ; retourne le nombre de lignes.
+
+    Deux modes (`params.entry`) : relevés d'index cumulés (défaut : la consommation entre deux relevés est répartie sur l'intervalle) ou quantité
+    saisie par jour local (`day` : chaque jour est réparti sur ses propres heures, un jour sans saisie ne produit rien, jamais 0).
+    Avec des relevés : avant le premier relevé et après le dernier : rien. Les lignes que les relevés ne produisent plus sont retirées ; les valeurs
     saisies directement (qualité 0) ne sont jamais touchées.
     """
     src = _one(conn, "SELECT source_id, kind, params FROM flow_source WHERE code = %s", (source_code,))
@@ -718,7 +750,10 @@ def refresh_manual(conn, source_code: str) -> int:
     with conn.transaction():
         site = _one(conn, "SELECT timezone FROM site")
         tz = ZoneInfo(site["timezone"]) if site else UTC
-        rows = _distribute(_readings(conn, src["source_id"]), params, tz)
+        if is_day_entry(params):                                  # quantité saisie par jour local : répartie sur les heures de CE jour
+            rows = _spread(_day_spans(_day_entries(conn, src["source_id"]), tz), params, tz)
+        else:
+            rows = _distribute(_readings(conn, src["source_id"]), params, tz)
         _store_values(conn, src["source_id"], rows, "manual", 1)
     return len(rows)
 

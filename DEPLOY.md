@@ -1,6 +1,6 @@
 # DEPLOY.md : mettre flowmon sur un serveur (Docker Compose derrière le nginx du serveur)
 
-Trois conteneurs (`docker-compose.prod.yml`) : **db** (PostgreSQL + TimescaleDB, aucun port publié), **api** (`flowmon serve` : API + simulation en continu)
+Trois conteneurs (`docker-compose.prod.yml`) : **db** (PostgreSQL + TimescaleDB, aucun port publié), **api** (`flowmon serve` : API ; simulation en continu éteinte par défaut, voir « Simulation »)
 et **web** (nginx : sert l'interface et relaie `/api` vers l'API ; publié seulement en local sur `127.0.0.1:8080`).
 Le domaine et le HTTPS restent gérés par le **nginx du serveur**, qui redirige le domaine vers `127.0.0.1:8080`. Rien n'est changé aux ports 80/443 ni aux autres sites.
 
@@ -25,13 +25,29 @@ Pour un autre domaine ou un autre serveur : créer un site nginx dont le `locati
 
 ```bash
 cp env.prod.example .env
-nano .env        # POSTGRES_PASSWORD (openssl rand -hex 24), comptes de test (voir plus bas)
+nano .env        # POSTGRES_PASSWORD (openssl rand -hex 24), SIMULATION (on pour un site d'essai), comptes de test (voir plus bas)
 docker compose -f docker-compose.prod.yml up -d --build
-docker compose -f docker-compose.prod.yml logs -f api      # attendre « rattrapage terminé » (une à deux secondes), Ctrl+C pour quitter
+docker compose -f docker-compose.prod.yml logs -f api      # Ctrl+C pour quitter ; avec SIMULATION=on, attendre « rattrapage terminé » (une à deux secondes)
 ```
 
 La première construction prend quelques minutes (installation des dépendances, compilation de l'interface). Au démarrage de l'API : chargement du fichier d'usine,
-création des comptes de test (si demandé), puis simulation de 60 jours d'historique (mesures, prix du marché, niveau et pleins de la citerne).
+création des comptes de test (si demandé). La base reste vide de mesures tant que la simulation n'est pas allumée (voir ci-dessous).
+
+## Simulation (éteinte par défaut)
+
+La simulation en continu n'est **pas** lancée par défaut : sans elle, l'application ne contient que des données réelles, saisies ou importées. La variable `SIMULATION` du `.env`
+(transmise à l'API sous le nom `FLOWMON_SIMULATION`) la commande : `off` (défaut, variable absente ou vide = off) ou `on`. Valeurs acceptées : `on`, `1`, `true`, `yes`, `oui` / `off`, `0`, `false`, `no`, `non` ;
+toute autre valeur empêche l'API de démarrer (message dans les logs). L'ancienne variable `FLOWMON_LIVE` et l'option `--no-live` n'existent plus : si `FLOWMON_LIVE` est encore dans l'environnement,
+l'API refuse de démarrer et renvoie vers `FLOWMON_SIMULATION`.
+
+- **Site de démonstration / d'essai** (ex. bepos.be) : `SIMULATION=on` dans `.env`. Au démarrage l'API simule 60 jours d'historique (mesures, prix du marché, niveau et pleins de la citerne), puis une heure de plus à chaque heure pleine ; tout ce qui est écrit porte `origin = 'simulated'`.
+- **Chez un client réel** : `SIMULATION=off`, jamais `on`.
+- **Parties de la simulation** (sans effet si `SIMULATION=off`) : la variable `SIMULATION_PARTS` du `.env` (transmise sous le nom `FLOWMON_SIMULATION_PARTS`) choisit ce que la simulation écrit en plus des mesures
+  de ses capteurs simulés (toujours écrites) : `computed` (flux calculés : pertes, rendement), `stocks` (niveaux, pleins, livraisons et jauges simulés), `prices` (prix du marché). Liste séparée par des virgules
+  (casse et espaces ignorés) ; variable absente ou vide = toutes ; `none` = aucune ; un nom inconnu empêche l'API de démarrer. Ex. `SIMULATION_PARTS=stocks,prices`. Un flux qui n'a plus de valeur reste
+  absent (jamais 0). Désactiver une partie n'efface rien de ce qui est déjà en base (voir `flowmon purge-simulated`).
+- Un site déjà installé avant ce changement et qui doit garder sa simulation : ajouter `SIMULATION=on` dans son `.env` avant `up -d --build` (sinon elle s'arrête ; les valeurs déjà écrites restent, marquées `simulated`).
+- Le fichier d'usine chargé au démarrage (`FLOWMON_CONFIG`) ne change pas.
 
 Vérifier d'abord en local sur le serveur : `curl -s http://127.0.0.1:8080/api/v1/health` (réponse `"status":"ok"`), puis ouvrir `https://<domaine>`.
 
@@ -54,6 +70,13 @@ docker compose -f docker-compose.prod.yml up -d --build
 ```
 Les données (volume `pgdata`) sont conservées ; les migrations de base s'appliquent toutes seules au démarrage. Le schéma complet (`db/schema.sql`) ne s'exécute qu'à la création
 du volume : ne jamais faire `down -v` sur un serveur qui contient des données à garder.
+
+## Recevoir les lectures de vrais capteurs
+
+`POST /api/v1/ingest/readings` accepte les lectures avec un jeton (`Authorization: Bearer`), sans compte. Créer un jeton :
+`docker compose -f docker-compose.prod.yml exec api flowmon ingest-token create --name "Collecteur atelier"` (affiché une seule fois ; `list`, `revoke N`).
+Le nginx doit laisser passer les requêtes POST de cette route et l'en-tête `Authorization`. La limite de débit (60 appels / minute / jeton) est propre à chaque processus de l'API.
+Sous TimescaleDB, la table `sensor_reading` devient une hypertable : à vérifier au premier déploiement (non testé hors PostgreSQL simple).
 
 ## Sauvegarde (à programmer dès que les données comptent)
 

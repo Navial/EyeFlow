@@ -81,6 +81,8 @@ def create_app(database_url: str | None = None, live: LiveSettings | None = None
     app.state.login_limiter = limiter or LoginRateLimiter()
     app.state.registration_limiter = registration_limiter or RegistrationLimiter()
     app.state.max_pending = MAX_PENDING_ACCOUNTS if max_pending is None else max_pending
+    from .. import ingest
+    app.state.ingest_limiter = ingest.RateLimiter()          # limite de débit par jeton d'ingestion (60 appels / minute), en mémoire
 
     from .auth_deps import ApiError, require_permission
     from .middleware import ApiGuardMiddleware
@@ -107,8 +109,9 @@ def create_app(database_url: str | None = None, live: LiveSettings | None = None
                        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"], allow_headers=["*"])
 
     from .. import projects
-    from . import (routes_admin, routes_analysis, routes_auth, routes_core, routes_costs, routes_edit, routes_flows, routes_graph,
-                   routes_pricing, routes_projects, routes_sources, routes_storage, routes_users, routes_wiki)
+    from . import (routes_admin, routes_alerts, routes_analysis, routes_auth, routes_core, routes_costs, routes_edit, routes_flows, routes_graph,
+                   routes_pricing, routes_projects, routes_sources, routes_storage, routes_users, routes_wiki,
+                   routes_audit, routes_data, routes_ingest)
     app.state.editor = routes_edit.ConfigEditor(config_path) if config_path else None
     app.state.projects_dir = projects.projects_dir(config_path, projects_dir)
     app.state.editors = {}                       # éditeurs des fichiers de projets, créés à la demande (routes_edit.project_editor)
@@ -117,7 +120,7 @@ def create_app(database_url: str | None = None, live: LiveSettings | None = None
     # Toute route de données exige la permission `data.read`. Une nouvelle route de données DOIT être dans cette boucle
     # (ou porter elle-même Depends(require_permission(...))) : un test vérifie que rien n'est ouvert par oubli.
     for module in (routes_core, routes_graph, routes_analysis, routes_admin, routes_storage, routes_wiki, routes_sources,
-                   routes_flows):
+                   routes_flows, routes_alerts, routes_data, routes_ingest):
         app.include_router(module.router, prefix="/api/v1", dependencies=data_read)
     app.include_router(routes_projects.list_router, prefix="/api/v1", dependencies=data_read)
     # Écran Coûts, tarifs, prix du marché : en plus de `data.read`, la permission `finance.read` (pas l'ouvrier). Les routes de
@@ -127,8 +130,8 @@ def create_app(database_url: str | None = None, live: LiveSettings | None = None
     app.include_router(routes_pricing.router, prefix="/api/v1", dependencies=finance_read)      # écriture : finance.edit, déclaré route par route
     # Routes ouvertes ou gérant elles-mêmes leur accès : /health, /auth/* (register et login ouverts, le reste exige une session)
     # /admin/users... (permission users.manage déclarée dans le routeur) et l'édition de la configuration (config.edit, idem).
-    for router in (routes_auth.health_router, routes_auth.router, routes_users.router, routes_edit.router, routes_projects.edit_router, routes_wiki.edit_router,
-                   routes_sources.edit_router, routes_flows.edit_router):
+    for router in (routes_auth.health_router, routes_auth.router, routes_users.router, routes_edit.router, routes_projects.edit_router, routes_projects.admin_router, routes_wiki.edit_router,
+                   routes_sources.edit_router, routes_flows.edit_router, routes_audit.router, routes_ingest.tokens_router, routes_ingest.ingest_router):
         app.include_router(router, prefix="/api/v1")
     return app
 
@@ -136,8 +139,8 @@ def create_app(database_url: str | None = None, live: LiveSettings | None = None
 def app_factory() -> FastAPI:
     """Pour uvicorn : `uvicorn flowmon.api.app:app_factory --factory [--workers N]`.
 
-    Simulation en continu active par défaut, réglée par les variables d'environnement (FLOWMON_LIVE=off pour la couper,
-    FLOWMON_CONFIG, FLOWMON_SIM_CONFIG, FLOWMON_LIVE_DAYS, FLOWMON_LIVE_MARGIN). Avec plusieurs workers, un verrou
-    consultatif PostgreSQL désigne l'unique worker qui écrit.
+    Simulation en continu ÉTEINTE par défaut ; FLOWMON_SIMULATION=on la lance (valeur inconnue, ou ancienne FLOWMON_LIVE présente :
+    erreur au démarrage). Autres réglages : FLOWMON_CONFIG, FLOWMON_SIM_CONFIG, FLOWMON_LIVE_DAYS, FLOWMON_LIVE_MARGIN. Avec plusieurs
+    workers, un verrou consultatif PostgreSQL désigne l'unique worker qui écrit.
     """
     return create_app(live=settings_from_env(), config_path=os.environ.get("FLOWMON_CONFIG") or None)

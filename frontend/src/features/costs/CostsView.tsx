@@ -76,7 +76,8 @@ export function CostsView({ site }: { site: SiteInfo }) {
   const biggest = totals[0]
   const presetLabel = (p: Preset) => (p === 'month' ? t('costs.preset.month') : p === 'custom' ? t('layers.range.custom') : t('layers.range.days', { n: PRESET_DAYS[p] }))
   const csv = (path: string, extra: Record<string, string>) => (ready ? apiUrl(path, { from, to, format: 'csv', ...extra }) : '#')
-  const empty = !billQ.isPending && stack.series.length === 0
+  // Sans aucune mesure (`ready` faux : pas de dernière date), les requêtes ne partent pas : pas de totaux, jamais « 0,00 € » à la place d'une valeur absente.
+  const empty = !ready || (!billQ.isPending && stack.series.length === 0)
   const error = billQ.error ?? entityQ.error
   const money = (v: number | null) => fmtMoney(v, currency)
 
@@ -104,7 +105,7 @@ export function CostsView({ site }: { site: SiteInfo }) {
       <p className="muted layers-help">{t('costs.help')}</p>
       <CoverageBand period={ready ? { from, to } : null} resourceName={(code, fallback) => looks.get(code)?.name ?? fallback} />
       {error && <div className="overlay-msg is-error">{(error as Error).message}</div>}
-      {!error && empty && <div className="overlay-msg">{t('costs.empty')}</div>}
+      {!error && empty && <p className="muted">{t('costs.empty')}</p>}
 
       {!empty && (
         <>

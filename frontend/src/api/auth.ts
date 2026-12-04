@@ -1,7 +1,9 @@
 /** Appels de l'API d'authentification et d'administration des comptes. Les erreurs sont des `ApiError` avec leur `code` (voir auth/errors.ts). */
 import type { Lang } from '../i18n/core'
-import { ApiError, apiError, apiUrl, getJson, patchJson, postJson } from './client'
-import type { AdminUser, AuthUser, HealthInfo, RoleCode, RoleInfo } from './authTypes'
+import { ApiError, apiError, apiUrl, deleteJson, getJson, patchJson, postJson, putJson } from './client'
+import type {
+  AdminSession, AdminUser, AuthUser, CreateUserInput, HealthInfo, PatchUserInput, RoleInfo, UserAlertNotifications, UserAlertNotificationsInput,
+} from './authTypes'
 
 /**
  * GET /health. Route ouverte : renvoie aussi `auth` quand la base ne répond pas (503), ce qui permet de savoir s'il faut une connexion.
@@ -72,11 +74,40 @@ export function rejectUser(id: number): Promise<void> {
   return postJson(`/admin/users/${id}/reject`)
 }
 
-export async function patchUser(id: number, changes: { role?: RoleCode | string; status?: 'active' | 'disabled' }): Promise<AdminUser> {
+export async function patchUser(id: number, changes: PatchUserInput): Promise<AdminUser> {
   return (await patchJson<{ user: AdminUser }>(`/admin/users/${id}`, changes)).user
 }
 
 /** Mot de passe temporaire, renvoyé UNE seule fois par le serveur. */
 export async function resetPassword(id: number): Promise<string> {
   return (await postJson<{ temporary_password: string }>(`/admin/users/${id}/reset-password`)).temporary_password
+}
+
+/** Crée un compte ACTIF sans passer par l'inscription ; le mot de passe temporaire n'est renvoyé qu'ici (une seule fois). */
+export async function createUser(input: CreateUserInput): Promise<{ user: AdminUser; temporary_password: string }> {
+  return postJson<{ user: AdminUser; temporary_password: string }>('/admin/users', input)
+}
+
+/** Supprime un compte DÉSACTIVÉ ; `confirm` = son adresse e-mail (le serveur la compare : 422 `confirm_mismatch`). */
+export function deleteUser(id: number, confirm: string): Promise<void> {
+  return deleteJson(`/admin/users/${id}?confirm=${encodeURIComponent(confirm)}`)
+}
+
+export function listSessions(id: number, signal?: AbortSignal): Promise<AdminSession[]> {
+  return getJson<AdminSession[]>(`/admin/users/${id}/sessions`, undefined, signal)
+}
+
+/** Force la déconnexion d'UNE session (identifiant opaque donné par la liste). 204 sans corps. */
+export function revokeSession(userId: number, sessionId: string): Promise<void> {
+  return deleteJson(`/admin/users/${userId}/sessions/${encodeURIComponent(sessionId)}`)
+}
+
+/** Force la déconnexion du compte : supprime TOUTES ses sessions. 204 sans corps. */
+export function revokeAllSessions(userId: number): Promise<void> {
+  return deleteJson(`/admin/users/${userId}/sessions`)
+}
+
+/** Règle l'e-mail d'alerte et la gravité minimale d'un compte (permission users.manage) ; les champs absents ne changent pas. */
+export function putUserAlertNotifications(id: number, body: UserAlertNotificationsInput): Promise<UserAlertNotifications> {
+  return putJson<UserAlertNotifications>(`/users/${id}/alert-notifications`, body)
 }

@@ -74,6 +74,9 @@ export function toApiTime(epoch: number): string {
 const HOUR = 3600000
 export { HOUR }
 
+/** Heure UTC pleine qui contient l'instant : les mesures sont alignées sur l'heure UTC, pas sur l'heure locale. */
+export const floorHour = (epoch: number): number => Math.floor(epoch / HOUR) * HOUR
+
 // Les formateurs de date dépendent de la langue : on les garde par (locale, fuseau, options).
 const dateFormats = new Map<string, Intl.DateTimeFormat>()
 function dateFormat(timeZone: string, options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
@@ -102,22 +105,50 @@ export function fmtHour(h: number): string {
   return translate('fmt.hour', { h, hh: pad(h) })
 }
 
-/** Début de l'heure : « dim. 25 oct., 17 h » */
+/**
+ * Heure d'horloge d'un début de mesure : « 17 h » / « 17:00 » quand elle tombe pile (la plupart des fuseaux), « 17:30 » / « 17:45 » sinon.
+ * Les mesures commencent à l'heure UTC pleine : dans un fuseau décalé de 30 ou 45 minutes (Asia/Kolkata, Asia/Kathmandu) elles commencent à xx:30 ou xx:45
+ * locales, et écrire seulement « 17 h » ferait lire l'heure suivante ou précédente.
+ */
+export function fmtClock(h: number, min = 0): string {
+  return min === 0 ? fmtHour(h) : `${pad(h)}:${pad(min)}`
+}
+
+/** Minuit local pile (heure ET minute) : sépare deux jours. Une mesure qui commence à 00:30 (fuseau à demi-heure) n'est PAS minuit. */
+export const isMidnight = (p: Pick<Parts, 'h' | 'min'>): boolean => p.h === 0 && p.min === 0
+
+/** Début de l'heure : « dim. 25 oct., 17 h » (« dim. 25 oct., 17:30 » dans un fuseau décalé de 30 minutes) */
 export function fmtHourStart(epoch: number, tz: string): string {
-  return `${fmtDay(epoch, tz)}, ${fmtHour(zonedParts(epoch, tz).h)}`
+  const start = floorHour(epoch)                       // l'heure de mesure qui contient l'instant (alignée sur l'heure UTC)
+  const p = zonedParts(start, tz)
+  return `${fmtDay(start, tz)}, ${fmtClock(p.h, p.min)}`
 }
 
 /** « dim. 25 oct., 17 h – 18 h » */
 export function fmtHourRange(epoch: number, tz: string): string {
-  const a = zonedParts(epoch, tz), b = zonedParts(epoch + HOUR, tz)
-  return `${fmtDay(epoch, tz)}, ${fmtHour(a.h)} – ${fmtHour(b.h)}`
+  const start = floorHour(epoch)
+  const a = zonedParts(start, tz), b = zonedParts(start + HOUR, tz)
+  return `${fmtDay(start, tz)}, ${fmtClock(a.h, a.min)} – ${fmtClock(b.h, b.min)}`
+}
+
+/**
+ * Débuts de mesure (heures UTC pleines) du jour local `date`, dans l'ordre : 24 en général, 23 ou 25 les jours de changement d'heure. Chacun
+ * appartient au jour où il COMMENCE (même règle que l'agrégat journalier du serveur). Dans un fuseau décalé de 30 ou 45 minutes ils tombent à xx:30 / xx:45.
+ */
+export function localHourStarts(date: string, tz: string): number[] {
+  const from = startOfLocalDay(date, tz)
+  const to = startOfLocalDay(addDays(date, 1), tz)
+  const out: number[] = []
+  for (let t = Math.ceil(from / HOUR) * HOUR; t < to; t += HOUR) out.push(t)
+  return out
 }
 
 /** Étiquette d'un point de série selon la granularité ('t' vient de l'API : ISO complet ou 'AAAA-MM-JJ'). */
 export function fmtBucket(t: string, granularity: string, tz: string): string {
   if (granularity === 'hour') {
-    const e = Date.parse(t)
-    return `${fmtDay(e, tz)} ${fmtHour(zonedParts(e, tz).h)}`
+    const e = floorHour(Date.parse(t))
+    const p = zonedParts(e, tz)
+    return `${fmtDay(e, tz)} ${fmtClock(p.h, p.min)}`
   }
   const { y, m, d } = parseDate(t.slice(0, 10))
   const date = new Date(Date.UTC(y, m - 1, d))

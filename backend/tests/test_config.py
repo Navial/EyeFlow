@@ -302,11 +302,11 @@ def test_i18n_split_text_and_dictionary():
 
 def test_demo_names_are_translated_into_every_language():
     cfg = read_config(DEMO)
-    labelled = ([cfg["site"]] + cfg["resources"] + cfg["zones"] + cfg["entities"]
-                + [f for f in cfg["flows"] if f.get("name")])
-    assert len(labelled) == 1 + 13 + 6 + 24
+    labelled = (cfg["resources"] + cfg["zones"] + cfg["entities"] + [f for f in cfg["flows"] if f.get("name")])
+    assert len(labelled) == 13 + 6 + 24
     for item in labelled:
-        assert isinstance(item["name"], dict) and set(item["name"]) == set(I18N_LANGS), item.get("code", "site")
+        assert isinstance(item["name"], dict) and set(item["name"]) == set(I18N_LANGS), item.get("code")
+    assert cfg["site"]["name"] == "Usine démo (fictive)"                              # le nom du site n'est PAS traduit (NOTES_N.md §6)
     described = [f for f in cfg["flows"] if isinstance(f.get("description"), dict)]
     assert len(described) == 20
     assert all(set(f["description"]) == set(I18N_LANGS) for f in described)
@@ -322,6 +322,24 @@ def test_a_plain_text_name_is_accepted_everywhere():
         raw["flows"][0]["name"] = "Autoconsommation"
         raw["flows"][0]["description"] = "Texte simple"
     assert errors_after(mutate) == []
+
+
+def test_site_name_is_one_text_of_1_to_80_characters():
+    from flowmon.config import SITE_NAME_MAX, site_name
+    assert SITE_NAME_MAX == 80
+    assert errors_after(lambda raw: raw["site"].__setitem__("name", "x" * 80)) == []
+    assert has(errors_after(lambda raw: raw["site"].__setitem__("name", "x" * 81)), "site.name : 80 caractères au plus")
+    assert has(errors_after(lambda raw: raw["site"].__setitem__("name", ["liste"])), "`name` doit être un texte ou un dictionnaire")
+    assert has(errors_after(lambda raw: raw["site"].__setitem__("name", {"de": "Werk"})), "langue inconnue 'de'")
+    assert site_name("  Usine  ") == "Usine" and site_name(None) is None and site_name("  ") is None and site_name({}) is None
+
+
+def test_an_old_site_name_dictionary_is_still_accepted_and_keeps_en_else_the_first_language():
+    from flowmon.config import site_name
+    assert site_name({"fr": "Usine", "it": "Stabilimento", "en": "Plant"}) == "Plant"
+    assert site_name({"it": "Stabilimento", "fr": "Usine"}) == "Usine"                 # sans anglais : en > fr > it
+    assert errors_after(lambda raw: raw["site"].__setitem__("name", {"en": "Plant", "fr": "Usine", "it": "Stabilimento"})) == []
+    assert has(errors_after(lambda raw: raw["site"].__setitem__("name", {"en": "x" * 81})), "site.name : 80 caractères au plus")
 
 
 def test_a_name_dictionary_with_a_single_language_is_accepted():

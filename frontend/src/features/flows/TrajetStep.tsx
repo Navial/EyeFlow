@@ -2,11 +2,13 @@ import { useState, type FormEvent } from 'react'
 import { usePatchFlow } from '../../api/flows'
 import type { FlowOverview, Resource } from '../../api/types'
 import { useT } from '../../i18n'
+import { fmtPercent } from '../../lib/format'
+import { routeHref } from '../../state/route'
 import { useEditor } from '../edit/EditContext'
 import { Field, LossCheck, UsageControls } from '../edit/EditDialog'
 import { useCanEdit } from '../edit/useCanEdit'
 import { ServerError } from '../sources/ConfirmDialog'
-import { buildPatch, draftFrom, fromName, toName, trajetProblems, usageSummary, type TrajetDraft } from './model'
+import { buildPatch, draftFrom, fromName, hasLowPct, isLowPct, lowPctProblems, toName, trajetProblems, usageSummary, type TrajetDraft } from './model'
 import { ResourceLabel } from './parts'
 
 /**
@@ -17,7 +19,7 @@ export function TrajetStep({ flow, resource }: { flow: FlowOverview; resource: R
   const t = useT()
   const canEdit = useCanEdit()
   // Le brouillon est repris à zéro quand les valeurs du serveur changent (après un enregistrement, ou si quelqu'un d'autre a modifié le flux).
-  const signature = JSON.stringify([flow.loss, flow.usage, flow.max, flow.description])
+  const signature = JSON.stringify([flow.loss, flow.usage, flow.max, flow.low_pct ?? null, flow.description])
   return (
     <div className="fx-trajet">
       <dl className="fx-kv">
@@ -39,6 +41,9 @@ function TrajetReadOnly({ flow }: { flow: FlowOverview }) {
       <dl className="fx-kv">
         <div><dt>{t('edit.flowKind')}</dt><dd>{flow.loss ? t('flows.trajet.kind.loss') : t('flows.trajet.kind.useful')}</dd></div>
         <div><dt>{t('edit.flowUsageField')}</dt><dd>{usageSummary(flow)}</dd></div>
+        {!flow.loss && flow.usage === 'storage' && (
+          <div><dt>{t('flows.lowPct')}</dt><dd>{isLowPct(flow.low_pct) ? fmtPercent(flow.low_pct / 100) : <span className="muted">{t('flows.lowPct.default')}</span>}</dd></div>
+        )}
         <div><dt>{t('edit.description')}</dt><dd>{flow.description || <span className="muted">—</span>}</dd></div>
       </dl>
       <p className="muted fx-note">{t('flows.trajet.readonly')}</p>
@@ -54,7 +59,7 @@ function TrajetForm({ flow }: { flow: FlowOverview }) {
   const [attempted, setAttempted] = useState(false)
   const body = buildPatch(flow, draft)
   const dirty = Object.keys(body).length > 0
-  const problems = trajetProblems(draft)
+  const problems = [...trajetProblems(draft), ...lowPctProblems(draft)]
   const set = (p: Partial<TrajetDraft>) => setDraft((d) => ({ ...d, ...p }))
 
   const submit = (e: FormEvent) => {
@@ -77,9 +82,23 @@ function TrajetForm({ flow }: { flow: FlowOverview }) {
         {!draft.loss && (
           <div className="ffield is-wide">
             <span className="ffield-label">{t('edit.flowUsageField')}</span>
-            <UsageControls usage={draft.usage} max={draft.max} unit={flow.unit} onUsage={(usage) => set({ usage })} onMax={(max) => set({ max })} />
+            <div className="fx-usage-row">
+              <UsageControls usage={draft.usage} max={draft.max} unit={flow.unit} onUsage={(usage) => set({ usage })} onMax={(max) => set({ max })} />
+              {hasLowPct(draft) && (
+                <label className="fx-low">
+                  <span>{t('flows.lowPct')}</span>
+                  <input type="text" inputMode="decimal" value={draft.lowPct} placeholder={t('flows.lowPct.default')} aria-invalid={attempted && problems.includes('low_invalid') ? true : undefined}
+                    onChange={(e) => set({ lowPct: e.target.value })} />
+                  <span className="muted">%</span>
+                </label>
+              )}
+            </div>
             <span className="ffield-hint">{t('edit.flowUsageHint')}</span>
+            {hasLowPct(draft) && (
+              <span className="ffield-hint">{t('flows.lowPct.hint')} <a href={routeHref('alerts', { tab: 'rules' })}>{t('flows.lowPct.rules')}</a></span>
+            )}
             {attempted && problems.includes('max_invalid') && <span className="field-error">{t('edit.problem.max')}</span>}
+            {attempted && problems.includes('low_invalid') && <span className="field-error">{t('flows.problem.lowPct')}</span>}
           </div>
         )}
         <Field label={t('edit.description')} wide>

@@ -3,16 +3,21 @@
  * ordre de priorité, libellés d'état, relevés d'index, comparaison des séries. Sans React ni réseau ; testée dans model.test.ts.
  */
 import type {
-  FlowSource, FlowSourcesResponse, FlowSourcesSeriesResponse, GraphResponse, SourceEvent, SourceInput, SourceKind, SourceMethod, SourceReading,
+  FlowSource, FlowSourcesResponse, FlowSourcesSeriesResponse, GraphResponse, SourceEvent, SensorNature, SourceInput, SourceKind, SourceMethod, SourceReading,
   SourceState, SourceStatus,
 } from '../../api/types'
+import type { SourceDay } from '../../api/sourcesTypes'
+import { hasPermission, type AuthState } from '../../auth/model'
 import { getLocale } from '../../i18n/core'
 import { addDays, localDate, parseDate, toApiTime, zonedParts, zonedToEpoch } from '../../lib/time'
 import { codeFromName, nameFields, namePayload, uniqueCode, type NameFields } from '../edit/codes'
 
 // ----------------------------------------------------------------------------- constantes
-/** Protocoles possibles d'un capteur (valeurs de la table `sensor`). */
-export const SENSOR_PROTOCOLS = ['simulated', 'manual', 'modbus', 'mqtt', 'mbus', 'api', 'pulse', 'other'] as const
+/**
+ * Le protocole d'un capteur n'est ni affiché ni saisi (aucun code ne le lit : NOTES_O §5.5). Le contrat de création l'exige pourtant (`sensor.protocol`
+ * obligatoire, valeur parmi celles de la table) : un capteur créé dans l'interface reçoit la valeur neutre « other ». À la modification on ne l'envoie pas (l'API garde l'ancienne).
+ */
+export const NEUTRAL_PROTOCOL = 'other'
 /** État du matériel proposé à la saisie (`simulated` n'est conservé que pour un capteur qui l'a déjà : voir `hardwareStatusChoices`). */
 export const HARDWARE_STATUSES = ['planned', 'installed', 'faulty', 'removed'] as const
 export const METHODS: readonly SourceMethod[] = ['fixed_rate', 'flow_ratio', 'nominal_power', 'hourly_profile']
@@ -23,6 +28,10 @@ export const DEFAULT_STALE_HOURS = 3
 export const MAX_STALE_HOURS = 720
 /** Écart toléré par défaut entre deux sources (en %), appliqué par le serveur quand la source n'a pas de valeur propre (NOTES_H.md §11.1). */
 export const DEFAULT_DRIFT_TOLERANCE = 15
+/** Réglages de lecture d'un capteur par défaut (contrat NOTES_O §15.2). */
+export const DEFAULT_SENSOR_NATURE: SensorNature = 'index'
+export const DEFAULT_SENSOR_FACTOR = 1
+export const DEFAULT_MAX_GAP_MINUTES = 15
 /** Période des chiffres affichés : les 7 derniers jours (comme le bilan du panneau de détail). */
 export const PERIOD_DAYS = 7
 const EPS = 1e-9
@@ -106,9 +115,16 @@ export interface SourceForm {
   /** Écart toléré en % : vide = valeur par défaut (15 %) ; 0 = pas de contrôle ; sinon 1 à 100. */
   driftTolerance: string
   // capteur
-  protocol: string
   model: string
   hardwareStatus: string
+  /** Ce que le capteur envoie : index cumulé (défaut) ou valeur instantanée. */
+  nature: SensorNature
+  /** Multiplicateur des lectures (> 0). */
+  factor: string
+  /** Valeur de rebouclage d'un compteur d'index ; vide = aucune. Sans objet pour une valeur instantanée. */
+  rollover: string
+  /** Écart maximal entre deux lectures, en minutes (entier >= 1). */
+  maxGapMinutes: string
   // estimation
   method: SourceMethod
   quantityPerHour: string
@@ -130,15 +146,17 @@ export interface SourceForm {
   weekend: string[]
   // manuel
   distribute: 'flat' | 'profile'
+  /** Mode de saisie d'une source manuelle : index cumulé d'un compteur (défaut) ou quantité estimée par jour (`params.entry: day`). Ne se change pas après la création. */
+  entry: 'index' | 'day'
 }
 
 export function emptyForm(kind: SourceKind, priority: number): SourceForm {
   return {
     kind, name: { en: '', fr: '', it: '' }, priority: String(priority), status: 'active', validFrom: '', validTo: '', staleAfterHours: String(DEFAULT_STALE_HOURS), driftTolerance: '',
-    protocol: '', model: '', hardwareStatus: 'installed',
+    model: '', hardwareStatus: 'installed', nature: DEFAULT_SENSOR_NATURE, factor: String(DEFAULT_SENSOR_FACTOR), rollover: '', maxGapMinutes: String(DEFAULT_MAX_GAP_MINUTES),
     method: 'fixed_rate', quantityPerHour: '', schedule: [], ratioFlow: '', ratio: '', offsetPerHour: '',
     powerPerHour: '', runningFlow: '', runningThreshold: '0', loadPercent: '100', idlePerHour: '0',
-    totalMode: 'daily', totalPerDay: '', anchor: '', weekday: emptyCells(), weekend: emptyCells(), distribute: 'flat',
+    totalMode: 'daily', totalPerDay: '', anchor: '', weekday: emptyCells(), weekend: emptyCells(), distribute: 'flat', entry: 'index',
   }
 }
 
@@ -160,9 +178,12 @@ export function formFromSource(s: FlowSource): SourceForm {
   f.driftTolerance = numberText(s.drift_tolerance_pct)
   const p: Record<string, unknown> = isRecord(s.params) ? s.params : {}
   if (s.kind === 'sensor' && s.sensor) {
-    f.protocol = s.sensor.protocol
     f.model = s.sensor.model ?? ''
     f.hardwareStatus = s.sensor.status
+    f.nature = s.sensor.nature === 'rate' ? 'rate' : DEFAULT_SENSOR_NATURE
+    f.factor = numberText(s.sensor.factor ?? DEFAULT_SENSOR_FACTOR)
+    f.rollover = numberText(s.sensor.rollover)
+    f.maxGapMinutes = numberText(s.sensor.max_gap_minutes ?? DEFAULT_MAX_GAP_MINUTES)
   }
   if (s.kind === 'estimate' && s.method) {
     f.method = s.method
@@ -185,6 +206,7 @@ export function formFromSource(s: FlowSource): SourceForm {
     if (typeof p.anchor === 'string' && p.anchor) { f.totalMode = 'anchor'; f.anchor = p.anchor } else f.totalPerDay = numberText(p.total_per_day)
   }
   if (s.kind === 'manual') {
+    f.entry = p.entry === 'day' ? 'day' : 'index'
     f.distribute = p.distribute === 'profile' ? 'profile' : 'flat'
     f.weekday = asCells(p.weekday)
     f.weekend = asCells(p.weekend)
@@ -194,14 +216,15 @@ export function formFromSource(s: FlowSource): SourceForm {
 
 // ----------------------------------------------------------------------------- validation
 export type FieldKey =
-  | 'name' | 'priority' | 'validFrom' | 'validTo' | 'stale' | 'tolerance' | 'protocol'
+  | 'name' | 'priority' | 'validFrom' | 'validTo' | 'stale' | 'tolerance'
   | 'quantity' | 'schedule' | 'ratioFlow' | 'ratio' | 'offset' | 'power' | 'runningFlow' | 'threshold' | 'load' | 'idle'
-  | 'weekday' | 'weekend' | 'total' | 'anchor'
+  | 'weekday' | 'weekend' | 'total' | 'anchor' | 'factor' | 'rollover' | 'maxGap'
 
 export type ProblemCode =
-  | 'name_required' | 'priority_invalid' | 'date_invalid' | 'dates_order' | 'stale_invalid' | 'tolerance_invalid' | 'protocol_required'
+  | 'name_required' | 'priority_invalid' | 'date_invalid' | 'dates_order' | 'stale_invalid' | 'tolerance_invalid'
   | 'quantity_invalid' | 'schedule_days' | 'schedule_hours' | 'flow_required' | 'flow_same' | 'flow_unknown' | 'ratio_invalid' | 'offset_invalid'
   | 'power_invalid' | 'threshold_invalid' | 'load_invalid' | 'idle_invalid' | 'weights_invalid' | 'weights_zero' | 'total_invalid' | 'anchor_required'
+  | 'factor_invalid' | 'rollover_invalid' | 'max_gap_invalid'
 
 export interface Problem { field: FieldKey; code: ProblemCode; /** Rang de la plage horaire fautive (champ `schedule`). */ index?: number }
 
@@ -255,6 +278,28 @@ export function parseTolerance(text: string): number | null | undefined {
   return n === 0 || (n >= 1 && n <= 100) ? n : undefined
 }
 
+/** Facteur d'un capteur : nombre strictement positif ; null sinon (un champ vide n'est pas 1 : le serveur refuse l'absence de valeur lisible). */
+export function parseFactor(text: string): number | null {
+  const n = parseNumber(text)
+  return n !== null && n > 0 ? n : null
+}
+
+/** Valeur de rebouclage : vide = aucune (null) ; sinon un nombre strictement positif ; undefined = illisible. */
+export function parseRollover(text: string): number | null | undefined {
+  if (text.trim() === '') return null
+  const n = parseNumber(text)
+  return n !== null && n > 0 ? n : undefined
+}
+
+/** Mêmes règles que le serveur : facteur > 0, rebouclage > 0 (index seulement), écart maximal entier >= 1 minute. */
+function sensorProblems(f: SourceForm): Problem[] {
+  const out: Problem[] = []
+  if (parseFactor(f.factor) === null) out.push({ field: 'factor', code: 'factor_invalid' })
+  if (f.nature === 'index' && parseRollover(f.rollover) === undefined) out.push({ field: 'rollover', code: 'rollover_invalid' })
+  if (parseIntegerIn(f.maxGapMinutes, 1, Number.MAX_SAFE_INTEGER) === null) out.push({ field: 'maxGap', code: 'max_gap_invalid' })
+  return out
+}
+
 /** Problèmes d'un formulaire, au bon champ. Liste vide = on peut envoyer. */
 export function validateForm(f: SourceForm, ctx: FormContext): Problem[] {
   const out: Problem[] = []
@@ -267,11 +312,10 @@ export function validateForm(f: SourceForm, ctx: FormContext): Problem[] {
   if (f.kind !== 'estimate' && parseIntegerIn(f.staleAfterHours, 0, MAX_STALE_HOURS) === null) out.push({ field: 'stale', code: 'stale_invalid' })
   if (parseTolerance(f.driftTolerance) === undefined) out.push({ field: 'tolerance', code: 'tolerance_invalid' })
 
-  if (f.kind === 'sensor') {
-    if (!f.protocol.trim()) out.push({ field: 'protocol', code: 'protocol_required' })
-  } else if (f.kind === 'manual') {
+  if (f.kind === 'sensor') out.push(...sensorProblems(f))
+  if (f.kind === 'manual') {
     if (f.distribute === 'profile') out.push(...profileProblems(f))
-  } else {
+  } else if (f.kind === 'estimate') {
     const flowProblem = (field: 'ratioFlow' | 'runningFlow', code: string): Problem | null => {
       if (!code) return { field, code: 'flow_required' }
       if (code === ctx.flow) return { field, code: 'flow_same' }
@@ -320,11 +364,6 @@ export function statusFromHardware(hw: string): SourceStatus {
 /** États du matériel proposés : les quatre habituels, plus `simulated` si le capteur l'a déjà (on ne le perd pas à la modification). */
 export function hardwareStatusChoices(current: string): string[] {
   return current && !(HARDWARE_STATUSES as readonly string[]).includes(current) ? [...HARDWARE_STATUSES, current] : [...HARDWARE_STATUSES]
-}
-
-/** Protocoles proposés ; un protocole inconnu déjà enregistré reste proposé. */
-export function protocolChoices(current: string): string[] {
-  return current && !(SENSOR_PROTOCOLS as readonly string[]).includes(current) ? [...SENSOR_PROTOCOLS, current] : [...SENSOR_PROTOCOLS]
 }
 
 /** Code d'une nouvelle source : préfixe du type + nom, unique parmi les codes déjà pris (cpt_ / est_ / rel_ comme dans les exemples du contrat). */
@@ -381,12 +420,19 @@ export function buildInput(f: SourceForm, code?: string): SourceInput {
   // Toujours envoyé : un champ vidé remet la valeur par défaut (null) au lieu de laisser l'ancienne tolérance.
   body.drift_tolerance_pct = parseTolerance(f.driftTolerance) ?? null
   if (f.kind === 'sensor') {
-    body.sensor = { protocol: f.protocol.trim(), model: f.model.trim() || null, status: f.hardwareStatus }
+    body.sensor = {
+      ...(code ? { protocol: NEUTRAL_PROTOCOL } : {}), model: f.model.trim() || null, status: f.hardwareStatus,
+      nature: f.nature, factor: parseFactor(f.factor) ?? DEFAULT_SENSOR_FACTOR,
+      // Le rebouclage n'a de sens que pour un index : une valeur instantanée l'efface (null).
+      rollover: f.nature === 'index' ? (parseRollover(f.rollover) ?? null) : null,
+      max_gap_minutes: parseIntegerIn(f.maxGapMinutes, 1, Number.MAX_SAFE_INTEGER) ?? DEFAULT_MAX_GAP_MINUTES,
+    }
   } else if (f.kind === 'estimate') {
     body.method = f.method
     body.params = estimateParams(f)
   } else {
-    body.params = f.distribute === 'profile' ? { distribute: 'profile', ...profileParams(f) } : { distribute: 'flat' }
+    // `entry` n'est envoyé que pour la saisie par jour : l'absence veut dire « index », comme avant.
+    body.params = { ...(f.entry === 'day' ? { entry: 'day' } : {}), ...(f.distribute === 'profile' ? { distribute: 'profile', ...profileParams(f) } : { distribute: 'flat' }) }
   }
   return body
 }
@@ -599,6 +645,45 @@ export function readingBody(f: ReadingForm, timezone: string): { ts: string; ind
   const at = fromLocalInput(f.when, timezone)
   const index = parseNonNegative(f.index)
   return at === null || index === null ? null : { ts: toApiTime(at), index_value: index }
+}
+
+// ----------------------------------------------------------------------------- valeur estimée du jour (NOTES_O.md §13.1)
+/** Source manuelle dont la saisie est une quantité par jour (et non des relevés d'index). */
+export const isDayEntry = (s: Pick<FlowSource, 'kind' | 'params'>): boolean => s.kind === 'manual' && s.params?.entry === 'day'
+
+/** Saisir une valeur du jour : permission `data.correct` (admin, gestionnaire) ; sans authentification le serveur ouvre tout. */
+export function canEditDays(state: AuthState): boolean {
+  return state.kind === 'off' || (state.kind === 'ready' && hasPermission(state.user, 'data.correct'))
+}
+
+/** Du jour le plus récent au plus ancien. */
+export function sortDays(list: readonly SourceDay[]): SourceDay[] {
+  return [...list].sort((a, b) => (a.day < b.day ? 1 : a.day > b.day ? -1 : 0))
+}
+
+export type DayProblem = 'day_invalid' | 'day_future' | 'quantity_invalid'
+export interface DayForm { day: string; quantity: string }
+
+const isoDay = (text: string): boolean => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return false
+  const { y, m, d } = parseDate(text)
+  const t = new Date(Date.UTC(y, m - 1, d))
+  return t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === d
+}
+
+/** Problèmes du formulaire : jour illisible, jour futur (jour local de l'USINE, jamais celui du navigateur), quantité absente ou négative. */
+export function dayProblems(f: DayForm, now: number, timezone: string): Partial<Record<'day' | 'quantity', DayProblem>> {
+  const out: Partial<Record<'day' | 'quantity', DayProblem>> = {}
+  if (!isoDay(f.day)) out.day = 'day_invalid'
+  else if (f.day > localDate(now, timezone)) out.day = 'day_future'
+  if (parseNonNegative(f.quantity) === null) out.quantity = 'quantity_invalid'
+  return out
+}
+
+/** Corps de PUT /sources/{code}/days/{day} ; null si le formulaire est invalide. */
+export function dayBody(f: DayForm): { quantity: number } | null {
+  const quantity = parseNonNegative(f.quantity)
+  return quantity === null || !isoDay(f.day) ? null : { quantity }
 }
 
 // ----------------------------------------------------------------------------- comparaison des séries

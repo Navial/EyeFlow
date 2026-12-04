@@ -2,20 +2,31 @@ import { useCallback, useEffect, useState } from 'react'
 
 /**
  * Routage minimal par ancre : #/usine, #/couches?resource=elec, #/flux?flow=<code>&step=valeur (ou ?new=1 : assistant de création),
- * #/couts, #/prix?resource=elec, #/docs?page=3&lang=fr, #/admin. Pas de bibliothèque pour sept écrans.
+ * #/alerts?tab=rules (onglets alerts|rules) ou ?status=open, #/couts, #/prix?resource=elec, #/docs?page=3&lang=fr, #/admin?section=accounts|audit|data (administration ; sans section : la première autorisée),
+ * #/settings?section=hours (paramètres de l'usine : identity|region|hours|measures|danger). Pas de bibliothèque pour neuf écrans.
+ * Ancienne adresse #/alerts?tab=hours : les horaires sont dans les paramètres de l'usine (`legacyRedirect`).
  */
-export type RouteName = 'usine' | 'couches' | 'flux' | 'couts' | 'prix' | 'docs' | 'admin'
+export type RouteName = 'usine' | 'couches' | 'flux' | 'alerts' | 'couts' | 'prix' | 'docs' | 'admin' | 'settings'
 
 export interface Route {
   name: RouteName
   params: URLSearchParams
 }
 
-/** Écran demandé par une ancre (`#/admin`, `#/couches?resource=elec`...) ; toute ancre inconnue ou absente donne l'écran Usine. */
-export function parseRoute(hash: string): Route {
+/** Ancienne ancre qui a changé d'adresse : `#/alerts?tab=hours` (l'onglet « Horaires » a rejoint les paramètres de l'usine). Autre ancre : null. */
+export function legacyRedirect(hash: string): string | null {
   const raw = hash.replace(/^#\/?/, '')
   const [path, query = ''] = raw.split('?')
-  const name: RouteName = path === 'couches' ? 'couches' : path === 'flux' ? 'flux' : path === 'couts' ? 'couts' : path === 'prix' ? 'prix' : path === 'docs' ? 'docs' : path === 'admin' ? 'admin' : 'usine'
+  return path === 'alerts' && new URLSearchParams(query).get('tab') === 'hours' ? '#/settings?section=hours' : null
+}
+
+/** Écran demandé par une ancre (`#/admin`, `#/couches?resource=elec`...) ; toute ancre inconnue ou absente donne l'écran Usine. */
+export function parseRoute(hash: string): Route {
+  const target = legacyRedirect(hash)
+  if (target) return parseRoute(target)
+  const raw = hash.replace(/^#\/?/, '')
+  const [path, query = ''] = raw.split('?')
+  const name: RouteName = path === 'couches' ? 'couches' : path === 'flux' ? 'flux' : path === 'alerts' ? 'alerts' : path === 'couts' ? 'couts' : path === 'prix' ? 'prix' : path === 'docs' ? 'docs' : path === 'admin' ? 'admin' : path === 'settings' ? 'settings' : 'usine'
   return { name, params: new URLSearchParams(query) }
 }
 
@@ -25,7 +36,12 @@ export function routeHref(name: RouteName, params?: Record<string, string>): str
   return `#/${name}${qs}`
 }
 
-const parse = (): Route => parseRoute(window.location.hash)
+/** Route de l'ancre courante ; une ancienne adresse est réécrite sur place (sans entrée d'historique : le retour arrière ne reboucle pas). */
+const parse = (): Route => {
+  const target = legacyRedirect(window.location.hash)
+  if (target) window.history.replaceState(null, '', target)
+  return parseRoute(window.location.hash)
+}
 
 export function useRoute(): [Route, (name: RouteName, params?: Record<string, string>) => void] {
   const [route, setRoute] = useState<Route>(parse)

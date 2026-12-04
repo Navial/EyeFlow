@@ -19,11 +19,11 @@ Le diagramme de toute l'usine : les zones sont des cadres, les équipements des 
 
 ## Valeurs mesurées et valeurs estimées
 
-Une valeur précédée de **≈**, ou une flèche **en pointillés**, n'est pas une mesure : elle est estimée (en tout ou en partie), par exemple parce qu'un compteur est en panne et qu'une autre source a pris le relais. Voir [Origine de la valeur d'un flux](wiki:sources).
+Une valeur précédée de **≈** n'est pas une mesure : elle est estimée (en tout ou en partie), par exemple parce qu'un compteur est en panne et qu'une autre source a pris le relais. Voir [Origine de la valeur d'un flux](wiki:sources).
 
 ## Choisir l'heure
 
-La barre d'heure permet de choisir un jour et une heure, d'avancer pas à pas, de lancer la lecture automatique, ou de revenir au **direct**. « En direct » affiche la dernière heure terminée et se rafraîchit toute seule.
+La barre d'heure permet de choisir un jour et une heure, d'avancer pas à pas, de lancer la lecture heure par heure, ou de revenir aux **dernières données** : le bouton affiche la dernière heure terminée présente en base et relit la base chaque minute. Il ne porte la mention **En direct** (point vert) que si la simulation de la démonstration tourne et est à jour ; sans simulation, rien n'arrive tout seul dans la base.
 
 > **À savoir.** L'usine de démonstration est fermée la nuit et le dimanche : des flux presque nuls à ces heures-là sont normaux (les fuites d'air et la veille de la chaudière continuent).
 

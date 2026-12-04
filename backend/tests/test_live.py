@@ -9,8 +9,8 @@ import pytest
 from flowmon import live
 from flowmon.config import read_config
 from flowmon.live import (DEFAULT_MARGIN, LiveUnavailable, default_config_paths, format_hour, initial_start,
-                          last_complete_hour, live_disabled_by_env, live_status, next_hour_due, pending_hours,
-                          prepare_settings, should_refresh_aggregate, split_batches)
+                          last_complete_hour, live_status, next_hour_due, pending_hours, prepare_settings,
+                          should_refresh_aggregate, simulation_requested, split_batches, SimulationSettingError)
 from flowmon.simulator import HOUR, generate, generate_prices, load_sim_config
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -167,10 +167,57 @@ def test_hour_label_is_local_and_disambiguates_the_repeated_hour():
 
 
 # --------------------------------------------------------------------- réglages, fichiers, variables d'environnement
-def test_env_switch():
-    assert live_disabled_by_env({"FLOWMON_LIVE": "off"}) and live_disabled_by_env({"FLOWMON_LIVE": "OFF "})
-    assert live_disabled_by_env({"FLOWMON_LIVE": "0"}) and live_disabled_by_env({"FLOWMON_LIVE": "false"})
-    assert not live_disabled_by_env({}) and not live_disabled_by_env({"FLOWMON_LIVE": "on"})
+def test_simulation_is_off_by_default():
+    assert simulation_requested({}) is False
+    assert simulation_requested({"FLOWMON_SIMULATION": ""}) is False
+    assert simulation_requested({"FLOWMON_SIMULATION": "   "}) is False
+    assert simulation_requested({"FLOWMON_LIVE_DAYS": "7", "FLOWMON_LIVE_MARGIN": "2"}) is False      # les autres réglages ne l'allument pas
+
+
+@pytest.mark.parametrize("value", ["on", "ON", " On ", "1", "true", "TRUE", "yes", "oui", "Oui "])
+def test_simulation_true_values(value):
+    assert simulation_requested({"FLOWMON_SIMULATION": value}) is True
+
+
+@pytest.mark.parametrize("value", ["off", "OFF", " Off ", "0", "false", "False", "no", "non", "NON"])
+def test_simulation_false_values(value):
+    assert simulation_requested({"FLOWMON_SIMULATION": value}) is False
+
+
+@pytest.mark.parametrize("value", ["maybe", "2", "enabled", "desactive", "oui!", "on off"])
+def test_simulation_unknown_value_is_an_error(value):
+    with pytest.raises(SimulationSettingError) as exc:
+        simulation_requested({"FLOWMON_SIMULATION": value})
+    assert "FLOWMON_SIMULATION" in str(exc.value) and repr(value) in str(exc.value)
+    with pytest.raises(SimulationSettingError):                       # l'option --simulate ne rend pas une valeur illisible acceptable
+        simulation_requested({"FLOWMON_SIMULATION": value}, flag=True)
+
+
+@pytest.mark.parametrize("value", ["off", "on", "0", "1", "", "n'importe quoi"])
+def test_old_flowmon_live_variable_is_an_error_whatever_its_value(value):
+    with pytest.raises(SimulationSettingError) as exc:
+        simulation_requested({"FLOWMON_LIVE": value})
+    assert "FLOWMON_LIVE" in str(exc.value) and "FLOWMON_SIMULATION" in str(exc.value) and "--simulate" in str(exc.value)
+    with pytest.raises(SimulationSettingError):
+        simulation_requested({"FLOWMON_LIVE": value, "FLOWMON_SIMULATION": "on"}, flag=True)
+
+
+def test_simulate_flag_wins_over_the_variable():
+    assert simulation_requested({}, flag=True) is True
+    assert simulation_requested({"FLOWMON_SIMULATION": "off"}, flag=True) is True
+    assert simulation_requested({"FLOWMON_SIMULATION": "on"}, flag=False) is True
+    assert simulation_requested({"FLOWMON_SIMULATION": "off"}, flag=False) is False
+
+
+def test_simulation_requested_reads_the_process_environment_by_default(monkeypatch):
+    monkeypatch.delenv("FLOWMON_LIVE", raising=False)
+    monkeypatch.delenv("FLOWMON_SIMULATION", raising=False)
+    assert simulation_requested() is False
+    monkeypatch.setenv("FLOWMON_SIMULATION", "on")
+    assert simulation_requested() is True
+    monkeypatch.setenv("FLOWMON_LIVE", "off")
+    with pytest.raises(SimulationSettingError):
+        simulation_requested()
 
 
 def test_default_config_files_exist_and_work_from_any_directory(monkeypatch, tmp_path):
@@ -217,12 +264,40 @@ def test_simulation_that_does_not_match_the_factory_is_refused(monkeypatch):
     assert "ne correspond pas" in str(exc.value)
 
 
-def test_settings_from_env_can_switch_the_simulation_off_or_degrade_gracefully(tmp_path):
-    assert live.settings_from_env({"FLOWMON_LIVE": "off"}) is None
-    assert live.settings_from_env({"FLOWMON_CONFIG": str(tmp_path / "nope.yaml")}) is None       # avertissement, pas d'exception
-    ok = live.settings_from_env({"FLOWMON_LIVE_DAYS": "7", "FLOWMON_LIVE_MARGIN": "2.5"})
+def test_settings_from_env_is_off_by_default_and_degrades_gracefully_when_requested(tmp_path):
+    assert live.settings_from_env({}) is None                                                      # variable absente : pas de simulation
+    assert live.settings_from_env({"FLOWMON_SIMULATION": "off"}) is None
+    assert live.settings_from_env({"FLOWMON_LIVE_DAYS": "7", "FLOWMON_LIVE_MARGIN": "2.5"}) is None   # réglages de la boucle sans interrupteur
+    assert live.settings_from_env({"FLOWMON_SIMULATION": "on", "FLOWMON_CONFIG": str(tmp_path / "nope.yaml")}) is None   # avertissement, pas d'exception
+    ok = live.settings_from_env({"FLOWMON_SIMULATION": "on", "FLOWMON_LIVE_DAYS": "7", "FLOWMON_LIVE_MARGIN": "2.5"})
     assert ok is not None and ok.days == 7 and ok.margin == dt.timedelta(seconds=2.5)
-    assert live.settings_from_env({"FLOWMON_LIVE_DAYS": "beaucoup"}) is None
+    assert live.settings_from_env({"FLOWMON_SIMULATION": "on", "FLOWMON_LIVE_DAYS": "beaucoup"}) is None
+
+
+def test_settings_from_env_refuses_unknown_values_and_the_old_variable():
+    with pytest.raises(SimulationSettingError):
+        live.settings_from_env({"FLOWMON_SIMULATION": "peut-etre"})
+    with pytest.raises(SimulationSettingError) as exc:
+        live.settings_from_env({"FLOWMON_LIVE": "off"})
+    assert "FLOWMON_SIMULATION" in str(exc.value)
+
+
+def test_app_factory_without_variable_has_no_simulation(monkeypatch):
+    from flowmon.api import app as app_module
+    seen = {}
+    monkeypatch.delenv("FLOWMON_LIVE", raising=False)
+    monkeypatch.delenv("FLOWMON_SIMULATION", raising=False)
+    monkeypatch.delenv("FLOWMON_CONFIG", raising=False)
+    monkeypatch.setattr(app_module, "create_app", lambda **kwargs: seen.update(kwargs) or "app")
+    assert app_module.app_factory() == "app"
+    assert seen["live"] is None
+    seen.clear()
+    monkeypatch.setenv("FLOWMON_SIMULATION", "on")
+    assert app_module.app_factory() == "app"
+    assert seen["live"] is not None and seen["live"].cfg["site"]["code"] == "usine_demo"
+    monkeypatch.setenv("FLOWMON_LIVE", "off")                                       # ancien réglage : le démarrage échoue
+    with pytest.raises(SimulationSettingError):
+        app_module.app_factory()
 
 
 def sim_flows(cfg):
@@ -320,9 +395,9 @@ def test_cli_options_and_defaults(monkeypatch):
     monkeypatch.delenv("FLOWMON_LIVE_MARGIN", raising=False)
     parser = cli.build_parser()
     serve = parser.parse_args(["serve"])
-    assert serve.no_live is False and serve.margin == 5.0 and serve.days is None and serve.config is None
+    assert serve.simulate is False and serve.no_live is False and serve.margin == 5.0 and serve.days is None and serve.config is None
     assert cli._config_paths(serve) == default_config_paths()                       # défauts du dépôt
-    assert parser.parse_args(["serve", "--no-live"]).no_live is True
+    assert parser.parse_args(["serve", "--simulate"]).simulate is True
     sim = parser.parse_args(["simulate", "--live", "--days", "3", "--margin", "2"])
     assert sim.live is True and sim.days == 3 and sim.margin == 2.0
     assert parser.parse_args(["simulate"]).live is False                            # sans --live : comportement d'avant
@@ -330,6 +405,79 @@ def test_cli_options_and_defaults(monkeypatch):
     assert str(cli._config_paths(serve)[0]) == "ailleurs.yaml"
     explicit = parser.parse_args(["serve", "--config", "x.yaml", "--sim-config", "y.yaml"])
     assert cli._config_paths(explicit) == ("x.yaml", "y.yaml")                      # l'option l'emporte sur la variable
+
+
+@pytest.fixture
+def serve_spy(monkeypatch):
+    """`flowmon serve` sans base ni serveur : on capte les réglages passés à create_app et le lancement d'uvicorn."""
+    import uvicorn
+    from flowmon import cli
+    from flowmon.api import app as app_module
+    calls = {"create_app": [], "run": 0}
+    monkeypatch.delenv("FLOWMON_LIVE", raising=False)
+    monkeypatch.delenv("FLOWMON_SIMULATION", raising=False)
+    monkeypatch.delenv("FLOWMON_CONFIG", raising=False)
+    monkeypatch.delenv("FLOWMON_SIM_CONFIG", raising=False)
+    monkeypatch.delenv("FLOWMON_AUTH", raising=False)
+    monkeypatch.setattr(cli, "load_dotenv", lambda *a, **k: None)
+    monkeypatch.setattr(cli, "apply_migrations", lambda conn: None)
+    monkeypatch.setattr(cli, "_connect", lambda url: __import__("contextlib").nullcontext())
+    monkeypatch.setattr(app_module, "create_app", lambda *a, **kwargs: calls["create_app"].append(kwargs) or "app")
+    monkeypatch.setattr(uvicorn, "run", lambda *a, **k: calls.__setitem__("run", calls["run"] + 1))
+    return calls
+
+
+OFF_MESSAGE = ("Simulation éteinte (par défaut) : l'API ne reçoit pas de données simulées. "
+               "Pour la lancer : --simulate ou FLOWMON_SIMULATION=on.")
+
+
+def test_serve_starts_without_simulation_by_default(serve_spy, capsys):
+    from flowmon import cli
+    assert cli.main(["serve"]) == 0
+    assert OFF_MESSAGE in capsys.readouterr().out
+    assert serve_spy["run"] == 1 and serve_spy["create_app"][0]["live"] is None
+
+
+def test_serve_simulate_flag_starts_the_simulation(serve_spy, capsys):
+    from flowmon import cli
+    assert cli.main(["serve", "--simulate"]) == 0
+    out = capsys.readouterr().out
+    assert "Simulation en continu activée" in out and "Simulation éteinte" not in out
+    assert serve_spy["create_app"][0]["live"] is not None
+
+
+def test_serve_variable_starts_the_simulation_and_the_flag_wins_over_it(serve_spy, monkeypatch, capsys):
+    from flowmon import cli
+    monkeypatch.setenv("FLOWMON_SIMULATION", "on")
+    assert cli.main(["serve"]) == 0
+    assert serve_spy["create_app"][-1]["live"] is not None
+    monkeypatch.setenv("FLOWMON_SIMULATION", "off")
+    assert cli.main(["serve", "--simulate"]) == 0
+    assert serve_spy["create_app"][-1]["live"] is not None
+    assert cli.main(["serve"]) == 0
+    assert serve_spy["create_app"][-1]["live"] is None
+    assert OFF_MESSAGE in capsys.readouterr().out
+
+
+def test_serve_refuses_the_removed_no_live_option(serve_spy, capsys):
+    from flowmon import cli
+    assert cli.main(["serve", "--no-live"]) == 1
+    err = capsys.readouterr().err
+    assert "--no-live n'existe plus" in err and "--simulate" in err and "FLOWMON_SIMULATION" in err
+    assert serve_spy["run"] == 0
+
+
+def test_serve_refuses_the_old_variable_and_unknown_values(serve_spy, monkeypatch, capsys):
+    from flowmon import cli
+    monkeypatch.setenv("FLOWMON_LIVE", "off")
+    assert cli.main(["serve"]) == 1
+    err = capsys.readouterr().err
+    assert "FLOWMON_LIVE" in err and "FLOWMON_SIMULATION" in err
+    monkeypatch.delenv("FLOWMON_LIVE")
+    monkeypatch.setenv("FLOWMON_SIMULATION", "bof")
+    assert cli.main(["serve", "--simulate"]) == 1
+    assert "FLOWMON_SIMULATION='bof'" in capsys.readouterr().err
+    assert serve_spy["run"] == 0
 
 
 def test_simulate_live_refuses_a_fixed_period(capsys):

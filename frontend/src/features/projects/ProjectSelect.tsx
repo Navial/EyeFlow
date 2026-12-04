@@ -1,6 +1,7 @@
-import { Check, ChevronDown, Factory, Plus } from 'lucide-react'
+import { Check, ChevronDown, Factory, Plus, Settings } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { useCan } from '../../auth/AuthContext'
+import { useAuth, useCan } from '../../auth/AuthContext'
+import { canReadData } from '../../auth/model'
 import { Icon } from '../../components/Icon'
 import { useT } from '../../i18n'
 import { useProject } from '../../state/project'
@@ -13,6 +14,7 @@ export function ProjectSelect() {
   const { project, setProject, projects } = useProject()
   const { openProject } = useEditor()
   const canCreate = useCan('config.edit')
+  const canSettings = canReadData(useAuth().state)
   const [open, setOpen] = useState(false)
   const box = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -45,9 +47,18 @@ export function ProjectSelect() {
               {isCurrent(project, p) && <Icon icon={Check} size={16} className="project-check" />}
             </button>
           ))}
-          {canCreate && (
+          {canSettings && (
             <>
               <hr className="menu-sep" />
+              <a role="menuitem" className="menu-item" href="#/settings" onClick={() => setOpen(false)}>
+                <Icon icon={Settings} size={17} />
+                <span><b>{t('settings.link')}</b></span>
+              </a>
+            </>
+          )}
+          {canCreate && (
+            <>
+              {!canSettings && <hr className="menu-sep" />}
               <button role="menuitem" className="menu-item" onClick={() => { setOpen(false); openProject() }}>
                 <Icon icon={Plus} size={17} />
                 <span><b>{t('project.new')}</b></span>

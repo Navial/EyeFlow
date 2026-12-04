@@ -26,4 +26,4 @@ La période se choisit parmi 7, 30 ou 90 jours, le mois en cours ou des dates li
 - Les heures **sans tarif** sont signalées, jamais comptées pour zéro.
 - Les prix eux-mêmes (électricité, eau, matières…) se définissent et s'historisent sur l'écran [Prix](wiki:prix) ; ici on ne chiffre que les pleins des stocks livrés.
 - Chaque bloc se **replie** et se **déplace** : saisissez la poignée à gauche du titre pour réordonner l'écran à votre goût. L'ordre est mémorisé.
-- Les prix du marché de l'électricité sont simulés dans cette démonstration.
+- Dans la démonstration, la série de prix du marché de l'électricité est produite par le simulateur (valeurs fictives). Sur une autre usine, une série se saisit à la main sur l'écran [Prix](wiki:prix) : rien ne la remplit automatiquement.

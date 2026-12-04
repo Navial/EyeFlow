@@ -7,7 +7,8 @@ Lecture (`router`, permission `data.read`, rangé dans la boucle de `app.py`) :
 * GET  /flows/{code}/sources            sources d'un flux, état calculé, statistiques de la période, événements
 * GET  /flows/{code}/sources/series     séries de comparaison : référence + chaque source (heure ou jour local)
 * GET  /sources/events                  événements de bascule et de dérive (`open=true` : seulement ceux en cours)
-* GET  /sources/{code}/readings         relevés d'index d'une source manuelle
+* GET  /sources/{code}/readings         relevés d'index d'une source manuelle (`params.entry` absent ou `index`)
+* GET  /sources/{code}/days             quantités saisies par jour local d'une source manuelle `params.entry: day`
 * GET  /coverage                        parts mesurée / estimée de la quantité de référence
 
 Écriture (`edit_router`, permission `config.edit`) :
@@ -16,6 +17,9 @@ Lecture (`router`, permission `data.read`, rangé dans la boucle de `app.py`) :
 * DELETE /sources/{code}                retirer (statut `retired`, les valeurs restent)
 * PUT    /flows/{code}/sources/order    nouvel ordre de priorité
 * POST   /sources/{code}/readings       saisir un relevé d'index ; DELETE /sources/{code}/readings/{id}
+
+Valeur estimée du jour (NOTES_O.md §13.1) : permission `data.correct` (admin, manager), déclarée route par route sur `router` :
+* PUT    /sources/{code}/days/{day}     saisir ou modifier la quantité d'un jour local (AAAA-MM-JJ, pas dans le futur) ; DELETE : la retirer
 
 La logique de calcul (estimations, répartition des relevés, valeur de référence, événements) est dans `flowmon/sources.py` :
 chaque écriture la rejoue sur la plage de données (`refresh_all`), pour le flux touché et les flux qui en dépendent.
@@ -30,7 +34,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt
 
-from ..config import I18N_LANGS
+from .. import audit, ingest
+from ..config import DEFAULT_SENSOR_FACTOR, DEFAULT_SENSOR_MAX_GAP_MINUTES, DEFAULT_SENSOR_NATURE, I18N_LANGS, sensor_settings_errors
 from ..live import utc_now
 from .auth_deps import ApiError, require_permission
 from .i18n import Names, get_names
@@ -46,6 +51,7 @@ SENSOR_STATUSES = ("planned", "installed", "simulated", "faulty", "removed")
 SOURCE_STATUS_OF_HARDWARE = {"installed": "active", "simulated": "active", "planned": "planned", "faulty": "faulty", "removed": "retired"}
 HARDWARE_STATUS_OF_SOURCE = {"active": "installed", "planned": "planned", "faulty": "faulty", "retired": "removed"}
 DEFAULT_STALE_HOURS = 3
+SENSOR_SETTINGS = ("nature", "factor", "rollover", "max_gap_minutes")           # réglages de réception d'un capteur réel (NOTES_O.md §15.1)
 
 
 # --------------------------------------------------------------------------- module de calcul (backend-core)
@@ -70,7 +76,8 @@ def _flow_or_404(conn, code: str) -> dict:
 SOURCE_SELECT = """SELECT s.source_id, s.code, s.flow_id, f.code AS flow_code, s.kind, s.name, s.name_i18n, s.sensor_id, s.method, s.params,
                           s.priority, s.status, s.valid_from, s.valid_to, s.stale_after_hours, s.drift_tolerance_pct, s.origin,
                           h.code AS sensor_code, h.model AS sensor_model, h.protocol AS sensor_protocol, h.status AS sensor_status,
-                          h.connection AS sensor_connection
+                          h.connection AS sensor_connection, h.nature AS sensor_nature, h.factor AS sensor_factor, h.rollover AS sensor_rollover,
+                          h.max_gap_minutes AS sensor_max_gap_minutes
                    FROM flow_source s JOIN flow f ON f.flow_id = s.flow_id LEFT JOIN sensor h ON h.sensor_id = s.sensor_id"""
 
 
@@ -190,7 +197,8 @@ def _sensor_payload(r: dict) -> dict | None:
     if r["sensor_id"] is None or r["sensor_code"] is None:
         return None
     return {"code": r["sensor_code"], "model": r["sensor_model"], "protocol": r["sensor_protocol"], "status": r["sensor_status"],
-            "connection": r["sensor_connection"] or {}}
+            "connection": r["sensor_connection"] or {}, "nature": r["sensor_nature"], "factor": r["sensor_factor"], "rollover": r["sensor_rollover"],
+            "max_gap_minutes": r["sensor_max_gap_minutes"]}
 
 
 def _default_period(conn, site) -> Period:
@@ -243,6 +251,8 @@ def readings(code: str, conn=Depends(get_conn), site=Depends(get_site)):
     source = _source_or_404(conn, code)
     if source["kind"] != "manual":
         raise ApiError(422, "not_manual", "Readings only exist for manual sources")
+    if _is_day_entry(source):
+        raise ApiError(422, "not_index_entry", "This manual source takes daily values, not meter index readings")
     return [_reading_payload(r, site["tz"]) for r in conn.execute(
         "SELECT reading_id, ts, index_value FROM flow_source_reading WHERE source_id = %s ORDER BY ts DESC, reading_id DESC",
         (source["source_id"],)).fetchall()]
@@ -250,6 +260,83 @@ def readings(code: str, conn=Depends(get_conn), site=Depends(get_site)):
 
 def _reading_payload(r: dict, tz) -> dict:
     return {"id": r["reading_id"], "ts": local_iso(r["ts"], tz), "index_value": r["index_value"]}
+
+
+# --------------------------------------------------------------------------- valeur estimée du jour (NOTES_O.md §13.1)
+def _is_day_entry(source: dict) -> bool:
+    return (source["params"] or {}).get("entry") == "day"
+
+
+def _day_source_or_error(conn, code: str) -> dict:
+    """Source manuelle dont la saisie est une quantité par jour (`params.entry: day`), sinon 404 / 422."""
+    source = _source_or_404(conn, code)
+    if source["kind"] != "manual":
+        raise ApiError(422, "not_manual", "Daily values only exist for manual sources")
+    if not _is_day_entry(source):
+        raise ApiError(422, "not_day_entry", "This manual source takes meter index readings, not daily values")
+    return source
+
+
+def _day_payload(r: dict) -> dict:
+    return {"day": r["day"].isoformat(), "quantity": r["quantity"]}
+
+
+@router.get("/sources/{code}/days", summary="Quantités saisies par jour local d'une source manuelle `entry: day` (du plus récent au plus ancien)")
+def source_days(code: str, conn=Depends(get_conn)):
+    source = _day_source_or_error(conn, code)
+    return [_day_payload(r) for r in conn.execute(
+        "SELECT day, quantity FROM flow_source_day WHERE source_id = %s ORDER BY day DESC", (source["source_id"],)).fetchall()]
+
+
+def _parse_day(text: str) -> dt.date:
+    try:
+        if len(text) != 10:
+            raise ValueError(text)
+        return dt.date.fromisoformat(text)
+    except ValueError:
+        raise _invalid(f"`day` : une date est attendue (AAAA-MM-JJ, jour local de l'usine), pas '{text[:30]}'") from None
+
+
+@router.put("/sources/{code}/days/{day}", summary="Saisir ou modifier la quantité estimée d'un jour local (répartie sur les heures du jour ; pas de jour futur)")
+def put_source_day(code: str, day: str, body: DayIn, request: Request, user=Depends(require_permission("data.correct")), conn=Depends(get_conn),
+                   site=Depends(get_site)):
+    source = _day_source_or_error(conn, code)
+    flow = _flow_or_404(conn, source["flow_code"])
+    the_day = _parse_day(day)
+    today = getattr(request.app.state, "clock", utc_now)().astimezone(site["tz"]).date()
+    if the_day > today:
+        raise _invalid(f"`day` : {the_day.isoformat()} est dans le futur (aujourd'hui : {today.isoformat()}, jour local de l'usine)")
+    project = audit.project_code(request, conn)
+    before = conn.execute("SELECT quantity FROM flow_source_day WHERE source_id = %s AND day = %s", (source["source_id"], the_day)).fetchone()
+    if before is not None and before["quantity"] == body.quantity:
+        return _day_payload({"day": the_day, "quantity": body.quantity})                    # rien ne change : rien à recalculer ni à journaliser
+
+    def work():
+        conn.execute(
+            """INSERT INTO flow_source_day (source_id, day, quantity, created_by) VALUES (%s, %s, %s, %s)
+               ON CONFLICT (source_id, day) DO UPDATE SET quantity = EXCLUDED.quantity, updated_at = now()""",
+            (source["source_id"], the_day, body.quantity, user["id"] if user else None))
+        audit.record(conn, user, "config.source_day_set", project=project, target=("source", code, source["name"] or code), request=request,
+                     details={"flow": flow["code"], "day": the_day, "changes": {"quantity": [None if before is None else before["quantity"], body.quantity]}})
+    _write(request, conn, flow, work, manual=code)
+    return _day_payload({"day": the_day, "quantity": body.quantity})
+
+
+@router.delete("/sources/{code}/days/{day}", status_code=204, summary="Retirer la quantité saisie pour un jour local (ses heures n'ont plus de valeur manuelle)")
+def delete_source_day(code: str, day: str, request: Request, user=Depends(require_permission("data.correct")), conn=Depends(get_conn)):
+    source = _day_source_or_error(conn, code)
+    flow = _flow_or_404(conn, source["flow_code"])
+    the_day = _parse_day(day)
+    before = conn.execute("SELECT quantity FROM flow_source_day WHERE source_id = %s AND day = %s", (source["source_id"], the_day)).fetchone()
+    if before is None:
+        raise ApiError(404, "unknown_day", f"No value entered for {the_day.isoformat()} on source '{code}'")
+    project = audit.project_code(request, conn)
+
+    def work():
+        conn.execute("DELETE FROM flow_source_day WHERE source_id = %s AND day = %s", (source["source_id"], the_day))
+        audit.record(conn, user, "config.source_day_delete", project=project, target=("source", code, source["name"] or code), request=request,
+                     details={"flow": flow["code"], "day": the_day, "changes": {"quantity": [before["quantity"], None]}})
+    _write(request, conn, flow, work, manual=code)
 
 
 @router.get("/coverage", summary="Taux de couverture : parts mesurée et estimée de la quantité de référence (par ressource aussi)")
@@ -284,6 +371,11 @@ class SensorIn(_In):
     protocol: str | None = Field(None, max_length=30)
     status: str | None = Field(None, max_length=20, description="statut du MATÉRIEL : planned | installed | simulated | faulty | removed")
     connection: dict | None = None
+    # Réception des lectures d'un capteur réel (NOTES_O.md §15.1) ; null = valeur par défaut (rollover : aucun rebouclage).
+    nature: str | None = Field(None, max_length=10, description="`index` (compteur cumulatif, défaut) | `rate` (débit ou puissance instantanés)")
+    factor: StrictInt | StrictFloat | None = Field(None, description="multiplicateur > 0 de la valeur de l'heure (défaut 1)")
+    rollover: StrictInt | StrictFloat | None = Field(None, description="valeur de rebouclage d'un compteur d'index (> 0), null = aucun")
+    max_gap_minutes: StrictInt | None = Field(None, description="écart maximal (minutes, entier >= 1) entre deux lectures ; défaut 15")
 
 
 class SourceChange(_In):
@@ -317,6 +409,10 @@ class ReadingIn(_In):
     index_value: float = Field(ge=0, allow_inf_nan=False)
 
 
+class DayIn(_In):
+    quantity: float = Field(ge=0, allow_inf_nan=False)
+
+
 def _slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", text.lower()).strip("_")
 
@@ -341,7 +437,9 @@ def _entry_of_row(row: dict) -> dict:
             "params": dict(row["params"] or {}), "priority": row["priority"], "status": row["status"], "valid_from": row["valid_from"],
             "valid_to": row["valid_to"], "stale_after_hours": row["stale_after_hours"], "drift_tolerance_pct": _tolerance_of(row),
             "sensor": None if row["sensor_id"] is None else {"model": row["sensor_model"], "protocol": row["sensor_protocol"],
-                                                              "status": row["sensor_status"], "connection": dict(row["sensor_connection"] or {})}}
+                                                              "status": row["sensor_status"], "connection": dict(row["sensor_connection"] or {}),
+                                                              "nature": row["sensor_nature"], "factor": row["sensor_factor"],
+                                                              "rollover": row["sensor_rollover"], "max_gap_minutes": row["sensor_max_gap_minutes"]}}
 
 
 def _merge(entry: dict, body: SourceChange, tz, errors: list[str]) -> dict:
@@ -360,6 +458,8 @@ def _merge(entry: dict, body: SourceChange, tz, errors: list[str]) -> dict:
     if "drift_tolerance_pct" in given:                       # null explicite = retour au défaut
         out["drift_tolerance_pct"] = body.drift_tolerance_pct
     if "params" in given and body.params is not None:
+        if entry.get("code") is not None and entry.get("kind") == "manual" and (body.params.get("entry") or "index") != (entry["params"].get("entry") or "index"):
+            errors.append("`params.entry` : le mode de saisie d'une source manuelle ne se change pas (index cumulé ou quantité par jour)")
         out["params"] = body.params
     if "name" in given:
         out["name"] = body.name.strip() if body.name and body.name.strip() else None
@@ -386,6 +486,9 @@ def _merge(entry: dict, body: SourceChange, tz, errors: list[str]) -> dict:
         for key in ("model", "protocol", "connection"):
             if key in s.model_fields_set:
                 merged[key] = getattr(s, key) if key != "connection" else (s.connection or {})
+        for key in SENSOR_SETTINGS:                                  # nature, factor, rollover, max_gap_minutes (null = défaut ; validés dans `_config_errors`)
+            if key in s.model_fields_set:
+                merged[key] = getattr(s, key)
         if "status" in s.model_fields_set and s.status is not None:
             if s.status not in SENSOR_STATUSES:
                 errors.append(f"`sensor.status` : doit être l'un de {', '.join(SENSOR_STATUSES)}")
@@ -429,6 +532,7 @@ def _yaml_entry(entry: dict, tz) -> dict:
         s = entry.get("sensor") or {}
         out.update({"protocol": s.get("protocol"), "model": s.get("model"), "connection": s.get("connection") or {},
                     "status": s.get("status") or HARDWARE_STATUS_OF_SOURCE.get(entry.get("status"), "installed")})
+        out.update({k: s[k] for k in SENSOR_SETTINGS if s.get(k) is not None})
     else:
         out["status"] = entry.get("status")
         out["params"] = entry.get("params")
@@ -459,6 +563,8 @@ def _config_errors(conn, flow: dict, entry: dict, tz) -> list[str]:
         errors.append(f"source '{code}' : ce code est déjà celui d'un capteur de l'usine")
     if entry.get("kind") == "sensor" and not (entry.get("sensor") or {}).get("protocol"):
         errors.append("capteur : `sensor.protocol` obligatoire")
+    if entry.get("kind") == "sensor":                              # mêmes règles que le fichier d'usine (flowmon.config.sensor_settings_errors)
+        errors += sensor_settings_errors(entry.get("sensor") or {}, f"source '{code}' : `sensor`" if code else "`sensor`")
     return errors
 
 
@@ -492,13 +598,34 @@ def _write(request: Request, conn, flow: dict, work, manual: str | None = None):
 
 def _save_sensor(conn, flow: dict, entry: dict, sensor_id: int | None) -> int:
     s = entry["sensor"]
+    settings = (s.get("nature") or DEFAULT_SENSOR_NATURE, s.get("factor") if s.get("factor") is not None else DEFAULT_SENSOR_FACTOR, s.get("rollover"),
+                s.get("max_gap_minutes") or DEFAULT_SENSOR_MAX_GAP_MINUTES)
     if sensor_id is None:
         return conn.execute(
-            """INSERT INTO sensor (code, flow_id, model, protocol, connection, status) VALUES (%s, %s, %s, %s, %s, %s) RETURNING sensor_id""",
-            (entry["code"], flow["flow_id"], s.get("model"), s["protocol"], Jsonb(s.get("connection") or {}), s["status"])).fetchone()["sensor_id"]
-    conn.execute("UPDATE sensor SET model = %s, protocol = %s, connection = %s, status = %s WHERE sensor_id = %s",
-                 (s.get("model"), s["protocol"], Jsonb(s.get("connection") or {}), s["status"], sensor_id))
+            """INSERT INTO sensor (code, flow_id, model, protocol, connection, status, nature, factor, rollover, max_gap_minutes)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING sensor_id""",
+            (entry["code"], flow["flow_id"], s.get("model"), s["protocol"], Jsonb(s.get("connection") or {}), s["status"], *settings)).fetchone()["sensor_id"]
+    conn.execute("""UPDATE sensor SET model = %s, protocol = %s, connection = %s, status = %s, nature = %s, factor = %s, rollover = %s, max_gap_minutes = %s
+                    WHERE sensor_id = %s""",
+                 (s.get("model"), s["protocol"], Jsonb(s.get("connection") or {}), s["status"], *settings, sensor_id))
     return sensor_id
+
+
+# Journal d'audit (NOTES_N.md §7.2) : champs d'une source qui entrent dans `details.changes`. JAMAIS `sensor.connection` (adresse, identifiants du capteur).
+SOURCE_FIELDS = ("kind", "name", "names", "method", "params", "priority", "status", "valid_from", "valid_to", "stale_after_hours",
+                 "drift_tolerance_pct", "sensor_model", "sensor_protocol", "sensor_status", "sensor_nature", "sensor_factor", "sensor_rollover",
+                 "sensor_max_gap_minutes")
+
+
+def _audit_view(entry: dict) -> dict:
+    """Copie JSON de l'entrée d'une source, limitée à la liste blanche `SOURCE_FIELDS` (le capteur à plat : modèle, protocole, statut)."""
+    sensor = entry.get("sensor") or {}
+    flat = {**entry, "sensor_model": sensor.get("model"), "sensor_protocol": sensor.get("protocol"), "sensor_status": sensor.get("status"),
+            "sensor_nature": (sensor.get("nature") or DEFAULT_SENSOR_NATURE) if sensor else None,
+            "sensor_factor": (sensor.get("factor") if sensor.get("factor") is not None else DEFAULT_SENSOR_FACTOR) if sensor else None,
+            "sensor_rollover": sensor.get("rollover"),
+            "sensor_max_gap_minutes": (sensor.get("max_gap_minutes") or DEFAULT_SENSOR_MAX_GAP_MINUTES) if sensor else None}
+    return audit.jsonable({f: flat.get(f) for f in SOURCE_FIELDS})
 
 
 def _generate_code(conn, flow: dict, entry: dict) -> str:
@@ -515,6 +642,7 @@ def _generate_code(conn, flow: dict, entry: dict) -> str:
 def create_source(code: str, body: SourceIn, request: Request, user=Depends(require_permission("config.edit")), conn=Depends(get_conn),
                   site=Depends(get_site), names: Names = Depends(get_names)):
     flow = _flow_or_404(conn, code)
+    project = audit.project_code(request, conn)
     errors: list[str] = []
     entry = _merge({"code": None, "kind": None, "name": None, "names": None, "method": None, "params": {}, "priority": None, "status": "active",
                     "valid_from": None, "valid_to": None, "stale_after_hours": DEFAULT_STALE_HOURS, "drift_tolerance_pct": None,
@@ -546,17 +674,21 @@ def create_source(code: str, body: SourceIn, request: Request, user=Depends(requ
             (entry["code"], flow["flow_id"], entry["kind"], entry["name"], Jsonb(entry["names"]) if entry["names"] else None, sensor_id,
              entry["method"] if entry["kind"] == "estimate" else None, Jsonb(entry["params"]), entry["priority"], entry["status"],
              entry["valid_from"], entry["valid_to"], entry["stale_after_hours"], entry["drift_tolerance_pct"], user["id"] if user else None))
+        audit.record(conn, user, "config.source_add", project=project, target=("source", entry["code"], entry["name"] or entry["code"]), request=request,
+                     details={"flow": flow["code"], "changes": audit.added(_audit_view(entry), SOURCE_FIELDS)})
     _write(request, conn, flow, work, manual=entry["code"] if entry["kind"] == "manual" else None)
     return _one_source(conn, site, names, entry["code"])
 
 
 @edit_router.put("/sources/{code}", summary="Modifier une source (champs absents inchangés ; une source du fichier modifiée ici devient une source de l'application)")
 def update_source(code: str, body: SourceChange, request: Request, conn=Depends(get_conn), site=Depends(get_site),
-                  names: Names = Depends(get_names)):
+                  names: Names = Depends(get_names), user=Depends(require_permission("config.edit"))):
     row = _source_or_404(conn, code)
     flow = _flow_or_404(conn, row["flow_code"])
+    project = audit.project_code(request, conn)
     errors: list[str] = []
     entry = _entry_of_row(row)
+    before = _audit_view(entry)                      # copie : la fusion ci-dessous ne doit pas la modifier
     entry = _merge(entry, body, site["tz"], errors)
     entry["_own_code"], entry["_sensor_id"] = code, row["sensor_id"]
     if row["kind"] == "sensor":
@@ -574,10 +706,26 @@ def update_source(code: str, body: SourceChange, request: Request, conn=Depends(
             (entry["name"], Jsonb(entry["names"]) if entry["names"] else None, sensor_id, entry["method"] if row["kind"] == "estimate" else None,
              Jsonb(entry["params"]), entry["priority"], entry["status"], entry["valid_from"], entry["valid_to"], entry["stale_after_hours"],
              entry["drift_tolerance_pct"], row["source_id"]))
+        if row["kind"] == "sensor" and _reception_changed(row, entry):               # les lectures reçues sont relues avec les nouveaux réglages
+            ingest.recompute_sensors(conn, [sensor_id], getattr(request.app.state, "clock", utc_now)())
         if entry["status"] != "active":
             _close_open_events(conn, row["source_id"])
+        changes = audit.diff(before, _audit_view(entry), SOURCE_FIELDS)
+        if changes:
+            audit.record(conn, user, "config.source_edit", project=project, target=("source", code, entry["name"] or code), request=request,
+                         details={"flow": flow["code"], "changes": changes})
     _write(request, conn, flow, work, manual=code if row["kind"] == "manual" else None)
     return _one_source(conn, site, names, code)
+
+
+def _reception_changed(row: dict, entry: dict) -> bool:
+    """Les réglages de réception (nature, facteur, rebouclage, écart maximal) du capteur ont-ils changé ? Si oui, ses valeurs horaires sont recalculées."""
+    s = entry.get("sensor") or {}
+    old = ingest.Settings(row["sensor_nature"] or DEFAULT_SENSOR_NATURE, float(row["sensor_factor"] if row["sensor_factor"] is not None else DEFAULT_SENSOR_FACTOR),
+                          None if row["sensor_rollover"] is None else float(row["sensor_rollover"]), row["sensor_max_gap_minutes"] or DEFAULT_SENSOR_MAX_GAP_MINUTES)
+    new = ingest.Settings(s.get("nature") or DEFAULT_SENSOR_NATURE, float(s["factor"] if s.get("factor") is not None else DEFAULT_SENSOR_FACTOR),
+                          None if s.get("rollover") is None else float(s["rollover"]), s.get("max_gap_minutes") or DEFAULT_SENSOR_MAX_GAP_MINUTES)
+    return old != new
 
 
 def _close_open_events(conn, source_id: int) -> None:
@@ -587,22 +735,27 @@ def _close_open_events(conn, source_id: int) -> None:
 
 
 @edit_router.delete("/sources/{code}", status_code=204, summary="Retirer une source (statut « retired » ; ses valeurs sont conservées)")
-def retire_source(code: str, request: Request, conn=Depends(get_conn)):
+def retire_source(code: str, request: Request, conn=Depends(get_conn), user=Depends(require_permission("config.edit"))):
     row = _source_or_404(conn, code)
     flow = _flow_or_404(conn, row["flow_code"])
+    project = audit.project_code(request, conn)
 
     def work():
         conn.execute("UPDATE flow_source SET status = 'retired', updated_at = now() WHERE source_id = %s", (row["source_id"],))
         if row["sensor_id"] is not None:
             conn.execute("UPDATE sensor SET status = 'removed' WHERE sensor_id = %s", (row["sensor_id"],))
         _close_open_events(conn, row["source_id"])
+        audit.record(conn, user, "config.source_delete", project=project, target=("source", code, row["name"] or code), request=request,
+                     details={"flow": flow["code"], "kind": row["kind"], "changes": {"status": [row["status"], "retired"]}})
     if row["status"] != "retired":
         _write(request, conn, flow, work)
 
 
 @edit_router.put("/flows/{code}/sources/order", summary="Nouvel ordre de priorité des sources d'un flux (priorités 1..n)")
-def order_sources(code: str, body: OrderIn, request: Request, conn=Depends(get_conn), site=Depends(get_site), names: Names = Depends(get_names)):
+def order_sources(code: str, body: OrderIn, request: Request, conn=Depends(get_conn), site=Depends(get_site), names: Names = Depends(get_names),
+                  user=Depends(require_permission("config.edit"))):
     flow = _flow_or_404(conn, code)
+    project = audit.project_code(request, conn)
     live = conn.execute("SELECT source_id, code, status FROM flow_source WHERE flow_id = %s AND status <> 'retired' ORDER BY priority, source_id",
                         (flow["flow_id"],)).fetchall()
     by_code = {s["code"]: s for s in live}
@@ -619,6 +772,10 @@ def order_sources(code: str, body: OrderIn, request: Request, conn=Depends(get_c
     def work():
         for rank, c in enumerate(final, 1):
             conn.execute("UPDATE flow_source SET priority = %s, updated_at = now() WHERE source_id = %s", (rank, by_code[c]["source_id"]))
+        previous = [s["code"] for s in live]
+        if previous != final:
+            audit.record(conn, user, "config.source_reorder", project=project, target=("flow", flow["code"], None), request=request,
+                         details={"flow": flow["code"], "changes": {"order": [previous, final]}})
     _write(request, conn, flow, work)
     return _flow_sources(conn, flow, _default_period(conn, site), site["tz"], names)
 
@@ -628,6 +785,7 @@ def add_reading(code: str, body: ReadingIn, request: Request, user=Depends(requi
                 site=Depends(get_site)):
     source = _manual_or_error(conn, code)
     flow = _flow_or_404(conn, source["flow_code"])
+    project = audit.project_code(request, conn)
     errors: list[str] = []
     ts = _parse_when(body.ts, site["tz"], "ts", errors)
     if ts is None and not errors:
@@ -638,23 +796,35 @@ def add_reading(code: str, body: ReadingIn, request: Request, user=Depends(requi
         raise ApiError(422, "reading_exists", "A reading already exists at this instant: delete it first")
 
     def work():
-        return conn.execute(
+        row = conn.execute(
             "INSERT INTO flow_source_reading (source_id, ts, index_value, created_by) VALUES (%s, %s, %s, %s) RETURNING reading_id, ts, index_value",
             (source["source_id"], ts, body.index_value, user["id"] if user else None)).fetchone()
+        audit.record(conn, user, "config.reading_add", project=project, target=("source", code, source["name"] or code), request=request,
+                     details={"flow": flow["code"], "reading_id": row["reading_id"], "ts": row["ts"], "index_value": row["index_value"]})
+        return row
     return _reading_payload(_write(request, conn, flow, work, manual=code), site["tz"])
 
 
 @edit_router.delete("/sources/{code}/readings/{reading_id}", status_code=204, summary="Supprimer un relevé d'index")
-def delete_reading(code: str, reading_id: int, request: Request, conn=Depends(get_conn)):
+def delete_reading(code: str, reading_id: int, request: Request, conn=Depends(get_conn), user=Depends(require_permission("config.edit"))):
     source = _manual_or_error(conn, code)
     flow = _flow_or_404(conn, source["flow_code"])
-    if conn.execute("SELECT 1 FROM flow_source_reading WHERE reading_id = %s AND source_id = %s", (reading_id, source["source_id"])).fetchone() is None:
+    reading = conn.execute("SELECT ts, index_value FROM flow_source_reading WHERE reading_id = %s AND source_id = %s", (reading_id, source["source_id"])).fetchone()
+    if reading is None:
         raise ApiError(404, "unknown_reading", f"Unknown reading {reading_id} for source '{code}'")
-    _write(request, conn, flow, lambda: conn.execute("DELETE FROM flow_source_reading WHERE reading_id = %s", (reading_id,)), manual=code)
+    project = audit.project_code(request, conn)
+
+    def work():
+        conn.execute("DELETE FROM flow_source_reading WHERE reading_id = %s", (reading_id,))
+        audit.record(conn, user, "config.reading_delete", project=project, target=("source", code, source["name"] or code), request=request,
+                     details={"flow": flow["code"], "reading_id": reading_id, "ts": reading["ts"], "index_value": reading["index_value"]})
+    _write(request, conn, flow, work, manual=code)
 
 
 def _manual_or_error(conn, code: str) -> dict:
     source = _source_or_404(conn, code)
     if source["kind"] != "manual":
         raise ApiError(422, "not_manual", "Readings only exist for manual sources")
+    if _is_day_entry(source):
+        raise ApiError(422, "not_index_entry", "This manual source takes daily values, not meter index readings")
     return source

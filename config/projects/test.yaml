@@ -1,0 +1,19 @@
+# Usine « Test » : fichier du projet `test`. Même format que config/usine_demo.yaml (voir ses commentaires).
+# Modifiable depuis l'interface (ressources, zones, équipements, flux) ou à la main puis `flowmon load-config`.
+
+version: 1
+
+site:
+  code: test
+  name: "Test"
+  timezone: Europe/Brussels
+  currency: EUR
+  sampling_interval_minutes: 60
+
+resources: []
+
+zones: []
+
+entities: []
+
+flows: []

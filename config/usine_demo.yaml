@@ -9,21 +9,40 @@
 # Les valeurs numériques (prix, rendements, puissances) sont des EXEMPLES.
 # Les points marqués HYPOTHÈSE sont à valider avec Fixolite.
 #
-# NOMS TRADUITS : le `name` du site, des ressources, des zones, des entités et des flux, ainsi que la
+# NOMS TRADUITS : le `name` des ressources, des zones, des entités et des flux, ainsi que la
 # `description` d'un flux, est soit un texte (valable pour toutes les langues), soit un dictionnaire par
 # langue de l'interface :  name: { en: "Boiler", fr: "Chaudière", it: "Caldaia" }
 # Langues permises : en, fr, it (au moins une). `name` en base = l'anglais s'il est fourni, sinon le texte donné.
 # Les termes italiens sont à faire relire (voir NOTES_C.md).
+# EXCEPTION : le `name` du SITE est un texte unique (1 à 80 caractères), jamais traduit, et unique entre les usines
+# (un ancien dictionnaire { en, fr, it } reste lu : seule la valeur `en`, à défaut la première, est gardée).
 # =====================================================================
 
 version: 1
 
 site:
   code: usine_demo
-  name: { en: "Demo plant (fictitious)", fr: "Usine démo (fictive)", it: "Stabilimento demo (fittizio)" }
+  name: "Usine démo (fictive)"        # UN texte unique, non traduit et unique entre les projets (NOTES_N.md §6)
   timezone: Europe/Brussels
   currency: EUR
   sampling_interval_minutes: 60      # 1 mesure par heure
+  # Horaires d'ouverture de l'usine (heures LOCALES du site, fin exclue ; un jour sans intervalle = fermé ; un poste de nuit s'écrit en deux intervalles :
+  # "22:00-24:00" un jour, "00:00-06:00" le lendemain). Ils servent à l'alerte « consommation hors ouverture » (NOTES_M.md §5). Sans `hours` : horaires non déclarés,
+  # aucune alerte de ce type. Cohérents avec les plannings de la démo (usine_demo.simulation.yaml) : prémousseur dès 4 h, formeuses jusqu'à 22 h.
+  # Une fois modifiés depuis l'application (onglet « Horaires de l'usine » des Alertes), ils ne sont plus écrasés par ce fichier.
+  hours:
+    mon: ["04:00-22:00"]
+    tue: ["04:00-22:00"]
+    wed: ["04:00-22:00"]
+    thu: ["04:00-22:00"]
+    fri: ["04:00-22:00"]
+    sat: ["04:00-14:00"]
+    sun: []
+  # Fermetures (dates incluses) : `kind: closed` (défaut) = arrêt planifié, `kind: open` = ouverture exceptionnelle. Jours fériés de la démo = `closed_dates` du simulateur.
+  closures:
+    - { from: 2026-11-11, to: 2026-11-11, label: "Armistice" }
+    - { from: 2026-12-25, to: 2026-12-25, label: "Noël" }
+    - { from: 2027-01-01, to: 2027-01-01, label: "Nouvel an" }
 
 # ---------------------------------------------------------------------
 # Ressources : unité = celle des mesures ET des tarifs. Couleur = flèches.
@@ -143,7 +162,8 @@ entities:
 #   usage: consumption (défaut) | transit | storage : comment l'équipement de DESTINATION utilise ce flux (son Input) :
 #                           consommé / traverse sans être consommé (tableau, circuit d'eau) / alimente un stock
 #   max:                  consommation maximale par heure (consumption) ou capacité du stock (storage), dans l'unité de la ressource
-#                           (une seule capacité par stock, même si plusieurs entrées sont en `storage`)
+#                           (une seule capacité par stock, même si plusieurs entrées sont en `storage`). Pour une consommation, dépasser ce maximum lève une alerte « maximum dépassé ».
+#   low_pct:              (entrée `storage` seulement) seuil de stock bas, en % de la capacité : en dessous, alerte « stock bas » (absent = défaut de la règle, 15 %)
 #   mode: measured (défaut) | estimated | computed (déduit d'un bilan)
 #   code: optionnel ; par défaut  <from>><to>:<resource>
 #         (à renseigner quand un tarif ou un capteur doit le référencer)
@@ -167,6 +187,7 @@ flows:
     to: reseau_elec
     resource: elec
     code: injection_pv
+    usage: transit                   # le surplus traverse l'usine vers le réseau : il n'est pas CONSOMMÉ (pas d'alerte de consommation anormale)
     description: { en: "Solar surplus fed into the grid", fr: "Injection du surplus solaire sur le réseau", it: "Immissione del surplus solare in rete" }
     sources:
       - { code: cpt_pv_injection, kind: sensor, protocol: simulated, model: "Compteur bidirectionnel Modbus (exemple, simulé)", status: simulated,
@@ -223,6 +244,7 @@ flows:
   - from: tableau_elec
     to: premousseur
     resource: elec
+    max: 17                          # kWh/h : le prémousseur ne dépasse jamais ~16,5 kWh/h en marche normale (alerte « maximum dépassé » au-delà)
     sources:
       - { code: cpt_premousseur_elec, kind: sensor, protocol: simulated, model: "Compteur d'énergie Modbus (exemple, simulé)", status: simulated,
           name: { en: "Pre-expander energy meter", fr: "Compteur d'énergie du prémousseur", it: "Contatore di energia del preespansore" } }
@@ -241,11 +263,12 @@ flows:
     mode: computed
     usage: storage
     max: 10000
+    low_pct: 20                      # alerte « stock bas » sous 20 % de la capacité (défaut de la règle : 15 %)
     description: { en: "Fuel deliveries (deduced from the tank level)", fr: "Livraisons de mazout (déduites du niveau de la citerne)", it: "Consegne di olio combustibile (dedotte dal livello della cisterna)" }
   - from: citerne_mazout
     to: chaudiere
     resource: mazout
-    max: 15
+    max: 60                          # capacité du brûleur (L/h) : seul le pic du lundi matin (remise en température) la dépasse parfois (alerte « maximum dépassé »)
     sources:
       - { code: debitmetre_mazout, kind: sensor, protocol: simulated, model: "Débitmètre mazout à impulsions (exemple, simulé)", status: simulated,
           name: { en: "Fuel flow meter (pulses)", fr: "Débitmètre de mazout (impulsions)", it: "Misuratore di portata dell'olio combustibile (impulsi)" } }

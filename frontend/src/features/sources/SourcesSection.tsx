@@ -9,16 +9,18 @@ import { Collapsible } from '../../components/Collapsible'
 import { ErrorText } from '../../components/ErrorText'
 import { Icon } from '../../components/Icon'
 import { useT, type TKey } from '../../i18n'
+import { getLocale } from '../../i18n/core'
 import { fmtPercent, prettyUnit } from '../../lib/format'
 import { useTheme } from '../../state/theme'
 import { fmtInstant } from '../admin/model'
 import { ConfirmDialog, ServerError } from './ConfirmDialog'
+import { DaysPanel } from './DaysPanel'
 import { ReadingsPanel } from './ReadingsPanel'
-import { KIND_KEY, METHOD_KEY, PROTOCOL_KEY, SourceDialog } from './SourceDialog'
+import { KIND_KEY, METHOD_KEY, SourceDialog } from './SourceDialog'
 import { SourceStarter } from './SourceStarter'
 import { SourcesChart } from './SourcesChart'
 import {
-  PERIOD_DAYS, STATE_TONE, buildComparison, defaultPeriod, fmtGap, fmtGapAbs, hasComparison, isLastActive, movableCodes, moveCode, openDrifts, openFallbacks,
+  PERIOD_DAYS, STATE_TONE, buildComparison, canEditDays, defaultPeriod, fmtGap, fmtGapAbs, hasComparison, isDayEntry, isLastActive, movableCodes, moveCode, openDrifts, openFallbacks,
   referenceShare, shareParts, sortSources, sourceLabel,
 } from './model'
 import './sources.css'
@@ -191,6 +193,21 @@ function Shares({ data }: { data: FlowSourcesResponse }) {
 }
 
 // ----------------------------------------------------------------------------- une source
+/** Réglages de lecture d'un capteur, tels que le serveur les renvoie (une valeur absente n'est pas inventée : la ligne manque). */
+function SensorSettings({ sensor }: { sensor: NonNullable<FlowSource['sensor']> }) {
+  const t = useT()
+  const rate = sensor.nature === 'rate'
+  const fmt = (n: number) => new Intl.NumberFormat(getLocale(), { maximumFractionDigits: 6 }).format(n)
+  return (
+    <dl className="src-stats src-sensor">
+      {sensor.nature && (<><dt>{t('sources.sensor.nature')}</dt><dd>{t(rate ? 'sources.sensor.nature.rate' : 'sources.sensor.nature.index')}</dd></>)}
+      {typeof sensor.factor === 'number' && (<><dt>{t('sources.sensor.factor')}</dt><dd>{fmt(sensor.factor)}</dd></>)}
+      {!rate && typeof sensor.rollover === 'number' && (<><dt>{t('sources.sensor.rollover')}</dt><dd>{fmt(sensor.rollover)}</dd></>)}
+      {typeof sensor.max_gap_minutes === 'number' && (<><dt>{t('sources.sensor.maxGap')}</dt><dd>{t('sources.sensor.minutesValue', { n: sensor.max_gap_minutes })}</dd></>)}
+    </dl>
+  )
+}
+
 function SourceItem({ source: s, unit, timezone, editable, isRef, share, busy, canUp, canDown, onMove, onEdit, onRetire, readingsOpen, onToggleReadings }: {
   source: FlowSource
   unit: string
@@ -208,11 +225,13 @@ function SourceItem({ source: s, unit, timezone, editable, isRef, share, busy, c
   onToggleReadings: () => void
 }) {
   const t = useT()
+  const canDays = canEditDays(useAuth().state)
+  const dayEntry = isDayEntry(s)
   const name = sourceLabel(s)
   const retired = s.status === 'retired' || s.state === 'retired'
   const gap = fmtGap(s.stats.gap_pct)
   const sub = s.kind === 'estimate' && s.method ? t(METHOD_KEY[s.method])
-    : s.kind === 'sensor' && s.sensor ? [PROTOCOL_KEY[s.sensor.protocol] ? t(PROTOCOL_KEY[s.sensor.protocol]) : s.sensor.protocol, s.sensor.model].filter(Boolean).join(' · ')
+    : s.kind === 'sensor' && s.sensor ? (s.sensor.model ?? '')
     : ''
   return (
     <li className={`src-item is-${s.state}${isRef ? ' is-ref' : ''}`}>
@@ -221,6 +240,7 @@ function SourceItem({ source: s, unit, timezone, editable, isRef, share, busy, c
         <strong className="src-name">{name}</strong>
       </div>
       {sub && <div className="src-sub muted">{sub}</div>}
+      {s.kind === 'sensor' && s.sensor && !retired && <SensorSettings sensor={s.sensor} />}
       <div className="src-badges">
         <span className={`src-state is-${STATE_TONE[s.state]}`} title={t(STATE_HINT[s.state])}><Icon icon={STATE_ICON[s.state]} size={13} />{t(STATE_KEY[s.state])}</span>
         {isRef && <span className="src-refbadge"><Icon icon={Star} size={13} />{t('sources.reference')}</span>}
@@ -245,13 +265,15 @@ function SourceItem({ source: s, unit, timezone, editable, isRef, share, busy, c
           {editable && <button type="button" className="btn btn-sm" onClick={onEdit} aria-label={t('sources.action.editNamed', { name })}><Icon icon={Pencil} size={14} />{t('sources.action.edit')}</button>}
           {s.kind === 'manual' && (
             <button type="button" className="btn btn-sm" aria-expanded={readingsOpen} onClick={onToggleReadings}>
-              <Icon icon={PenLine} size={14} />{t(editable ? 'sources.action.readingsEdit' : 'sources.action.readingsView')}
+              <Icon icon={PenLine} size={14} />{dayEntry ? t(canDays ? 'sources.day.open' : 'sources.day.view') : t(editable ? 'sources.action.readingsEdit' : 'sources.action.readingsView')}
             </button>
           )}
           {editable && <button type="button" className="btn btn-sm src-retire" onClick={onRetire} aria-label={t('sources.action.retireNamed', { name })}><Icon icon={Trash2} size={14} />{t('sources.action.retire')}</button>}
         </div>
       )}
-      {readingsOpen && !retired && s.kind === 'manual' && <ReadingsPanel code={s.code} unit={unit} timezone={timezone} editable={editable} />}
+      {readingsOpen && !retired && s.kind === 'manual' && (dayEntry
+        ? <DaysPanel code={s.code} unit={unit} timezone={timezone} editable={canDays} />
+        : <ReadingsPanel code={s.code} unit={unit} timezone={timezone} editable={editable} />)}
     </li>
   )
 }

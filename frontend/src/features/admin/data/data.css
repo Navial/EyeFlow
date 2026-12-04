@@ -1,0 +1,57 @@
+/* ---- Administration > Données : valeurs horaires et corrections (NOTES_N.md §7.4). Couleurs par variables : thèmes clair et sombre. */
+.dv { display: flex; flex-direction: column; gap: 14px; }
+.dv-head h2 { font: 600 20px/1.2 var(--font-cond, inherit); margin: 0 0 4px; }
+.dv-head p { margin: 0; max-width: 80ch; }
+.dv-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); }
+.dv-tab { height: 36px; padding: 0 14px; border: 0; border-bottom: 2px solid transparent; background: none; font: inherit; color: var(--ink-2); cursor: pointer; }
+.dv-tab:hover { color: var(--ink); }
+.dv-tab.is-on { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
+.dv-panel { display: flex; flex-direction: column; gap: 12px; }
+.dv-controls { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.dv-picker { display: flex; flex-direction: column; gap: 10px; }
+.dv-picker select { width: 100%; height: 34px; }
+.dv-search { display: flex; align-items: center; gap: 8px; border: 1px solid var(--line-strong); border-radius: 8px; padding: 0 10px; background: var(--surface); }
+.dv-search input { flex: 1; min-width: 0; border: 0; background: none; height: 32px; font: inherit; color: var(--ink); outline: none; }
+.dv-search:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
+.dv-period { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px 10px; margin: 0; min-width: 0; }
+.dv-period legend { font-size: 13px; font-weight: 500; color: var(--ink-2); padding: 0 4px; }
+.dv-period-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
+.dv-presets { display: flex; gap: 6px; flex-wrap: wrap; }
+.dv-link { height: 26px; padding: 0 8px; margin-left: 6px; }
+.dv-empty { margin: 8px 0; }
+.dv-summary { margin: 0; font-size: 13.5px; color: var(--ink-2); }
+.dv-chart .chart { height: 260px; min-height: 0; }
+.dv-check { display: inline-flex; align-items: center; gap: 8px; font-size: 13.5px; cursor: pointer; }
+.dv-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+.dv-table td, .dv-table th { white-space: nowrap; }
+.dv-table td.dv-flow { white-space: normal; min-width: 180px; max-width: 300px; }
+.dv-table td.dv-reason { white-space: normal; min-width: 220px; max-width: 420px; overflow-wrap: anywhere; }
+.dv-table .dv-act { text-align: right; }
+.dv-table .dv-act .btn { height: 28px; padding: 0 10px; }
+.dv-src { font-size: 12px; }
+.dv-by { display: block; margin-top: 2px; white-space: normal; }
+.dv-row.is-gap td:not(.dv-act):not(:first-child) { color: var(--muted); }
+.dv-row.is-reverted td:not(.dv-act), .dv-row.is-superseded td:not(.dv-act) { color: var(--ink-2); }
+.dv-row.is-reverted .dv-change span, .dv-row.is-superseded .dv-change span { text-decoration: line-through; }
+.dv-badge.is-corrected { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); cursor: help; }
+.dv-badge.is-gap { background: var(--surface-2); color: var(--ink-2); border-color: var(--line-strong); }
+.dv-badge.is-suspect { background: var(--warn-soft); color: var(--warn); border-color: var(--warn); }
+.dv-badge.is-active { background: var(--ok-soft); color: var(--ok); border-color: var(--ok); }
+.dv-badge.is-reverted, .dv-badge.is-superseded { background: var(--surface-2); color: var(--muted); border-color: var(--line-strong); }
+.dv-more { display: flex; justify-content: center; padding-top: 10px; }
+.dv-status { max-width: 280px; }
+.dv-form textarea { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--line-strong); border-radius: 8px; padding: 8px 10px; resize: vertical; }
+.dv-form textarea[aria-invalid='true'] { border-color: var(--danger); }
+.dv-form .form-field input:not([type]) , .dv-form .form-field input[inputmode] { width: 100%; }
+.dv-current { display: flex; gap: 8px; align-items: baseline; margin: 0; }
+.dv-current dt { color: var(--ink-2); font-size: 13px; }
+.dv-current dd { margin: 0; font-weight: 600; }
+.dv-dialog-sub { margin: 0; }
+.dv-warn { display: flex; gap: 8px; align-items: flex-start; padding: 8px 10px; border: 1px solid var(--warn); border-radius: 8px; background: var(--warn-soft); font-size: 13px; }
+.dv-warn-ico { flex: none; color: var(--warn); margin-top: 1px; }
+.dv-count { margin-left: 6px; font-variant-numeric: tabular-nums; }
+.dv-errlist { margin: 6px 0 0; padding-left: 18px; }
+@media (max-width: 760px) {
+  .dv-controls { grid-template-columns: minmax(0, 1fr); }
+  .dv-chart .chart { height: 220px; }
+}

@@ -46,7 +46,8 @@ def test_project_ddl_has_no_shared_tables_and_follows_the_time_zone():
     for shared in ("CREATE TABLE IF NOT EXISTS app_user", "CREATE TABLE IF NOT EXISTS app_session", "CREATE TABLE IF NOT EXISTS role",
                    "CREATE TABLE IF NOT EXISTS project"):
         assert shared not in plain
-    assert "CREATE TABLE measurement" in plain and "CREATE VIEW measurement_daily" in plain and "create_hypertable" not in plain
+    assert "CREATE TABLE measurement" in plain and "CREATE VIEW measurement_daily" in plain and "create_hypertable('measurement'" not in plain
+    assert "pg_extension WHERE extname = 'timescaledb'" in plain              # `sensor_reading` : hypertable seulement si l'extension existe (migration 024, instruction conditionnelle)
     assert "Europe/Rome" in plain and "Europe/Brussels" not in plain
     with_ts = "\n".join(projects.schema_statements("Europe/Brussels", timescale=True))
     assert "create_hypertable" in with_ts and "CREATE EXTENSION" not in with_ts and "CREATE TABLE IF NOT EXISTS app_user" not in with_ts
@@ -86,6 +87,8 @@ TABLES = ("storage_refill storage_reading measurement price_hourly sensor conver
           "resource site config_load app_session app_user")
 ADMIN = ("proj-admin@example.test", "proj-admin-password")
 VIEWER = ("proj-viewer@example.test", "proj-viewer-password")
+MANAGER = ("proj-manager@example.test", "proj-manager-password")
+THROTTLED = ("proj-throttled@example.test", "proj-throttled-password")       # admin dédié : ses échecs ne bloquent pas ADMIN
 
 
 def _drop_project_schemas(conn):
@@ -107,6 +110,8 @@ def env(tmp_path_factory):
         conn.execute(f"TRUNCATE {TABLES.replace(' ', ', ')} RESTART IDENTITY CASCADE")
         create_user(conn, email=ADMIN[0], password=ADMIN[1], display_name="Admin", role="admin", status="active")
         create_user(conn, email=VIEWER[0], password=VIEWER[1], display_name="Viewer", role="viewer", status="active")
+        create_user(conn, email=MANAGER[0], password=MANAGER[1], display_name="Manager", role="manager", status="active")
+        create_user(conn, email=THROTTLED[0], password=THROTTLED[1], display_name="Throttled", role="admin", status="active")
         with conn.transaction():
             apply_config(conn, read_config(cfg_path))
     app = create_app(URL, auth=AuthSettings(enabled=True), config_path=str(cfg_path))
@@ -137,6 +142,13 @@ def viewer(env):
     c.__exit__(None, None, None)
 
 
+@pytest.fixture(scope="module")
+def manager(env):
+    c = _client(env[0], MANAGER)
+    yield c
+    c.__exit__(None, None, None)
+
+
 def create(client, body, status=201):
     r = client.post("/api/v1/projects", json=body)
     assert r.status_code == status, f"{r.status_code} {r.text[:300]}"
@@ -148,7 +160,7 @@ def test_default_project_is_listed_first(admin, viewer):
     for c in (admin, viewer):                    # lister : tout compte qui lit les données
         r = c.get("/api/v1/projects")
         assert r.status_code == 200
-        assert r.json()[0] == {"code": "usine_demo", "name": "Demo plant (fictitious)", "is_default": True}
+        assert r.json()[0] == {"code": "usine_demo", "name": "Usine démo (fictive)", "is_default": True}
 
 
 @needs_db
@@ -196,10 +208,18 @@ def test_copy_from_another_project_not_only_the_default(admin):
 
 
 @needs_db
-def test_same_name_gets_a_free_code(admin):
+def test_two_names_with_the_same_slug_get_a_free_code(admin):
     first = create(admin, {"name": "Doublon"})
-    second = create(admin, {"name": "Doublon"})
+    second = create(admin, {"name": "Doublon !"})                 # nom différent, même code de base : le second prend un code libre
     assert (first["code"], second["code"]) == ("doublon", "doublon_2")
+
+
+@needs_db
+def test_the_same_name_is_refused_with_name_taken(admin):
+    """Le nom d'une usine est unique (casse, accents et espaces en trop ignorés) : voir aussi test_api_site.py."""
+    create(admin, {"name": "Nom Pris"})
+    r = admin.post("/api/v1/projects", json={"name": " NOM   pris "})
+    assert r.status_code == 409 and r.json()["code"] == "name_taken"
 
 
 @needs_db
@@ -330,3 +350,151 @@ def test_failed_creation_leaves_nothing_behind(admin, env, monkeypatch):
         assert conn.execute("SELECT 1 FROM pg_namespace WHERE nspname = 'p_rate'").fetchone() is None
         assert conn.execute("SELECT 1 FROM project WHERE code = 'rate'").fetchone() is None
     assert not (env[1] / "rate.yaml").exists()
+
+
+# ----------------------------------------------------------------------------- POST /projects/{code}/delete (NOTES_O §9.3)
+API = "/api/v1"
+
+
+def _delete(client, code, body):
+    return client.post(f"{API}/projects/{code}/delete", json=body)
+
+
+def _project_exists(code, folder) -> tuple[bool, bool, bool]:
+    """(ligne de la liste, schéma, fichier YAML) : les trois ensemble, ou aucun."""
+    with psycopg.connect(URL, autocommit=True) as conn:
+        row = conn.execute("SELECT 1 FROM public.project WHERE code = %s", (code,)).fetchone() is not None
+        schema = conn.execute("SELECT 1 FROM pg_namespace WHERE nspname = %s", (f"p_{code}",)).fetchone() is not None
+    return row, schema, (folder / f"{code}.yaml").is_file()
+
+
+def _delete_entries(code) -> int:
+    with psycopg.connect(URL, autocommit=True) as conn:
+        return conn.execute("SELECT count(*) FROM audit_log WHERE action = 'config.project_delete' AND project_code = %s", (code,)).fetchone()[0]
+
+
+@needs_db
+def test_delete_with_the_right_password_removes_everything_and_is_audited(admin, env):
+    code = create(admin, {"name": "Suppression ok"})["code"]
+    assert _project_exists(code, env[1]) == (True, True, True)
+    r = _delete(admin, code, {"confirm": code, "password": ADMIN[1]})
+    assert r.status_code == 204 and r.content == b""
+    assert _project_exists(code, env[1]) == (False, False, False)
+    assert code not in [p["code"] for p in admin.get(f"{API}/projects").json()]
+    with psycopg.connect(URL, autocommit=True) as conn:
+        rows = conn.execute("SELECT actor_email, target_code, details::text FROM audit_log WHERE action = 'config.project_delete' AND project_code = %s", (code,)).fetchall()
+    assert len(rows) == 1 and rows[0][0] == ADMIN[0] and rows[0][1] == code
+    assert ADMIN[1] not in rows[0][2]                                              # le mot de passe n'est jamais journalisé
+
+
+@needs_db
+def test_delete_with_a_wrong_password_deletes_nothing_and_writes_no_entry(admin, env):
+    code = create(admin, {"name": "Mauvais mot de passe"})["code"]
+    for bad in ("pas-le-bon", "", ADMIN[1].upper()):
+        r = _delete(admin, code, {"confirm": code, "password": bad})
+        assert r.status_code == 401 and r.json()["code"] == "invalid_credentials", r.text
+        assert bad not in r.text or bad == ""
+    assert _project_exists(code, env[1]) == (True, True, True) and _delete_entries(code) == 0
+    assert admin.get(f"{API}/resources?project={code}").status_code == 200
+    assert _delete(admin, code, {"confirm": code, "password": ADMIN[1]}).status_code == 204          # le bon mot de passe remet le compteur à zéro
+    assert _delete_entries(code) == 1
+
+
+@needs_db
+def test_a_missing_or_malformed_password_is_a_422(admin, env):
+    code = create(admin, {"name": "Sans mot de passe"})["code"]
+    for body in ({"confirm": code}, {"confirm": code, "password": None}, {"confirm": code, "password": 123},
+                 {"confirm": code, "password": ADMIN[1], "extra": 1}, {"password": ADMIN[1]}, {}):
+        r = _delete(admin, code, body)
+        assert r.status_code == 422, (body, r.text)
+        assert ADMIN[1] not in r.text                                                  # la réponse ne recopie pas le corps
+    assert _project_exists(code, env[1]) == (True, True, True) and _delete_entries(code) == 0
+    assert _delete(admin, code, {"confirm": code, "password": ADMIN[1]}).status_code == 204
+
+
+@needs_db
+def test_a_wrong_confirm_code_is_a_422_even_with_the_right_password(admin, env):
+    code = create(admin, {"name": "Mauvais code"})["code"]
+    for confirm in ("autre", "", code.upper(), f" {code}"):
+        r = _delete(admin, code, {"confirm": confirm, "password": ADMIN[1]})
+        assert r.status_code == 422 and r.json()["code"] == "edit_invalid", r.text
+    assert _project_exists(code, env[1]) == (True, True, True) and _delete_entries(code) == 0
+    assert _delete(admin, code, {"confirm": code, "password": ADMIN[1]}).status_code == 204
+
+
+@needs_db
+def test_the_default_project_and_unknown_projects_are_refused_before_the_password(admin, env):
+    r = _delete(admin, "usine_demo", {"confirm": "usine_demo", "password": ADMIN[1]})
+    assert r.status_code == 409 and r.json()["code"] == "edit_conflict"
+    r = _delete(admin, "usine_demo", {"confirm": "usine_demo", "password": "faux"})            # 409 d'abord : le mot de passe n'est pas examiné
+    assert r.status_code == 409
+    r = _delete(admin, "inconnu", {"confirm": "inconnu", "password": ADMIN[1]})
+    assert r.status_code == 404 and r.json()["code"] == "not_found"
+    assert _delete(admin, "inconnu", {"confirm": "inconnu", "password": "faux"}).status_code == 404
+    assert len(admin.get(f"{API}/resources").json()) == 13 and env[2].is_file() and _delete_entries("usine_demo") == 0
+
+
+@needs_db
+def test_only_users_manage_can_delete_and_the_permission_comes_first(admin, manager, viewer, env):
+    code = create(admin, {"name": "Protégé par le rôle"})["code"]
+    for c in (manager, viewer):
+        for body in ({"confirm": code, "password": ADMIN[1]}, {"confirm": code, "password": "faux"}, {"confirm": code}):
+            r = _delete(c, code, body)
+            assert r.status_code == 403 and r.json()["code"] == "forbidden", (body, r.text)
+        assert _delete(c, "inconnu", {"confirm": "inconnu", "password": "x"}).status_code == 403
+    assert _project_exists(code, env[1]) == (True, True, True) and _delete_entries(code) == 0
+    anonymous = TestClient(env[0])                                                     # sans session ni `with` : 401, rien n'est supprimé
+    r = _delete(anonymous, code, {"confirm": code, "password": ADMIN[1]})
+    assert r.status_code == 401 and r.json()["code"] == "not_authenticated"
+    assert _delete(admin, code, {"confirm": code, "password": ADMIN[1]}).status_code == 204
+
+
+@needs_db
+def test_the_password_of_another_account_is_not_accepted(admin, env):
+    """Le mot de passe vérifié est celui du compte de la session, pas celui d'un autre compte."""
+    code = create(admin, {"name": "Autre compte"})["code"]
+    r = _delete(admin, code, {"confirm": code, "password": VIEWER[1]})
+    assert r.status_code == 401 and r.json()["code"] == "invalid_credentials"
+    assert _project_exists(code, env[1]) == (True, True, True)
+    assert _delete(admin, code, {"confirm": code, "password": ADMIN[1]}).status_code == 204
+
+
+@needs_db
+def test_repeated_wrong_passwords_are_slowed_down_like_the_login(env):
+    app = env[0]
+    c = _client(app, THROTTLED)                                                        # sans `with` : fermer le client fermerait le pool partagé
+    code = create(c, {"name": "Essais limités"})["code"]
+    for _ in range(5):                                                             # MAX_FAILURES : 5 échecs, puis 60 s de blocage
+        assert _delete(c, code, {"confirm": code, "password": "faux"}).status_code == 401
+    r = _delete(c, code, {"confirm": code, "password": THROTTLED[1]})              # même le BON mot de passe est refusé pendant le blocage
+    assert r.status_code == 429 and r.json()["code"] == "too_many_attempts" and int(r.headers["Retry-After"]) > 0
+    assert _project_exists(code, env[1]) == (True, True, True) and _delete_entries(code) == 0
+    assert c.post(f"{API}/auth/change-password", json={"current_password": THROTTLED[1], "new_password": "autre-mot-de-passe"}).status_code == 429   # mécanisme partagé
+    app.state.login_limiter._entries.clear()                                       # fin du blocage (on n'attend pas 60 s)
+    assert _delete(c, code, {"confirm": code, "password": THROTTLED[1]}).status_code == 204
+
+
+@needs_db
+def test_without_authentication_no_password_is_asked(env):
+    app = create_app(URL, auth=AuthSettings(enabled=False), config_path=str(env[2]))
+    with TestClient(app) as c:
+        a = create(c, {"name": "Sans compte A"})["code"]
+        b = create(c, {"name": "Sans compte B"})["code"]
+        assert _delete(c, a, {"confirm": "autre"}).status_code == 422                  # le code reste exigé
+        assert _project_exists(a, env[1]) == (True, True, True)
+        assert _delete(c, a, {"confirm": a}).status_code == 204                        # pas de mot de passe
+        assert _project_exists(a, env[1]) == (False, False, False)
+        assert _delete(c, b, {"confirm": b, "password": "ignoré"}).status_code == 204  # un mot de passe fourni est ignoré (jamais vérifié)
+        assert _delete(c, "usine_demo", {"confirm": "usine_demo"}).status_code == 409
+        assert _delete(c, "inconnu", {"confirm": "inconnu"}).status_code == 404
+
+
+@needs_db
+def test_the_old_delete_route_is_gone(admin, env):
+    code = create(admin, {"name": "Ancienne route"})["code"]
+    for url in (f"{API}/projects/{code}?confirm={code}", f"{API}/projects/{code}"):
+        r = admin.request("DELETE", url, headers={"Content-Type": "application/json"})
+        assert r.status_code in (404, 405), r.text
+    assert _project_exists(code, env[1]) == (True, True, True)
+    assert "delete" not in admin.get(f"{API}/openapi.json").json().get("paths", {}).get(f"{API}/projects/{{code}}", {})
+    assert _delete(admin, code, {"confirm": code, "password": ADMIN[1]}).status_code == 204

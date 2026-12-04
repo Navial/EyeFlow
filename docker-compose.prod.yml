@@ -35,9 +35,18 @@ services:
     environment:
       DATABASE_URL: postgresql://flowmon:${POSTGRES_PASSWORD}@db:5432/flowmon
       FLOWMON_AUTH: "on"                              # JAMAIS off sur un serveur
+      FLOWMON_SIMULATION: ${SIMULATION:-off}          # simulation en continu : off par défaut ; on = site de démonstration / d'essai seulement, jamais chez un client réel
+      FLOWMON_SIMULATION_PARTS: ${SIMULATION_PARTS:-} # parties facultatives de la simulation (computed, stocks, prices ; none = aucune) : vide = toutes ; sans effet si SIMULATION=off
       FLOWMON_PROJECTS_DIR: /app/projects             # fichiers YAML des autres usines (projets créés depuis l'interface) : volume ci-dessous
       FLOWMON_COOKIE_SECURE: ${COOKIE_SECURE:-1}      # 1 = cookie réservé au HTTPS (le site est servi en HTTPS par le nginx du serveur)
       FLOWMON_DEEPL_KEY: ${DEEPL_KEY:-}               # traduction automatique de la documentation (DeepL) ; vide = bouton absent. Le texte des pages part chez DeepL.
+      FLOWMON_PUBLIC_URL: ${PUBLIC_URL:-}             # adresse du site (lien « voir les alertes » des e-mails) ; vide = pas de lien
+      FLOWMON_SMTP_HOST: ${SMTP_HOST:-}               # e-mails d'alertes (facultatif) : vide = notifications journalisées mais non envoyées. Valeurs dans `.env` seulement.
+      FLOWMON_SMTP_PORT: ${SMTP_PORT:-}
+      FLOWMON_SMTP_USER: ${SMTP_USER:-}
+      FLOWMON_SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      FLOWMON_SMTP_FROM: ${SMTP_FROM:-}
+      FLOWMON_SMTP_STARTTLS: ${SMTP_STARTTLS:-}
       FORWARDED_ALLOW_IPS: "*"                        # l'API n'est joignable que par le conteneur web (aucun port publié) : on lui fait confiance pour l'IP réelle
       SEED_TEST_USERS: ${SEED_TEST_USERS:-0}
       TEST_USERS_PASSWORD: ${TEST_USERS_PASSWORD:-}

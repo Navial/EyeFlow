@@ -3,29 +3,74 @@ title: Administration
 parent: guide
 order: 40
 ---
-Réservée aux administrateurs : c'est ici qu'on valide les comptes et qu'on gère les droits.
+L'écran **Administration** regroupe trois sections, affichées selon vos droits : **Comptes** (administrateurs), **Journal** (administrateurs) et **Données** (administrateurs et responsables). Une section qui ne vous est pas ouverte n'apparaît pas dans les onglets.
 
-![La page Administration](img:administration.png)
+![La section Comptes de l'Administration](img:administration.png)
 
-## Les demandes d'inscription
+## Comptes
+
+Réservée aux administrateurs. Les comptes sont **communs à toutes les usines** : une personne qui a un compte voit toutes les usines de l'installation.
+
+### Les demandes d'inscription
 
 Toute personne peut demander un compte depuis l'écran de connexion ; il reste **en attente** (pas de vérification d'e-mail). Un administrateur **approuve** ou **refuse** : un refus supprime la demande.
 
-## Tous les utilisateurs
+### Tous les utilisateurs
 
-Recherche par nom ou e-mail, filtre par statut (en attente, actif, désactivé). Pour chaque compte : changer le **rôle**, **désactiver** ou **activer**, **réinitialiser le mot de passe**.
+Recherche par nom ou e-mail, filtre par statut (en attente, actif, désactivé). Pour chaque compte :
 
-- Un mot de passe réinitialisé est **temporaire** et affiché **une seule fois**, avec un bouton Copier. La personne devra en choisir un nouveau à sa prochaine connexion.
-- Désactiver un compte déconnecte la personne immédiatement.
-- Il doit toujours rester au moins un administrateur actif.
+- **Modifier** : nom affiché, e-mail, rôle, et la réception des alertes par e-mail (case et gravité minimale ; « Inchangé » laisse le réglage actuel). Changer l'e-mail **déconnecte la personne partout** : elle se reconnecte avec la nouvelle adresse.
+- **Sessions** : les navigateurs où la personne est connectée (navigateur et système reconnus simplement, adresse IP, dernière activité). On peut **déconnecter** une session ou toutes. Déconnecter sa propre session vous déconnecte aussi.
+- **Désactiver** / **Activer** : désactiver déconnecte la personne immédiatement.
+- **Réinitialiser le mot de passe** : le mot de passe est **temporaire** et affiché **une seule fois**, avec un bouton Copier. La personne devra en choisir un nouveau à sa prochaine connexion.
+- **Supprimer** (dans « Modifier », zone sensible) : seulement pour un compte **désactivé**, jamais pour soi-même, en tapant l'e-mail du compte pour confirmer. La suppression est définitive : ce que la personne a saisi (livraisons, relevés, prix) reste dans les données, sans son nom ; le [journal](#journal) garde son nom et son e-mail.
+
+Il doit toujours rester au moins un administrateur actif.
+
+### Créer un compte
+
+**Créer un compte** (e-mail, nom, rôle, langue) ouvre un compte directement actif, sans passer par l'inscription. Un mot de passe temporaire est affiché une seule fois ; communiquez-le à la personne, elle devra le changer à sa première connexion.
+
+## Journal
+
+Réservé aux administrateurs. Le journal répond à « qui a fait quoi, quand, sur quelle usine ». Une entrée ne peut **jamais être modifiée ni supprimée** : c'est volontaire, c'est ce qui la rend fiable en cas de litige.
+
+![Le journal d'audit](img:administration-journal.png)
+
+Chaque ligne indique la date et l'heure (dans le fuseau de l'usine affichée), la personne, l'action, l'usine concernée (ou « Commun » pour les comptes). **Détail** déplie l'ancienne et la nouvelle valeur des champs modifiés, l'adresse IP et si l'action vient de l'application ou de la ligne de commande. Les filtres : période (7 jours par défaut), catégorie, personne, usine, et une recherche par texte. **Charger plus** affiche les entrées plus anciennes.
+
+Ce qui est enregistré :
+- **Connexions** : connexions réussies, tentatives avec un mauvais mot de passe **sur un compte existant**, connexions refusées (compte en attente ou désactivé), changements de mot de passe. Une tentative sur une adresse inconnue n'écrit rien, sinon n'importe qui pourrait remplir le journal.
+- **Comptes** : inscription, création, approbation, refus, modification, changement de rôle, désactivation, activation, réinitialisation du mot de passe, sessions coupées, suppression.
+- **Configuration** de chaque usine : équipements, zones, ressources, flux, ordre d'affichage, paramètres de l'usine, horaires, règles d'alerte, sources de valeur et relevés d'index, prix, livraisons, relevés de jauge, création et suppression d'une usine.
+- **Données** : corrections de valeurs horaires et leur annulation.
+
+Ce qui n'est **pas** enregistré : les consultations, la déconnexion, l'acquittement d'une alerte (déjà inscrit sur l'alerte elle-même), les pages de documentation (elles ont leur propre historique de versions) et les réglages de son propre profil. Jamais un mot de passe, un jeton ou un identifiant technique n'est écrit dans le journal.
+
+## Données
+
+Pour les administrateurs et les responsables. Cette section sert à **repérer une valeur fausse** (capteur bloqué, saisie erronée) et à la **corriger sans rien perdre**.
+
+![La section Données](img:administration-donnees.png)
+
+- Choisissez un **flux** (recherche par machine, ressource ou code) et une **période** (7 jours par défaut, 31 jours au plus). La courbe et le tableau montrent chaque heure avec sa **provenance** (mesurée, estimée, manuelle, et la source) et son état : **trou** (aucune valeur), **valeur suspecte**, **corrigée**. Les heures à venir ne sont pas affichées.
+- **Corriger** une heure : indiquez la nouvelle valeur et un **motif** obligatoire (5 caractères au moins). La valeur d'origine est **conservée** et la correction est inscrite au journal. On peut aussi renseigner une heure restée sans valeur. Les coûts, les niveaux de stock et les graphiques utilisent aussitôt la valeur corrigée.
+- L'onglet **Corrections** garde l'historique de l'usine : valeur avant et après, motif, auteur, date. **Rétablir** remet la valeur d'origine (pour un flux avec capteur, c'est la valeur du capteur qui revient).
+- Une valeur corrigée n'est **jamais réécrite** par le calcul de la valeur de référence. Les séries des capteurs, elles, ne sont pas touchées : on peut toujours comparer avec ce que le capteur a réellement envoyé.
+
+Limites à connaître :
+- Une heure à la fois, pas de correction par plage ni d'interpolation automatique.
+- Les **flux calculés** (pertes, livraisons) sont en lecture seule : leurs valeurs viennent d'une formule de démonstration, pas d'un capteur.
+- Les alertes déjà levées à cause d'une valeur fausse ne sont pas recalculées : acquittez-les. Les prochaines évaluations utilisent la valeur corrigée.
+- Une valeur très supérieure au maximum du flux déclenche un avertissement dans la fenêtre de correction, sans bloquer.
 
 ## Les rôles
 
 | Rôle | Peut |
 |---|---|
-| Administrateur | tout : comptes, configuration, coûts, documentation |
-| Responsable | consulter, voir les coûts, saisir un prix de plein, ajouter et modifier l'usine, écrire la documentation |
+| Administrateur | tout : comptes, journal, corrections de données, configuration, coûts, documentation |
+| Responsable | consulter, voir les coûts, saisir un prix de plein, ajouter et modifier l'usine, écrire la documentation, **corriger des valeurs horaires** (section Données) |
 | Lecteur | consulter les données et les coûts |
-| Ouvrier | consulter les données (pas les montants en euros) |
+| Ouvrier | consulter les données (pas les montants en euros) et acquitter les alertes |
 
-> **Pleins de citerne.** Ils se chiffrent depuis l'écran [Coûts](wiki:couts), pas d'ici : les responsables, qui n'ont pas accès à l'Administration, peuvent ainsi saisir un prix.
+> **Pleins de citerne.** Ils se chiffrent depuis l'écran [Coûts](wiki:couts) : les responsables peuvent ainsi saisir un prix sans avoir accès à la gestion des comptes.

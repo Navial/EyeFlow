@@ -4,7 +4,7 @@ import { setCurrentLang } from '../../i18n/core'
 import {
   NO_FILTERS, DEFAULT_SORT, alertCount, buildCreateBody, buildPatch, canCompare, comparisonSource, controlRows, draftFrom, filterFlows, findExisting,
   flowCode, flowCounts, flowEvents, fold, hasFilters, isAlerting, isDirty, isWithoutSource, newFlowProblems, nextSort, originRank, originState, parseStep,
-  pathLabel, sortFlows, toleranceValue, trajetProblems, usageSummary, type NewFlowDraft,
+  pathLabel, sortFlows, toleranceValue, trajetProblems, usageSummary, hasLowPct, isLowPct, lowPctProblems, parseLowPct, type NewFlowDraft,
 } from './model'
 
 afterEach(() => setCurrentLang('en'))
@@ -222,9 +222,73 @@ describe('modification du trajet', () => {
   })
 })
 
+// ----------------------------------------------------------------------------- seuil de stock bas (règle « stock bas », NOTES_M.md §5.3)
+describe('seuil de stock bas (low_pct)', () => {
+  const stock = flow('a>b:pse', { usage: 'storage', max: 8000, unit: 'kg', low_pct: 20 })
+  it('seuil valide : un pourcentage de 0 (exclu) à 100', () => {
+    for (const ok of [0.5, 15, 100]) expect(isLowPct(ok), String(ok)).toBe(true)
+    for (const bad of [0, -1, 100.1, NaN, null, undefined]) expect(isLowPct(bad as number | null | undefined), String(bad)).toBe(false)
+  })
+  it('saisie : vide = seuil par défaut (null), virgule acceptée, invalide = undefined', () => {
+    expect(parseLowPct('')).toBeNull()
+    expect(parseLowPct('  ')).toBeNull()
+    expect(parseLowPct('15')).toBe(15)
+    expect(parseLowPct('12,5')).toBe(12.5)
+    for (const bad of ['0', '-3', '101', 'abc', '10 %']) expect(parseLowPct(bad), bad).toBeUndefined()
+  })
+  it('le brouillon reprend le seuil du flux ; absent = vide (jamais 0)', () => {
+    expect(draftFrom(stock).lowPct).toBe('20')
+    expect(draftFrom(flow('a>b:pse', { usage: 'storage' })).lowPct).toBe('')
+    expect(draftFrom(flow('a>b:pse', { usage: 'storage', low_pct: null })).lowPct).toBe('')
+  })
+  it('le champ n’existe que pour une entrée de stockage (ni perte, ni consommation, ni transit)', () => {
+    expect(hasLowPct(draftFrom(stock))).toBe(true)
+    expect(hasLowPct({ ...draftFrom(stock), loss: true })).toBe(false)
+    expect(hasLowPct({ ...draftFrom(stock), usage: 'consumption' })).toBe(false)
+    expect(hasLowPct({ ...draftFrom(stock), usage: 'transit' })).toBe(false)
+  })
+  it('PATCH : seulement si le seuil change ; vidé = null (retour au défaut de la règle)', () => {
+    expect(buildPatch(stock, draftFrom(stock))).toEqual({})
+    expect(buildPatch(stock, { ...draftFrom(stock), lowPct: '25' })).toEqual({ low_pct: 25 })
+    expect(buildPatch(stock, { ...draftFrom(stock), lowPct: '12,5' })).toEqual({ low_pct: 12.5 })
+    expect(buildPatch(stock, { ...draftFrom(stock), lowPct: '' })).toEqual({ low_pct: null })
+    const unset = flow('a>b:pse', { usage: 'storage', max: 8000 })
+    expect(buildPatch(unset, { ...draftFrom(unset), lowPct: '' })).toEqual({})
+    expect(buildPatch(unset, { ...draftFrom(unset), lowPct: '15' })).toEqual({ low_pct: 15 })
+  })
+  it('un seuil invalide est signalé et jamais envoyé', () => {
+    for (const bad of ['0', '-5', '150', 'abc']) {
+      expect(lowPctProblems({ ...draftFrom(stock), lowPct: bad }), bad).toEqual(['low_invalid'])
+      expect(buildPatch(stock, { ...draftFrom(stock), lowPct: bad }), bad).toEqual({})
+    }
+    expect(lowPctProblems({ ...draftFrom(stock), lowPct: '' })).toEqual([])
+    expect(lowPctProblems({ ...draftFrom(stock), lowPct: 'abc', usage: 'consumption' })).toEqual([])       // sans objet hors stockage
+    expect(trajetProblems({ ...draftFrom(stock), lowPct: 'abc' })).toEqual([])                              // ne touche pas aux problèmes du plafond
+  })
+  it('hors stockage, le seuil n’est jamais envoyé', () => {
+    expect(buildPatch(stock, { ...draftFrom(stock), usage: 'consumption', lowPct: '30' })).toEqual({ usage: 'consumption' })
+    expect(buildPatch(stock, { ...draftFrom(stock), loss: true, lowPct: '30' })).toEqual({ loss: true, usage: 'consumption', max: null })
+  })
+  it('passer à « stockage » avec un seuil : usage et seuil partent ensemble', () => {
+    const conso = flow('a>b:pse', { max: 40 })
+    expect(buildPatch(conso, { ...draftFrom(conso), usage: 'storage', lowPct: '10' })).toEqual({ usage: 'storage', low_pct: 10 })
+  })
+  it('résumé : le seuil s’écrit pour un stock qui en a un, jamais « 0 % »', () => {
+    expect(usageSummary(stock)).toMatch(/Storage .*capacity.*low below 20%/)
+    expect(usageSummary(flow('a>b:pse', { usage: 'storage', max: 8000, unit: 'kg' }))).not.toMatch(/low/)
+    expect(usageSummary(flow('a>b:pse', { usage: 'storage', max: 8000, unit: 'kg', low_pct: 0 }))).not.toMatch(/low|0%/)
+    expect(usageSummary(flow('a>b:pse', { usage: 'consumption', max: 8000, low_pct: 20 }))).not.toMatch(/low/)
+    setCurrentLang('fr')
+    expect(usageSummary(stock).replace(/[\u00a0\u202f]/g, ' ')).toMatch(/Stockage .*bas sous 20 %/)
+  })
+  it('l’assistant de création ne demande pas le seuil et ne l’envoie pas', () => {
+    expect(buildCreateBody({ resource: 'pse', from: 'a', to: 'b', loss: false, usage: 'storage', max: '8000', lowPct: '10', description: '' })).not.toHaveProperty('low_pct')
+  })
+})
+
 // ----------------------------------------------------------------------------- assistant de création
 describe('assistant de création', () => {
-  const draft = (over: Partial<NewFlowDraft> = {}): NewFlowDraft => ({ resource: 'elec', from: 'res', to: 'comp', loss: false, usage: 'consumption', max: '', description: '', ...over })
+  const draft = (over: Partial<NewFlowDraft> = {}): NewFlowDraft => ({ resource: 'elec', from: 'res', to: 'comp', loss: false, usage: 'consumption', max: '', lowPct: '', description: '', ...over })
   it('le code suit la règle du fichier d’usine', () => {
     expect(flowCode('res', 'comp', 'elec')).toBe('res>comp:elec')
   })

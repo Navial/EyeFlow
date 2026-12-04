@@ -91,7 +91,8 @@ export function setCurrentProject(code: string | null): void {
 export function getCurrentProject(): string | null {
   return currentProject
 }
-const GLOBAL_PATHS = ['/auth', '/health', '/projects', '/admin/users', '/admin/roles']
+// `/admin/audit` : le journal est commun à toutes les usines et `project` y est un FILTRE (le serveur ne le lit pas comme le choix d'un projet).
+const GLOBAL_PATHS = ['/auth', '/health', '/projects', '/admin/users', '/admin/roles', '/admin/audit']
 const isGlobalPath = (path: string) => GLOBAL_PATHS.some((p) => path === p || path.startsWith(`${p}/`))
 
 export function apiUrl(path: string, params: Params = {}): string {

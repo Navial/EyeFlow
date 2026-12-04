@@ -365,6 +365,12 @@ def test_api_starts_the_simulator_in_the_background_and_exposes_the_live_block(c
             if site["live"]["last_generated_hour"] == "2026-10-27T08:00:00+01:00":
                 break
             time.sleep(0.1)
+        simulator = client.app.state.live
+        for _ in range(200):                      # la dernière heure est visible dès son écriture ; les stocks (livraisons déduites) et les alertes suivent : attendre la fin de la passe
+            if simulator.status == "running":
+                break
+            time.sleep(0.05)
+        site = client.get("/api/v1/site").json()
         assert site["live"] == {"enabled": True, "mode": "simulated", "last_generated_hour": "2026-10-27T08:00:00+01:00",
                                 "next_hour_at": "2026-10-27T10:00:05+01:00", "lag_hours": 0}
         # « Instant présent » = dernière heure où TOUS les flux ont une valeur : l'heure 8 h-9 h vient d'être écrite, mais le relevé manuel de l'eau de ville

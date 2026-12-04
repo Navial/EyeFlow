@@ -293,3 +293,95 @@ def test_update_flow_keeps_the_sources_dates_included():
     cfg = parse_config(out.encode())
     est = next(s for f in cfg["flows"] if f["code"] == code for s in f["sources"] if s["code"] == "est_chaudiere_nominale")
     assert str(est["valid_from"]) == "2026-01-01" and est["drift_tolerance_pct"] == 25
+
+
+# ----------------------------------------------------------------------------- site : nom et description (NOTES_N.md §2)
+def site_of(text):
+    return yaml.safe_load(text)["site"]
+
+
+def test_update_site_description_is_added_after_the_name_and_only_there():
+    out = ce.update_site(DEMO, {"description": "Ligne 1\n**gras** « q » \"x\""})
+    assert changed_lines(DEMO, out) == ['+  description: "Ligne 1\\n**gras** « q » \\"x\\""']
+    assert site_of(out)["description"] == "Ligne 1\n**gras** « q » \"x\""
+    assert out.count("HYPOTHÈSE") == DEMO.count("HYPOTHÈSE")
+    assert parse_config(out.encode())["site"]["description"] == "Ligne 1\n**gras** « q » \"x\""
+    again = ce.update_site(out, {"description": "Autre texte"})                                # remplacée à sa place
+    assert len(changed_lines(out, again)) == 2 and site_of(again)["description"] == "Autre texte"
+
+
+@pytest.mark.parametrize("empty", [None, ""])
+def test_update_site_empty_description_removes_the_key(empty):
+    out = ce.update_site(DEMO, {"description": "x"})
+    assert ce.update_site(out, {"description": empty}) == DEMO
+    assert ce.update_site(DEMO, {"description": empty}) == DEMO                                # déjà absente : rien à faire
+
+
+def test_update_site_name_is_one_text_and_keeps_the_rest():
+    out = ce.update_site(DEMO, {"name": "Usine « Nord »"})
+    assert len(changed_lines(DEMO, out)) == 2                                                  # une seule ligne remplacée : -, +
+    assert site_of(out)["name"] == "Usine « Nord »" and site_of(out)["hours"] == site_of(DEMO)["hours"]
+    assert '  name: "Usine « Nord »"        # UN texte unique' in out                         # le commentaire de la ligne est conservé
+    assert ce.update_site(DEMO, {"name": "  Usine démo (fictive)  "}) == DEMO                  # espaces retirés, même valeur : rien ne change
+    assert parse_config(out.encode())["site"]["name"] == "Usine « Nord »"
+    for bad in ({"name": {}}, {"name": ""}, {"name": "   "}, {"name": None}, {"name": "x" * 81}):
+        with pytest.raises(ce.EditError, match="nom"):
+            ce.update_site(DEMO, bad)
+    assert site_of(ce.update_site(DEMO, {"name": "x" * 80}))["name"] == "x" * 80
+    with pytest.raises(ce.EditError, match="non modifiable"):
+        ce.update_site(DEMO, {"currency": "USD"})
+
+
+def test_update_site_timezone_is_written_plain_and_keeps_the_rest():
+    out = ce.update_site(DEMO, {"timezone": "Asia/Kathmandu"})
+    assert len(changed_lines(DEMO, out)) == 2 and "  timezone: Asia/Kathmandu" in out
+    assert site_of(out)["timezone"] == "Asia/Kathmandu" and site_of(out)["hours"] == site_of(DEMO)["hours"] and site_of(out)["name"] == site_of(DEMO)["name"]
+    assert parse_config(out.encode())["site"]["timezone"] == "Asia/Kathmandu"
+    assert ce.update_site(out, {"timezone": "Europe/Brussels"}) == DEMO                         # aller-retour : le fichier d'origine
+    assert site_of(ce.update_site(DEMO, {"timezone": "UTC"}))["timezone"] == "UTC"
+    assert site_of(ce.update_site(DEMO, {"timezone": "Etc/GMT+5"}))["timezone"] == "Etc/GMT+5"
+    for bad in ("", "   ", None, 5):
+        with pytest.raises(ce.EditError, match="fuseau"):
+            ce.update_site(DEMO, {"timezone": bad})
+
+
+def test_update_site_replaces_an_old_name_dictionary_by_a_plain_text():
+    old = DEMO.replace('  name: "Usine démo (fictive)"', '  name: { en: "Demo plant", fr: "Usine démo", it: "Stabilimento" }', 1)
+    assert site_of(old)["name"] == {"en": "Demo plant", "fr": "Usine démo", "it": "Stabilimento"}
+    assert parse_config(old.encode())["site"]["name"]                                          # l'ancien format se charge encore
+    out = ce.update_site(old, {"name": "Usine unique"})
+    assert site_of(out)["name"] == "Usine unique" and len(changed_lines(old, out)) == 2
+    assert site_of(out)["hours"] == site_of(old)["hours"]
+
+
+def test_update_site_keeps_a_trailing_comment_and_works_on_a_generated_project_file():
+    text = DEMO.replace("  currency: EUR\n", "  currency: EUR      # devise\n", 1)
+    out = ce.update_site(text, {"description": "d"})
+    assert "currency: EUR      # devise" in out
+    from flowmon import projects
+    fresh = projects.render_project_yaml("nord", "Nord", "Europe/Rome", "CHF")
+    out = ce.update_site(ce.update_site(fresh, {"description": "Usine de test"}), {"name": "Nord FR"})
+    cfg = parse_config(out.encode())
+    assert cfg["site"]["description"] == "Usine de test" and cfg["site"]["name"] == "Nord FR"
+    assert cfg["site"]["timezone"] == "Europe/Rome" and cfg["site"]["currency"] == "CHF"
+
+
+def test_site_description_is_validated_by_the_config():
+    ok = ce.update_site(DEMO, {"description": "x" * 5000})
+    assert parse_config(ok.encode())["site"]["description"] == "x" * 5000
+    for bad in ({"description": "x" * 5001}, {"description": 12}, {"description": {"en": "x"}}):
+        text = DEMO.replace("  currency: EUR\n", f"  currency: EUR\n  description: {json_dump(bad['description'])}\n", 1)
+        with pytest.raises(ConfigError, match="site.description|`description`"):
+            parse_config(text.encode())
+
+
+def json_dump(value):
+    import json
+    return json.dumps(value)
+
+
+def test_migration_018_and_schema_section_11_are_identical():
+    migration = (ROOT / "db" / "migrations" / "018_site_description.sql").read_text(encoding="utf-8")
+    schema = (ROOT / "db" / "schema.sql").read_text(encoding="utf-8")
+    assert migration.split("\n\n", 1)[1].strip() in schema
+    assert "\r" not in migration and "ADD COLUMN IF NOT EXISTS description" in migration
