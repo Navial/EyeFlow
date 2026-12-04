@@ -6,9 +6,11 @@ ENV PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
 WORKDIR /app
 
 COPY backend/pyproject.toml backend/pyproject.toml
+COPY backend/constraints.txt backend/constraints.txt
 COPY backend/flowmon backend/flowmon
 # Installation « éditable » : le paquet reste dans /app/backend, à côté de /app/db et /app/config. tzdata : fuseaux horaires (Europe/Brussels).
-RUN pip install -e /app/backend tzdata
+# constraints.txt : versions figées (une mise à jour automatique de FastAPI a déjà cassé l'API, voir le fichier).
+RUN pip install -c /app/backend/constraints.txt -e /app/backend tzdata
 
 COPY db db
 COPY config config

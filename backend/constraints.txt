@@ -1,0 +1,22 @@
+# Versions figées des dépendances de l'image Docker de l'API (testées ensemble : suite complète verte le 04/12/2026).
+# Pourquoi : `pip install` sans borne a tiré, le 04/12/2026, une combinaison FastAPI / OpenTelemetry incompatible
+# (TypeError dans fastapi/telemetry/_asgi.py : get_logger()), qui faisait échouer TOUTES les requêtes en 500.
+# Monter une version : la changer ici, relancer les tests, puis reconstruire l'image.
+annotated-doc==0.0.7
+annotated-types==0.8.0
+anyio==4.15.1
+click==8.5.0
+fastapi==0.165.0
+h11==0.16.0
+idna==3.20
+opentelemetry-api==1.45.0
+psycopg==3.3.9
+psycopg-binary==3.3.9
+psycopg-pool==3.3.3
+pydantic==2.13.5
+pydantic_core==2.46.5
+PyYAML==6.0.3
+starlette==1.7.0
+typing-inspection==0.4.4
+typing_extensions==4.16.0
+uvicorn==0.54.0
