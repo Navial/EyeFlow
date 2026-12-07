@@ -53,6 +53,17 @@ describe('couches', () => {
     const m = buildLayers(flows, { ...base, mode: 'consumption', showLosses: false })
     expect(m.layers.some((l) => l.entity === 'pertes')).toBe(false)
   })
+  it('teintes par rang de consommation, entités sans donnée exclues, producteurs ensuite', () => {
+    const known = new Map<string, EntityInfo>(['reseau', 'tableau', 'm1', 'm2', 'm3'].map((c) => [c, { name: c }]))
+    const slots = assignSlots(
+      [flow('reseau', 'tableau', [50], false, 'transit'), flow('tableau', 'm1', [3]), flow('tableau', 'm2', [9]), flow('tableau', 'm3', [])], known)
+    expect([...slots]).toEqual([['m2', 0], ['m1', 1], ['reseau', 2]])
+  })
+  it('des teintes fournies s’imposent : passer en euros ne repeint pas', () => {
+    const slots = new Map([['m1', 4], ['m2', 1]])
+    const m = buildLayers(flows, { ...base, mode: 'consumption', slots, money: true })
+    expect(m.layers.find((l) => l.entity === 'm1')!.color).toBe('#5')
+  })
   it('au-delà de 8 entités, les plus petites sont réunies dans « Autres »', () => {
     const many: SeriesFlow[] = []
     const big = new Map(info)

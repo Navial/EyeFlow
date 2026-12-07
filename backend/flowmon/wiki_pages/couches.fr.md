@@ -20,12 +20,13 @@ Un diagramme de Sankey (flux proportionnels à la quantité) centré sur un équ
 
 ## Par ressource
 
-Le graphe empilé d'**une ressource** sur une période (de 24 heures à 90 jours, ou deux dates libres ; pas d'une heure, d'un jour, d'une semaine ou d'un mois).
+Le graphe empilé d'**une ressource** sur une période (de 24 heures à 90 jours, ou deux dates libres). Le pas est choisi tout seul ; jusqu'à 100 jours, une bascule **Par jour / Par heure** se trouve au-dessus du graphique (aires par heure, barres sinon).
 
 ![Une ressource dans le temps](img:couches-par-ressource.png)
 
+- **Consommation** (affichée au départ) : qui consomme la ressource. **Production** : qui la fournit.
 - **Bilan** : ce qui est fourni au-dessus de zéro, ce qui est consommé en dessous.
-- **Consommation** ou **Production** : une seule moitié.
+- Les couleurs suivent le classement des consommateurs de la période : le plus gros en premier. Décocher un équipement ou passer en euros ne repeint rien.
 - Tableau des totaux et export CSV en dessous.
 
 ## Ce que contient vraiment la période

@@ -362,6 +362,7 @@ tfoot td { font-weight: 600; border-bottom: 0; }
 .period-note svg { flex: none; margin-top: 2px; color: var(--warn); }
 .period-note p { margin: 0; }
 .gap-help { margin: 6px 0 0; font-size: 12px; }
+.seg.detail-switch { display: flex; width: max-content; margin: 0 0 8px auto; }
 .chart-card.is-stale .chart-wrap { opacity: 0.5; transition: opacity 0.15s; }
 
 /* Écran Coûts */

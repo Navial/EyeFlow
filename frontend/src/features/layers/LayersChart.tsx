@@ -2,7 +2,7 @@ import { BarChart, CustomChart, LineChart } from 'echarts/charts'
 import { DataZoomComponent, GridComponent, LegendComponent, TooltipComponent } from 'echarts/components'
 import * as echarts from 'echarts/core'
 import { CanvasRenderer } from 'echarts/renderers'
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useT } from '../../i18n'
 import { fmtNumber, prettyUnit } from '../../lib/format'
 import { fmtBucket } from '../../lib/time'
@@ -39,11 +39,15 @@ export function LayersChart({ model, granularity, timezone, style, mode, theme, 
   const host = useRef<HTMLDivElement>(null)
   const chart = useRef<echarts.ECharts | null>(null)
 
+  const [width, setWidth] = useState(0)
+  // Une barre de moins de 10 px n'a pas de bordure : elle la hacherait ou l'effacerait. (~60 px pour l'axe, 18 % d'écart entre barres.)
+  const bordered = style === 'bar' && ((width - 60) / Math.max(model.times.length, 1)) * 0.82 >= 10
+
   useEffect(() => {
     if (!host.current) return
     const c = echarts.init(host.current, undefined, { renderer: 'canvas' })
     chart.current = c
-    const ro = new ResizeObserver(() => c.resize())
+    const ro = new ResizeObserver(([entry]) => { c.resize(); setWidth(entry.contentRect.width) })
     ro.observe(host.current)
     return () => { ro.disconnect(); c.dispose(); chart.current = null }
   }, [])
@@ -147,8 +151,7 @@ export function LayersChart({ model, granularity, timezone, style, mode, theme, 
             symbol: 'none',
             smooth: false,
             color: l.color,
-            // Des barres fines n'ont pas de bordure : elle les effacerait.
-            itemStyle: { color: paint, borderColor: k.surface, borderWidth: style === 'bar' && model.times.length <= 36 ? 1.5 : 0 },
+            itemStyle: { color: paint, borderColor: k.surface, borderWidth: bordered ? 1.5 : 0 },
             lineStyle: { width: 1.5, color: l.color },
             areaStyle: style === 'area' ? { color: paint, opacity: 0.86 } : undefined,
             barCategoryGap: '18%',
@@ -172,7 +175,7 @@ export function LayersChart({ model, granularity, timezone, style, mode, theme, 
           : []),
       ],
     }
-  }, [model, granularity, timezone, style, mode, theme, fill, t])
+  }, [model, granularity, timezone, style, mode, theme, fill, bordered, t])
 
   useEffect(() => {
     chart.current?.setOption(option, { notMerge: true })

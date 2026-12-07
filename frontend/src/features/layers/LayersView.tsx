@@ -10,7 +10,7 @@ import { HOUR, addDays, daysBetween, localDate, toApiTime } from '../../lib/time
 import { useFilters } from '../../state/filters'
 import { useTheme } from '../../state/theme'
 import { MAX_PERIOD_DAYS, buildAxis, isDrawableRange, measuredCoverage, priceCoverage, rebucket } from './buckets'
-import { buildLayers, shownFlows, type EntityInfo, type Mode } from './buildLayers'
+import { assignSlots, buildLayers, shownFlows, type EntityInfo, type Mode } from './buildLayers'
 import { resolveEntity, selectableGroups } from './entityOptions'
 import { LayersChart, type ChartStyle } from './LayersChart'
 import { MachineView } from './MachineView'
@@ -19,20 +19,18 @@ import { PeriodNote } from './PeriodNote'
 import { computeGap, findRelays, mergeGaps, type Gap } from './unattributed'
 
 type Preset = '24h' | '7d' | '30d' | '90d' | 'custom'
-type Gran = 'auto' | 'hour' | 'day' | 'week' | 'month'
+type Gran = 'hour' | 'day' | 'week' | 'month'
 
 const PRESETS: Preset[] = ['24h', '7d', '30d', '90d', 'custom']
 const PRESET_DAYS: Record<'7d' | '30d' | '90d', number> = { '7d': 7, '30d': 30, '90d': 90 }
-const GRANS: Gran[] = ['auto', 'hour', 'day', 'week', 'month']
-const GRAN_KEY: Record<Gran, TKey> = {
-  auto: 'layers.gran.auto', hour: 'layers.gran.hour', day: 'layers.gran.day', week: 'layers.gran.week', month: 'layers.gran.month',
-}
-const PER_KEY: Record<Exclude<Gran, 'auto'>, TKey> = {
+const PER_KEY: Record<Gran, TKey> = {
   hour: 'layers.per.hour', day: 'layers.per.day', week: 'layers.per.week', month: 'layers.per.month',
 }
+/** Au-delà, le détail jour / heure n'est plus proposé : le pas devient la semaine ou le mois. */
+const DETAIL_MAX_DAYS = 100
 const MODES: { id: Mode; label: TKey; help: TKey }[] = [
-  { id: 'balance', label: 'layers.mode.balance', help: 'layers.help.balance' },
   { id: 'consumption', label: 'layers.mode.consumption', help: 'layers.help.consumption' },
+  { id: 'balance', label: 'layers.mode.balance', help: 'layers.help.balance' },
   { id: 'production', label: 'layers.mode.production', help: 'layers.help.production' },
 ]
 
@@ -42,7 +40,7 @@ function collectInfo(node: TreeNodeDto, out: Map<string, EntityInfo>): Map<strin
   return out
 }
 
-function autoGranularity(days: number): Exclude<Gran, 'auto'> {
+function autoGranularity(days: number): Gran {
   if (days <= 3) return 'hour'
   if (days <= 100) return 'day'
   if (days <= 400) return 'week'
@@ -77,13 +75,13 @@ export function LayersView({ site, tree, initialResource, initialEntity }: Props
   const view = boot ? (boot.resource ? 'resource' : 'machine') : layersView
 
   const [resource, setResource] = useState(initialResource ?? 'elec')
-  const [mode, setMode] = useState<Mode>('balance')
+  const [mode, setMode] = useState<Mode>('consumption')
   // Quantités (kWh, kg…) ou prix (euros) : le prix demande le droit de voir les montants, et une ressource valorisée par un tarif.
   const costsAllowed = canSeeCosts(useAuth().state)
   const [value, setValue] = useState<'quantity' | 'cost'>('quantity')
   const [preset, setPreset] = useState<Preset>('7d')
-  const [gran, setGran] = useState<Gran>('auto')
-  const [styleChoice, setStyleChoice] = useState<'auto' | ChartStyle>('auto')
+  // Pas automatique ; la personne peut seulement choisir entre jour et heure (null : pas encore choisi).
+  const [detail, setDetail] = useState<'day' | 'hour' | null>(null)
 
   const endExclusive = site.measurements?.end_exclusive ? Date.parse(site.measurements.end_exclusive) : null
   const lastDate = endExclusive === null ? null : localDate(endExclusive - HOUR, tz)
@@ -102,9 +100,10 @@ export function LayersView({ site, tree, initialResource, initialEntity }: Props
   }, [preset, custom, endExclusive, lastDate])
   const invalidPeriod = period === null && preset === 'custom' && lastDate !== null
 
-  const granularity = gran === 'auto' ? autoGranularity(period?.days ?? 7) : gran
+  const canDetail = (period?.days ?? 7) <= DETAIL_MAX_DAYS
+  const granularity: Gran = (canDetail ? detail : null) ?? autoGranularity(period?.days ?? 7)
   // Des totaux par jour, semaine ou mois sont des quantités par période : des barres, pas une courbe qui relie des points.
-  const style: ChartStyle = styleChoice === 'auto' ? (granularity === 'hour' ? 'area' : 'bar') : styleChoice
+  const style: ChartStyle = granularity === 'hour' ? 'area' : 'bar'
   const info = useMemo(() => collectInfo(tree, new Map()), [tree])
   const groups = useMemo(() => selectableGroups(tree), [tree])
   const entity = resolveEntity(boot?.resource ? null : boot?.entity, layersEntity, groups)
@@ -144,12 +143,18 @@ export function LayersView({ site, tree, initialResource, initialEntity }: Props
     return mergeGaps(gaps, axis.times.length)
   }, [quantityQ.data, external, stale, hiddenEntities, axis])
 
+  // Les teintes viennent des quantités : passer en euros ne repeint pas les équipements.
+  // Quantités encore celles de l'ancienne sélection : leurs teintes ne connaissent pas les nouveaux équipements (ils passeraient dans « Autres »).
+  const slots = useMemo(
+    () => (quantityQ.data && !quantityQ.isPlaceholderData ? assignSlots(quantityQ.data.series, info) : undefined),
+    [quantityQ.data, quantityQ.isPlaceholderData, info],
+  )
   const model = useMemo(
     () => buildLayers(rebucket(seriesQ.data?.series ?? [], axis), {
       mode, hiddenEntities, showLosses, info, palette: CATEGORICAL[resolved], othersColor: OTHERS_COLOR[resolved],
-      money, unit: money ? symbol : undefined, times: axis.times, unattributed,
+      money, unit: money ? symbol : undefined, times: axis.times, unattributed, slots,
     }),
-    [seriesQ.data, axis, mode, hiddenEntities, showLosses, info, resolved, money, symbol, unattributed, t],
+    [seriesQ.data, axis, mode, hiddenEntities, showLosses, info, resolved, money, symbol, unattributed, slots, t],
   )
   const loaded = seriesQ.data !== undefined && quantityQ.data !== undefined && !stale
   const fill = useMemo(() => {
@@ -180,7 +185,7 @@ export function LayersView({ site, tree, initialResource, initialEntity }: Props
   const amount = (v: number) => (money ? fmtMoney(v, site.currency) : `${fmtNumber(v)} ${unit}`)
   // Les jours par jour d'une machine : une barre par jour (par heure sur 24 h), jamais plus fin que ce que la période permet.
   const days = period?.days ?? 7
-  const dailyGranularity: Exclude<Gran, 'auto'> = days <= 1 ? 'hour' : days <= 100 ? 'day' : autoGranularity(days)
+  const dailyGranularity: Gran = days <= 1 ? 'hour' : days <= 100 ? 'day' : autoGranularity(days)
   const sideTotal = (side: 'prod' | 'cons') => model.totals[side]
   const modeHelp = t(MODES.find((m) => m.id === mode)!.help)
   const presetLabel = (p: Preset) => (p === '24h' ? t('layers.range.24h') : p === 'custom' ? t('layers.range.custom') : t('layers.range.days', { n: PRESET_DAYS[p] }))
@@ -248,24 +253,6 @@ export function LayersView({ site, tree, initialResource, initialEntity }: Props
             </div>
           </div>
         )}
-        {byResource && (
-          <>
-            <div className="field">
-              <span>{t('layers.step')}</span>
-              <div className="seg" role="group" aria-label={t('layers.step.label')}>
-                {GRANS.map((g) => <button key={g} className={gran === g ? 'is-on' : ''} aria-pressed={gran === g} onClick={() => setGran(g)}>{t(GRAN_KEY[g])}</button>)}
-              </div>
-            </div>
-            <div className="field">
-              <span>{t('layers.chart')}</span>
-              <div className="seg" role="group" aria-label={t('layers.chart.label')}>
-                <button className={styleChoice === 'auto' ? 'is-on' : ''} aria-pressed={styleChoice === 'auto'} onClick={() => setStyleChoice('auto')}>{t('layers.chart.auto')}</button>
-                <button className={styleChoice === 'area' ? 'is-on' : ''} aria-pressed={styleChoice === 'area'} onClick={() => setStyleChoice('area')}>{t('layers.chart.area')}</button>
-                <button className={styleChoice === 'bar' ? 'is-on' : ''} aria-pressed={styleChoice === 'bar'} onClick={() => setStyleChoice('bar')}>{t('layers.chart.bar')}</button>
-              </div>
-            </div>
-          </>
-        )}
       </div>
 
       {invalidPeriod ? (
@@ -282,6 +269,15 @@ export function LayersView({ site, tree, initialResource, initialEntity }: Props
             {failure && <div className="overlay-msg is-error">{(failure as Error).message}</div>}
             {!failure && (loaded || period === null) && model.layers.length === 0 && (
               <div className="overlay-msg">{t('layers.empty')}</div>
+            )}
+            {canDetail && (
+              <div className="seg detail-switch" role="group" aria-label={t('layers.detail.label')}>
+                {(['day', 'hour'] as const).map((d) => (
+                  <button key={d} className={granularity === d ? 'is-on' : ''} aria-pressed={granularity === d} onClick={() => setDetail(d)}>
+                    {t(d === 'day' ? 'layers.detail.day' : 'layers.detail.hour')}
+                  </button>
+                ))}
+              </div>
             )}
             <LayersChart model={model} granularity={granularity} timezone={tz} style={style} mode={mode} theme={resolved} fill={fill} />
             {hasGapLayer && unattributed && <p className="muted gap-help">{t('layers.gap.help', { names: names(unattributed.entities) })}</p>}

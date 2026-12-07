@@ -54,25 +54,25 @@ function contributions(flows: SeriesFlow[], info: ReadonlyMap<string, EntityInfo
 }
 
 /**
- * Teinte de chaque entité, indépendante des filtres : décocher une machine ne repeint pas les autres.
- * ≤ 8 entités : ordre alphabétique des codes. Au-delà : les 7 plus grosses gardent une teinte, le reste = « Autres ».
+ * Teinte de chaque entité, par rang parmi celles qui ont des données : d'abord les consommateurs, du plus gros au plus petit (ils se
+ * suivent dans la pile, donc prennent des teintes voisines de la palette, faites pour se distinguer), puis les seuls producteurs.
+ * Calculée avant les filtres : décocher une machine ne repeint pas les autres. Au-delà de 8 : les 7 plus grosses, le reste = « Autres ».
  */
 export function assignSlots(flows: SeriesFlow[], info: ReadonlyMap<string, EntityInfo>): Map<string, number | null> {
-  const totals = new Map<string, number>()
+  const totals = { cons: new Map<string, number>(), prod: new Map<string, number>() }
   for (const c of contributions(flows, info)) {
     const sum = c.flow.points.reduce((a, p) => a + Math.abs(p.v ?? 0), 0)
-    totals.set(c.entity, (totals.get(c.entity) ?? 0) + sum)
+    totals[c.side].set(c.entity, (totals[c.side].get(c.entity) ?? 0) + sum)
   }
-  const codes = [...totals.keys()].sort()
+  const size = (e: string) => Math.max(totals.cons.get(e) ?? 0, totals.prod.get(e) ?? 0)
+  const withData = [...new Set([...totals.cons.keys(), ...totals.prod.keys()])].filter((e) => size(e) > 0)
+  const bySize = (of: (e: string) => number) => (a: string, b: string) => of(b) - of(a) || a.localeCompare(b)
+  const keep = new Set(withData.length <= MAX_SLOTS ? withData : [...withData].sort(bySize(size)).slice(0, MAX_SLOTS - 1))
+  const consumers = withData.filter((e) => (totals.cons.get(e) ?? 0) > 0).sort(bySize((e) => totals.cons.get(e)!))
+  const producers = withData.filter((e) => !consumers.includes(e)).sort(bySize(size))
   const slots = new Map<string, number | null>()
-  if (codes.length <= MAX_SLOTS) {
-    codes.forEach((c, i) => slots.set(c, i))
-  } else {
-    const ranked = [...codes].sort((a, b) => totals.get(b)! - totals.get(a)! || a.localeCompare(b)).slice(0, MAX_SLOTS - 1)
-    const keep = new Set(ranked)
-    let i = 0
-    for (const c of codes) slots.set(c, keep.has(c) ? i++ : null)
-  }
+  let next = 0
+  for (const e of [...consumers, ...producers]) slots.set(e, keep.has(e) ? next++ : null)
   return slots
 }
 
@@ -91,6 +91,8 @@ export interface BuildOptions {
   times?: string[]
   /** Écart des relais, aligné sur `times`. Quantités seulement : un écart n'a pas de tarif. */
   unattributed?: { values: number[]; total: number } | null
+  /** Teintes déjà attribuées (`assignSlots`) ; par défaut, calculées sur les séries fournies. */
+  slots?: ReadonlyMap<string, number | null>
 }
 
 type ShownOptions = Pick<BuildOptions, 'mode' | 'hiddenEntities' | 'showLosses'>
@@ -112,7 +114,7 @@ export function shownFlows(flows: SeriesFlow[], o: ShownOptions & Pick<BuildOpti
 
 export function buildLayers(flows: SeriesFlow[], o: BuildOptions): LayerModel {
   const unit = o.unit ?? flows[0]?.unit ?? ''
-  const slots = assignSlots(flows, o.info)
+  const slots = o.slots ?? assignSlots(flows, o.info)
 
   const stamps = new Map<number, string>()
   if (o.times) for (const t of o.times) stamps.set(Date.parse(t), t)
