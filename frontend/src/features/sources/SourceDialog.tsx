@@ -3,12 +3,12 @@ import { useGraph } from '../../api/queries'
 import { useCreateSource, useUpdateSource } from '../../api/sources'
 import type { FlowSource, SourceKind, SourceMethod } from '../../api/types'
 import { Dialog } from '../../components/Dialog'
-import { useT, type TKey } from '../../i18n'
-import { LANGS } from '../../i18n/core'
+import { useLang, useT, type TKey } from '../../i18n'
+import { displayName } from '../edit/codes'
 import { prettyUnit } from '../../lib/format'
 import { ServerError } from './ConfirmDialog'
 import {
-  DEFAULT_DRIFT_TOLERANCE, KINDS, METHODS, buildInput, emptyForm, flowChoices, formFromSource, hardwareStatusChoices, isDayEntry, newSourceCode, nextPriority, problemFor,
+  DEFAULT_DRIFT_TOLERANCE, KINDS, METHODS, buildInput, nameClash, siblingNames, emptyForm, flowChoices, formFromSource, hardwareStatusChoices, isDayEntry, newSourceCode, nextPriority, problemFor,
   validateForm, type FieldKey, type FlowChoice, type Problem, type ProblemCode, type SourceForm,
 } from './model'
 import { ScheduleEditor } from './ScheduleEditor'
@@ -27,9 +27,9 @@ const HARDWARE_KEY: Record<string, TKey> = {
   planned: 'sources.hw.planned', installed: 'sources.hw.installed', faulty: 'sources.hw.faulty', removed: 'sources.hw.removed', simulated: 'sources.hw.simulated',
 }
 const PROBLEM_KEY: Record<ProblemCode, TKey> = {
-  name_required: 'sources.problem.name', priority_invalid: 'sources.problem.priority', date_invalid: 'sources.problem.date', dates_order: 'sources.problem.datesOrder',
+  name_required: 'sources.problem.name', name_taken: 'sources.problem.nameTaken', priority_invalid: 'sources.problem.priority', date_invalid: 'sources.problem.date', dates_order: 'sources.problem.datesOrder',
   stale_invalid: 'sources.problem.stale',
-  factor_invalid: 'sources.problem.factor', rollover_invalid: 'sources.problem.rollover', max_gap_invalid: 'sources.problem.maxGap', tolerance_invalid: 'sources.problem.tolerance', quantity_invalid: 'sources.problem.quantity',
+  factor_invalid: 'sources.problem.factor', rollover_invalid: 'sources.problem.rollover', tolerance_invalid: 'sources.problem.tolerance', quantity_invalid: 'sources.problem.quantity',
   schedule_days: 'sources.problem.scheduleDays', schedule_hours: 'sources.problem.scheduleHours', flow_required: 'sources.problem.flowRequired',
   flow_same: 'sources.problem.flowSame', flow_unknown: 'sources.problem.flowUnknown', ratio_invalid: 'sources.problem.ratio', offset_invalid: 'sources.problem.offset',
   power_invalid: 'sources.problem.power', threshold_invalid: 'sources.problem.threshold', load_invalid: 'sources.problem.load', idle_invalid: 'sources.problem.idle',
@@ -85,12 +85,18 @@ export function SourceDialog({ flow, unit, sources, source, initialKind, onClose
     () => new Set(sources.filter((s) => s.kind === 'manual' && !isDayEntry(s) && s.status !== 'retired' && s.code !== source?.code).map((s) => s.code)),   // une ancre est une source à relevés d'index
     [sources, source],
   )
-  const ctx = useMemo(() => ({ flow, flowCodes: new Set(choices.map((c) => c.code)), anchors }), [flow, choices, anchors])
+  const ctx = useMemo(() => ({ flow, flowCodes: new Set(choices.map((c) => c.code)), anchors, siblings: siblingNames(sources), own: source?.code ?? null }),
+    [flow, choices, anchors, sources, source])
+  // Nom déjà porté par une autre source du flux : dit tout de suite, sous le champ (comme les éléments de l'usine).
+  const clash = nameClash(form, ctx)
+  const { lang } = useLang()
+  const clashLabel = clash ? displayName(clash.name, lang, clash.code) : ''
   const problems: Problem[] = useMemo(() => validateForm(form, ctx), [form, ctx])
   // Les messages n'apparaissent qu'après une première tentative d'envoi : on n'accuse pas un formulaire encore vide.
   const shown: Problem[] = attempts > 0 ? problems : []
-  const msg = (p: Problem | null): string | null => (p ? t(PROBLEM_KEY[p.code]) : null)
+  const msg = (p: Problem | null): string | null => (p ? t(PROBLEM_KEY[p.code], p.code === 'name_taken' ? { other: clashLabel } : undefined) : null)
   const err = (field: FieldKey): string | null => msg(problemFor(shown, field))
+  const nameError = clash ? msg({ field: 'name', code: 'name_taken' }) : err('name')
 
   // Après un envoi refusé, le focus va au premier champ en erreur.
   useEffect(() => {
@@ -131,19 +137,9 @@ export function SourceDialog({ flow, unit, sources, source, initialKind, onClose
           <p className="src-kindline"><strong>{t(KIND_KEY[k])}</strong><span className="muted"> · {source.code}</span></p>
         )}
 
-        <fieldset className="src-names" aria-describedby={err('name') ? `${uid}-name-err` : undefined}>
-          <legend>{t('edit.name')}</legend>
-          <div className="src-names-grid">
-            {LANGS.map((l) => (
-              <label key={l} className="src-name-lang">
-                <span>{l.toUpperCase()}</span>
-                <input value={form.name[l]} onChange={(e) => set('name', { ...form.name, [l]: e.target.value })} aria-invalid={err('name') ? true : undefined} autoComplete="off" />
-              </label>
-            ))}
-          </div>
-          <div className="field-hint">{t('edit.nameHint')}</div>
-          {err('name') && <div className="field-error" id={`${uid}-name-err`}>{err('name')}</div>}
-        </fieldset>
+        <Field id={`${uid}-name`} label={t('edit.name')} hint={t('sources.form.nameHint')} error={nameError} wide>
+          <input {...aria(`${uid}-name`, nameError, true)} value={form.name} onChange={(e) => set('name', e.target.value)} autoComplete="off" maxLength={200} />
+        </Field>
 
         {k === 'sensor' && (
           <div className="src-grid">
@@ -164,12 +160,6 @@ export function SourceDialog({ flow, unit, sources, source, initialKind, onClose
                 <input {...aria(`${uid}-rollover`, err('rollover'), true)} inputMode="decimal" autoComplete="off" value={form.rollover} onChange={(e) => set('rollover', e.target.value)} />
               </Field>
             )}
-            <Field id={`${uid}-maxgap`} label={t('sources.sensor.maxGap')} hint={t('sources.sensor.maxGapHint')} error={err('maxGap')} wide>
-              <span className="src-unit-input">
-                <input {...aria(`${uid}-maxgap`, err('maxGap'), true)} inputMode="numeric" autoComplete="off" value={form.maxGapMinutes} onChange={(e) => set('maxGapMinutes', e.target.value)} />
-                <span className="src-unit">{t('sources.sensor.minutes')}</span>
-              </span>
-            </Field>
             <Field id={`${uid}-hw`} label={t('sources.sensor.status')} hint={t('sources.sensor.statusHint')} wide>
               <select id={`${uid}-hw`} aria-describedby={`${uid}-hw-hint`} value={form.hardwareStatus} onChange={(e) => set('hardwareStatus', e.target.value)}>
                 {hardwareStatusChoices(form.hardwareStatus).map((s) => <option key={s} value={s}>{HARDWARE_KEY[s] ? t(HARDWARE_KEY[s]) : s}</option>)}

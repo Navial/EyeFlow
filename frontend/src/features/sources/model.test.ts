@@ -6,7 +6,7 @@ import {
   hasComparison, isAffectedKey, isLastActive, movableCodes, moveCode, newScheduleRow, newSourceCode, nextPriority, numberText, openFallbacks, parseIntegerIn,
   parseNonNegative, parseNumber, parseWeights, problemFor, readingBody, readingDrops, readingProblems, referenceShare, resetReadingIds,
   shareParts, sortReadings, sortSources, statusFromHardware, toggleDay, toLocalInput, validateForm, weightsToCells, type FormContext, type SourceForm,
-  canEditDays, dayBody, dayProblems, isDayEntry, sortDays,
+  canEditDays, dayBody, dayProblems, isDayEntry, siblingNames, sortDays,
 } from './model'
 
 afterEach(() => setCurrentLang('en'))
@@ -18,7 +18,7 @@ const source = (over: Partial<FlowSource> & { code: string }): FlowSource => ({
   drift_tolerance_pct: null, origin: 'app', sensor: null, stats: stats(), ...over,
 })
 const CTX: FormContext = { flow: 'comp>reseau:air', flowCodes: new Set(['elec_comp', 'eau_x']), anchors: new Set(['rel_index']) }
-const named = (f: SourceForm, name = 'Test'): SourceForm => ({ ...f, name: { ...f.name, en: name } })
+const named = (f: SourceForm, name = 'Test'): SourceForm => ({ ...f, name })
 const profile24 = [0, 0, 0, 0, 0, 0, 1, 3, 4, 4, 4, 4, 3, 4, 4, 4, 3, 1, 0, 0, 0, 0, 0, 0]
 const codes = (ps: { code: string }[]) => ps.map((p) => p.code)
 
@@ -240,10 +240,10 @@ describe('capteur : nature, facteur, rebouclage, écart maximal', () => {
     expect(buildInput(sensorForm({ rollover: '100000' })).sensor?.rollover).toBe(100000)
     expect(buildInput(sensorForm({ nature: 'rate', rollover: '100000' })).sensor).toMatchObject({ nature: 'rate', rollover: null })
   })
-  it('écart maximal : entier de minutes, 1 au minimum', () => {
-    for (const bad of ['', '0', '1,5', '-3', 'x']) expect(fields(sensorForm({ maxGapMinutes: bad }))).toEqual(['maxGap:max_gap_invalid'])
-    expect(fields(sensorForm({ maxGapMinutes: '1' }))).toEqual([])
+  it('écart maximal : plus saisi à l’écran, la valeur reçue est renvoyée telle quelle (défaut 15)', () => {
+    expect(fields(sensorForm({ maxGapMinutes: '' }))).toEqual([])                       // pas de champ : jamais d'erreur bloquante invisible
     expect(buildInput(sensorForm({ maxGapMinutes: '30' })).sensor?.max_gap_minutes).toBe(30)
+    expect(buildInput(sensorForm({ maxGapMinutes: '' })).sensor?.max_gap_minutes).toBe(15)
   })
   it('ces réglages ne concernent que les capteurs', () => {
     expect(validateForm({ ...named(emptyForm('manual', 1), 'Rel'), factor: '0' }, CTX)).toEqual([])
@@ -261,7 +261,7 @@ describe('construction du corps SourceInput', () => {
   it('capteur : matériel + statut déduit, délai de bascule, dates vides = null, pas de méthode ni de paramètres', () => {
     const f = { ...named(emptyForm('sensor', 2), 'Débitmètre air'), model: ' Modèle X ', hardwareStatus: 'installed', staleAfterHours: '4' }
     expect(buildInput(f, 'cpt_air')).toEqual({
-      code: 'cpt_air', kind: 'sensor', name: 'Débitmètre air', names: { en: 'Débitmètre air' }, priority: 2, status: 'active', valid_from: null, valid_to: null,
+      code: 'cpt_air', kind: 'sensor', name: 'Débitmètre air', names: null, priority: 2, status: 'active', valid_from: null, valid_to: null,
       stale_after_hours: 4, drift_tolerance_pct: null, sensor: { protocol: 'other', model: 'Modèle X', status: 'installed', nature: 'index', factor: 1, rollover: null, max_gap_minutes: 15 },
     })
   })
@@ -279,11 +279,10 @@ describe('construction du corps SourceInput', () => {
     expect(body.sensor).toEqual({ model: null, status: 'installed', nature: 'index', factor: 1, rollover: null, max_gap_minutes: 15 })
     expect(body.sensor && 'protocol' in body.sensor).toBe(false)
   })
-  it('noms : les langues remplies seulement, `name` = première langue remplie', () => {
-    const f = { ...emptyForm('manual', 1), name: { en: '', fr: ' Relevé ', it: 'Lettura' } }
-    const body = buildInput(f)
-    expect(body.names).toEqual({ fr: 'Relevé', it: 'Lettura' })
+  it('nom : un seul champ, envoyé en texte simple (les traductions héritées sont retirées)', () => {
+    const body = buildInput({ ...emptyForm('manual', 1), name: ' Relevé ' })
     expect(body.name).toBe('Relevé')
+    expect(body.names).toBeNull()
   })
   it('dates saisies envoyées telles quelles', () => {
     const body = buildInput({ ...named(emptyForm('manual', 1)), validFrom: '2026-01-01', validTo: '2026-06-30' })
@@ -348,7 +347,7 @@ describe('formulaire de modification (relecture d’une source)', () => {
     })
     const f = formFromSource(nominal)
     expect(f.loadPercent).toBe('75')
-    expect(f.name).toEqual({ en: 'Nominal', fr: 'Nominale', it: '' })
+    expect(f.name).toEqual('Nominale')                                     // prérempli en français
     expect(f.validFrom).toBe('2026-01-01')
     expect(validateForm(f, CTX)).toEqual([])
     expect(buildInput(f).params).toEqual(nominal.params)
@@ -358,8 +357,8 @@ describe('formulaire de modification (relecture d’une source)', () => {
     const f = formFromSource(s)
     expect(f.totalMode).toBe('anchor')
     expect(f.anchor).toBe('rel_index')
-    expect(validateForm({ ...f, name: { en: 'x', fr: '', it: '' } }, CTX)).toEqual([])
-    expect(buildInput({ ...f, name: { en: 'x', fr: '', it: '' } }).params).toEqual(s.params)
+    expect(validateForm({ ...f, name: 'x' }, CTX)).toEqual([])
+    expect(buildInput({ ...f, name: 'x' }).params).toEqual(s.params)
   })
   it('débit fixe avec plages', () => {
     const s = source({ code: 'e', kind: 'estimate', method: 'fixed_rate', params: { quantity_per_hour: 7.5, schedule: [{ days: [1, 2], from: 6, to: 18 }] } })
@@ -385,8 +384,21 @@ describe('formulaire de modification (relecture d’une source)', () => {
     expect(f.totalMode).toBe('daily')
     expect(() => formFromSource(source({ code: 'y', kind: 'estimate', method: 'fixed_rate', params: null as unknown as Record<string, unknown> }))).not.toThrow()
   })
-  it('un nom sans traductions va dans le champ anglais', () => {
-    expect(formFromSource(source({ code: 'n', name: 'Simple', names: null })).name).toEqual({ en: 'Simple', fr: '', it: '' })
+  it('nom prérempli : le texte simple, sinon le français, sinon l’anglais', () => {
+    expect(formFromSource(source({ code: 'n', name: 'Simple', names: null })).name).toBe('Simple')
+    expect(formFromSource(source({ code: 'n', name: 'Meter', names: { en: 'Meter', fr: 'Compteur', it: 'Contatore' } })).name).toBe('Compteur')
+    expect(formFromSource(source({ code: 'n', name: 'Meter', names: { en: 'Meter', it: 'Contatore' } })).name).toBe('Meter')
+  })
+  it('nom unique parmi les sources NON retirées du même flux (sans casse ni espaces, toutes langues) ; son propre nom reste accepté', () => {
+    const others = siblingNames([
+      source({ code: 'cpt_a', name: 'Meter', names: { en: 'Meter', fr: 'Compteur' } }),
+      source({ code: 'old', name: 'Ancien', status: 'retired' }),
+    ])
+    const ctx = { ...CTX, siblings: others, own: null }
+    expect(validateForm(named(emptyForm('manual', 2), '  compteur '), ctx)).toEqual([{ field: 'name', code: 'name_taken' }])
+    expect(validateForm(named(emptyForm('manual', 2), 'METER'), ctx)).toEqual([{ field: 'name', code: 'name_taken' }])
+    expect(validateForm(named(emptyForm('manual', 2), 'Ancien'), ctx)).toEqual([])                       // source retirée : nom libre
+    expect(validateForm(named(emptyForm('manual', 2), 'Compteur'), { ...ctx, own: 'cpt_a' })).toEqual([])   // la source modifiée elle-même
   })
   it('états du matériel : une valeur inconnue déjà enregistrée reste proposée', () => {
     expect(hardwareStatusChoices('installed')).toEqual(['planned', 'installed', 'faulty', 'removed'])
@@ -396,15 +408,15 @@ describe('formulaire de modification (relecture d’une source)', () => {
 
 describe('code d’une nouvelle source', () => {
   it('préfixe du type + nom sans accents, unique parmi les codes pris', () => {
-    const name = { en: '', fr: 'Débitmètre d’air n°1', it: '' }
+    const name = 'Débitmètre d’air n°1'
     expect(newSourceCode('sensor', name, new Set())).toBe('cpt_debitmetre_d_air_n_1')
-    expect(newSourceCode('estimate', { en: 'Nominal', fr: '', it: '' }, new Set())).toBe('est_nominal')
-    expect(newSourceCode('manual', { en: 'Index', fr: '', it: '' }, new Set())).toBe('rel_index')
-    expect(newSourceCode('manual', { en: 'Index', fr: '', it: '' }, new Set(['rel_index', 'rel_index_2']))).toBe('rel_index_3')
+    expect(newSourceCode('estimate', 'Nominal', new Set())).toBe('est_nominal')
+    expect(newSourceCode('manual', 'Index', new Set())).toBe('rel_index')
+    expect(newSourceCode('manual', 'Index', new Set(['rel_index', 'rel_index_2']))).toBe('rel_index_3')
   })
   it('nom sans lettre exploitable : le préfixe seul, jamais un code invalide', () => {
-    expect(newSourceCode('sensor', { en: '???', fr: '', it: '' }, new Set())).toBe('cpt')
-    expect(newSourceCode('sensor', { en: '123', fr: '', it: '' }, new Set())).toMatch(/^cpt_[a-z0-9_]+$/)
+    expect(newSourceCode('sensor', '???', new Set())).toBe('cpt')
+    expect(newSourceCode('sensor', '123', new Set())).toMatch(/^cpt_[a-z0-9_]+$/)
   })
 })
 

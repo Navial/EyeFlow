@@ -1,6 +1,6 @@
 /**
- * Écran Couches : les réglages (ressource, période, unité), puis la vue d'ensemble d'une ressource (`Overview`), ou, pour un
- * équipement ouvert depuis une ligne ou un lien `#/couches?entity=`, sa fiche (`EquipmentSheet`).
+ * Écran Consommations (le dossier garde son nom d'origine, `layers`) : les réglages (ressource, période, unité), puis la vue d'ensemble d'une ressource (`Overview`), ou, pour un
+ * équipement ouvert depuis une ligne ou un lien `#/consommations?entity=`, sa fiche (`EquipmentSheet`).
  */
 import { useEffect, useMemo, useState } from 'react'
 import { apiUrl } from '../../api/client'
@@ -34,9 +34,9 @@ function collectInfo(node: TreeNodeDto, out: Map<string, EntityInfo>): Map<strin
 interface Props {
   site: SiteInfo
   tree: TreeNodeDto
-  /** Lien `#/couches?resource=` : ouvre la vue d'ensemble sur cette ressource. */
+  /** Lien `#/consommations?resource=` : ouvre la vue d'ensemble sur cette ressource. */
   initialResource?: string
-  /** Lien `#/couches?entity=` : ouvre la fiche de cet équipement. */
+  /** Lien `#/consommations?entity=` : ouvre la fiche de cet équipement. */
   initialEntity?: string
 }
 
@@ -90,12 +90,12 @@ export function LayersView({ site, tree, initialResource, initialEntity }: Props
 
   return (
     <div className="layers">
-      {sheet && <p className="crumbs"><a href={routeHref('couches')}>← {t('cons.back')}</a></p>}
+      {sheet && <p className="crumbs"><a href={routeHref('consommations')}>← {t('cons.back')}</a></p>}
       <div className="layers-controls">
         {sheet ? (
           <label className="field">
             <span>{t('layers.equipment')}</span>
-            <select value={entity} onChange={(e) => { window.location.hash = routeHref('couches', { entity: e.target.value }).slice(1) }}>
+            <select value={entity} onChange={(e) => { window.location.hash = routeHref('consommations', { entity: e.target.value }).slice(1) }}>
               {groups.map((g) => (
                 <optgroup key={g.key} label={g.label}>
                   {g.entities.map((e) => <option key={e.code} value={e.code}>{e.name}</option>)}

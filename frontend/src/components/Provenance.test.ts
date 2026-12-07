@@ -70,7 +70,20 @@ describe('ProvenanceBadge', () => {
     expect(mixed).toContain('Mixte')
     expect(mixed).toContain('≈')
     expect(html(createElement(ProvenanceBadge, { sourceKind: 'manual' }))).toContain('Relevé manuel')
-    expect(html(createElement(ProvenanceBadge, { mode: 'computed' }))).toContain('Valeur de démo (non mesurée)')
+    expect(html(createElement(ProvenanceBadge, { mode: 'computed', simulated: true }))).toContain('Valeur de démo (non mesurée)')
+  })
+  it('flux sans capteur : « Sans capteur », « démo » seulement si la valeur est réellement simulée (non-régression T2)', () => {
+    setCurrentLang('fr')
+    const real = html(createElement(ProvenanceBadge, { mode: 'computed' }))
+    expect(real).toContain('Sans capteur')
+    expect(real).not.toContain('démo')
+    expect(html(createElement(ProvenanceBadge, { mode: 'computed', simulated: false }))).toContain('Sans capteur')
+    // une mesure simulée d'un flux à capteur garde son libellé habituel : seul un flux sans capteur devient « Valeur de démo »
+    expect(html(createElement(ProvenanceBadge, { sourceKind: 'sensor', mode: 'measured', simulated: true }))).toContain('Mesurée par un capteur')
+    setCurrentLang('en')
+    expect(html(createElement(ProvenanceBadge, { mode: 'computed' }))).toContain('No sensor')
+    setCurrentLang('it')
+    expect(html(createElement(ProvenanceBadge, { mode: 'computed' }))).toContain('Senza sensore')
   })
   it('en italien aussi', () => {
     setCurrentLang('it')

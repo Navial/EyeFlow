@@ -110,7 +110,8 @@ EDIT_CODES = {404: "not_found", 409: "edit_conflict", 422: "edit_invalid"}
 def _apply(request: Request, conn, mutate: Callable[[str], str], actor: dict | None = None,
            audit_with: Callable[[dict, dict], tuple | None] | None = None, always_call: bool = False) -> dict:
     """Erreurs au format du contrat `{detail, code}` (l'interface traduit à partir du code) :
-    edit_disabled (409), not_found (404), edit_conflict (409 : code déjà pris, autre usine), edit_invalid (422),
+    edit_disabled (409), not_found (404), edit_conflict (409 : code déjà pris, autre usine), name_taken (409 : nom déjà porté par un autre élément
+    du même type, sans casse ni espaces en début / fin, toutes langues confondues), edit_invalid (422),
     config_invalid (422, + `errors` : la liste des erreurs de validation, en français comme `flowmon check-config`).
 
     Journal d'audit (NOTES_N.md §7.2) : `audit_with(avant, après)` reçoit le contenu YAML avant et après la modification et rend
@@ -132,7 +133,7 @@ def _apply(request: Request, conn, mutate: Callable[[str], str], actor: dict | N
     try:
         result = editor.change(conn, mutate, journal if audit_with is not None else None, now=getattr(request.app.state, "clock", utc_now)())
     except ce.EditError as exc:
-        raise ApiError(exc.status, EDIT_CODES.get(exc.status, "edit_invalid"), str(exc)) from None
+        raise ApiError(exc.status, exc.code or EDIT_CODES.get(exc.status, "edit_invalid"), str(exc)) from None
     except ConfigError as exc:
         raise ApiError(422, "config_invalid", "The configuration would no longer be valid", extra={"errors": exc.errors}) from None
     except LoaderError as exc:
@@ -150,7 +151,8 @@ class _In(BaseModel):
 
 
 def _check_name(value):
-    """Nom : un texte, ou un dictionnaire {en, fr, it} (au moins une langue) comme dans le fichier d'usine."""
+    """Nom : un texte (ce qu'envoie l'interface : un seul nom, valable pour toutes les langues), ou encore un dictionnaire {en, fr, it}
+    (au moins une langue ; accepté pour les scripts, comme dans le fichier d'usine). Unique par type d'élément (409 `name_taken`, config_edit)."""
     if isinstance(value, str):
         if not value.strip():
             raise ValueError("nom obligatoire")
@@ -163,7 +165,8 @@ def _check_name(value):
 
 
 class _Named(_In):
-    name: str | dict[str, str] = Field(description="texte, ou {en, fr, it} (au moins une langue)")
+    name: str | dict[str, str] = Field(description="un texte, valable pour toutes les langues (remplace d'éventuelles traductions) ; {en, fr, it} accepté. "
+                                                   "Unique par type d'élément : 409 `name_taken`")
 
     @field_validator("name")
     @classmethod

@@ -127,10 +127,10 @@ def _one(conn, query, params=()):
 
 
 def first_known_hour(conn) -> dt.datetime | None:
-    """Première heure où le projet a une valeur : mesure, ou valeur d'un capteur / d'une saisie (pas une estimation calculée). None : aucune."""
-    row = _one(conn, """SELECT least((SELECT min(ts) FROM measurement),
-                                     (SELECT min(ts) FROM flow_source_value WHERE origin <> 'computed')) AS first""")
-    return row["first"] if row else None
+    """Première heure où le projet a une valeur : mesure, ou valeur d'un capteur / d'une saisie (pas une estimation calculée, ni la valeur de
+    référence qu'elle a produite). None : aucune."""
+    from . import sources
+    return sources.first_real_hour(conn)
 
 
 def _schema_exists(conn, schema: str) -> bool:

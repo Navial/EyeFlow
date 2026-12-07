@@ -158,6 +158,14 @@ class _Source:
             return "manual"
         return "simulated" if self.protocol == "simulated" else "sensor"
 
+    def origin_of(self, value_origin: str | None) -> str:
+        """`origin` de la ligne de référence écrite depuis UNE valeur de cette source. Pour un capteur, c'est l'origine de la valeur qui compte,
+        pas le protocole du moment : une valeur tirée de lectures réelles (`sensor`) ne devient jamais « simulée » quand le capteur repasse
+        au protocole `simulated` (et une valeur simulée ne devient pas réelle quand il passe à un vrai protocole)."""
+        if self.kind == "sensor" and value_origin in ("sensor", "simulated"):
+            return value_origin
+        return self.origin
+
     @property
     def watched(self) -> bool:
         """Source dont l'absence de valeur déclenche une bascule (et un événement) : capteur ou manuelle."""
@@ -772,9 +780,10 @@ def _resolve_flow(conn, ctx: _Context, flow_id: int, table: list[_Hour], now: dt
     candidates = [s for s in sources if s.status == "active"]
     values: dict[int, dict] = {s.id: {} for s in candidates}
     if candidates:
-        for sid, ts, quantity, quality in _tuples(conn, """SELECT source_id, ts, quantity, quality FROM flow_source_value
-                                                          WHERE source_id = ANY(%s) AND ts >= %s AND ts < %s""", ([s.id for s in candidates], ws, we)):
-            values[sid][_utc(ts)] = (quantity, quality)
+        for sid, ts, quantity, quality, origin in _tuples(conn, """SELECT source_id, ts, quantity, quality, origin FROM flow_source_value
+                                                                  WHERE source_id = ANY(%s) AND ts >= %s AND ts < %s""",
+                                                          ([s.id for s in candidates], ws, we)):
+            values[sid][_utc(ts)] = (quantity, quality, origin)
     bounded = any(s.valid_from is not None or s.valid_to is not None for s in candidates)
     watched = [s for s in sources if s.watched]
     states: dict[int, list] = {s.id: [] for s in watched}         # par source surveillée : [(ts, état, remplaçante)]
@@ -791,7 +800,7 @@ def _resolve_flow(conn, ctx: _Context, flow_id: int, table: list[_Hour], now: dt
             if s.watched and now < ts + HOUR + dt.timedelta(hours=s.stale):
                 break                                             # elle peut encore répondre : l'heure reste en attente
         if ref is not None:
-            reference[ts] = (ref[1][0], ref[1][1], ref[0].origin, ref[0].id)
+            reference[ts] = (ref[1][0], ref[1][1], ref[0].origin_of(ref[1][2]), ref[0].id)
         top = cands[0] if cands else None
         for w in watched:
             if w is not top:
@@ -823,7 +832,7 @@ def _resolve_flow(conn, ctx: _Context, flow_id: int, table: list[_Hour], now: dt
            {"fid": flow_id, "base": base, "i": _array(_rank(ts, base) for ts in changed),
             "q": _array(repr(rows[ts][0]) for ts in changed), "ql": _array(rows[ts][1] for ts in changed),
             "o": _array(rows[ts][2] for ts in changed), "s": _array(rows[ts][3] for ts in changed)})
-    opened, closed = _sync_events(conn, flow_id, watched, states, ws, we, now)
+    opened, closed = _sync_events(conn, flow_id, watched, states, ws, we, now, {s.code for s in candidates})
     _sync_drift(conn, flow_id, sources, ws, we, now)             # dérive : événements `drift` (non comptés dans les ouverts / fermés, qui sont les bascules)
     return len(rows), opened, closed
 
@@ -849,12 +858,15 @@ def _runs(states: list) -> list[dict]:
     return runs
 
 
-def _sync_events(conn, flow_id: int, watched: list[_Source], states: dict, ws, we, now) -> tuple[int, int]:
+def _sync_events(conn, flow_id: int, watched: list[_Source], states: dict, ws, we, now, live_codes: set | None = None) -> tuple[int, int]:
     """Met les événements `fallback` du flux d'accord avec les états heure par heure de la fenêtre ; retourne (ouverts, fermés).
 
     Un événement commence à la première heure de bascule d'une source et se ferme à la première heure où elle refournit une valeur
     (ou n'est plus la source de tête). Rejouer la fenêtre ne crée rien de plus ; des valeurs retardataires qui comblent les heures
     d'un événement le raccourcissent (ou le suppriment si toute sa période est comblée). Un seul événement ouvert par (flux, source).
+    Plus AUCUNE source ne prend le relais (source de relais retirée, par exemple) : l'événement en cours se ferme à la première heure sans
+    relais (supprimé si toute sa période a été recalculée sans relais) ; le relais nommé par un événement qui continue est toujours une source
+    en service (`live_codes` : codes des sources actives du flux).
     """
     events = [{**e, "started_at": _utc(e["started_at"]), "ended_at": _utc(e["ended_at"])} for e in _q(
         conn, """SELECT event_id, source_id, started_at, ended_at, detail FROM flow_source_event
@@ -889,7 +901,9 @@ def _sync_events(conn, flow_id: int, watched: list[_Source], states: dict, ws, w
                 ended = run["end"]
             else:                                                 # la séquence va jusqu'à la fin de la fenêtre : la suite est inconnue
                 ended = main["ended_at"] if main["ended_at"] is not None and main["ended_at"] > run["last"] else None
-            detail = main["detail"] if run["touches"] and main["started_at"] <= run["first"] else {"fallback_to": run["fallback"]}
+            keep = run["touches"] and main["started_at"] <= run["first"] \
+                and (live_codes is None or (main["detail"] or {}).get("fallback_to") in live_codes)    # jamais une source retirée
+            detail = main["detail"] if keep else {"fallback_to": run["fallback"]}
             if (started, ended, detail) != (main["started_at"], main["ended_at"], main["detail"]):
                 _x(conn, "UPDATE flow_source_event SET started_at = %s, ended_at = %s, detail = %s WHERE event_id = %s",
                    (started, ended, Jsonb(detail), main["event_id"]))
@@ -907,6 +921,14 @@ def _sync_events(conn, flow_id: int, watched: list[_Source], states: dict, ws, w
             elif e["ended_at"] is None and later:
                 _x(conn, "UPDATE flow_source_event SET ended_at = %s WHERE event_id = %s", (later[0], e["event_id"]))
                 closed += 1
+            elif e["ended_at"] is None:
+                alone = [ts for ts, st, _ in states[w.id] if ts >= e["started_at"] and st == "NOREF"]     # muette et plus personne ne la remplace
+                if alone and state_of.get(e["started_at"]) == "NOREF" and e["started_at"] >= ws:
+                    _x(conn, "DELETE FROM flow_source_event WHERE event_id = %s", (e["event_id"],))      # recalculée : aucune heure de relais
+                    closed += 1
+                elif alone:
+                    _x(conn, "UPDATE flow_source_event SET ended_at = GREATEST(started_at, %s) WHERE event_id = %s", (alone[0], e["event_id"]))
+                    closed += 1
     return opened, closed
 
 
@@ -1041,6 +1063,15 @@ def refresh_all(conn, start, end, now=None, flow_codes=None) -> dict:
                 result["events_closed"] += closed
             result["events_closed"] += _close_orphan_events(conn, ctx, now, _requested(ctx, flow_codes))
     return result
+
+
+def first_real_hour(conn) -> dt.datetime | None:
+    """Première heure (UTC) où l'usine a une donnée RÉELLE : mesure qui n'est pas une estimation, ou valeur d'un capteur / d'une saisie
+    (`flow_source_value` d'origine autre que `computed`). None : aucune. Avant cette heure, rien n'est calculé (on n'invente rien) :
+    l'arrivée des premières lectures ne doit pas produire d'estimation ni de bascule sur les heures qui les précèdent."""
+    row = _one(conn, """SELECT least((SELECT min(ts) FROM measurement WHERE origin <> 'computed'),
+                                     (SELECT min(ts) FROM flow_source_value WHERE origin <> 'computed')) AS first""")
+    return _floor_hour(_utc(row["first"])) if row and row["first"] is not None else None
 
 
 def source_flow_codes(conn) -> list[str]:

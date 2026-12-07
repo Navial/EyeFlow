@@ -135,6 +135,7 @@ describe('libellé de la provenance d\'un flux', () => {
     expect(provenanceLabelKey({ sourceKind: 'mixed' })).toBe('panel.measure.mixed')
     expect(provenanceLabelKey({ sourceKind: 'manual' })).toBe('prov.kind.manual')
     expect(provenanceLabelKey({ mode: 'computed' })).toBe('panel.measure.computed')
+    expect(provenanceLabelKey({ mode: 'computed', simulated: true })).toBe('panel.measure.simulated')
   })
 })
 

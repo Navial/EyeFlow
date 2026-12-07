@@ -89,7 +89,7 @@ export interface BuildOptions {
   unit?: string
   /** Axe complet de la période (barres sans mesure comprises) ; par défaut, les seuls instants présents dans les séries. */
   times?: string[]
-  /** Écart des relais, aligné sur `times`. Quantités seulement : un écart n'a pas de tarif. */
+  /** « Non mesuré » des relais, aligné sur `times`, dans l'unité affichée (quantités, ou montants estimés en euros). */
   unattributed?: { values: number[]; total: number } | null
   /** Teintes déjà attribuées (`assignSlots`) ; par défaut, calculées sur les séries fournies. */
   slots?: ReadonlyMap<string, number | null>
@@ -156,7 +156,7 @@ export function buildLayers(flows: SeriesFlow[], o: BuildOptions): LayerModel {
   for (const l of layers) if (layers.some((m) => m !== l && m.entity === l.entity)) both.add(l.entity)
   layers = layers.map((l) => (both.has(l.entity) ? { ...l, name: translate('layers.sideName', { name: l.name, side: translate(l.side === 'prod' ? 'io.output' : 'io.input') }) } : l))
   const gap = o.unattributed
-  if (gap && !o.money && o.mode !== 'production' && (gap.total > 0 || gap.values.some((v) => v !== 0))) {
+  if (gap && o.mode !== 'production' && (gap.total > 0 || gap.values.some((v) => v !== 0))) {
     const sign = o.mode === 'balance' ? -1 : 1
     layers.push({
       key: 'unattributed', entity: 'unattributed', side: 'cons', isOthers: false, unattributed: true,

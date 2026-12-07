@@ -3,14 +3,14 @@
  * ordre de priorité, libellés d'état, relevés d'index, comparaison des séries. Sans React ni réseau ; testée dans model.test.ts.
  */
 import type {
-  FlowSource, FlowSourcesResponse, FlowSourcesSeriesResponse, GraphResponse, SourceEvent, SensorNature, SourceInput, SourceKind, SourceMethod, SourceReading,
+  ConfigName, FlowSource, FlowSourcesResponse, FlowSourcesSeriesResponse, GraphResponse, SourceEvent, SensorNature, SourceInput, SourceKind, SourceMethod, SourceReading,
   SourceState, SourceStatus,
 } from '../../api/types'
 import type { SourceDay } from '../../api/sourcesTypes'
 import { hasPermission, type AuthState } from '../../auth/model'
-import { getLocale } from '../../i18n/core'
+import { getLocale, type TKey } from '../../i18n/core'
 import { addDays, localDate, parseDate, toApiTime, zonedParts, zonedToEpoch } from '../../lib/time'
-import { codeFromName, nameFields, namePayload, uniqueCode, type NameFields } from '../edit/codes'
+import { codeFromName, nameTakenBy, singleName, uniqueCode } from '../edit/codes'
 
 // ----------------------------------------------------------------------------- constantes
 /**
@@ -105,7 +105,8 @@ export interface ScheduleRow { days: number[]; from: string; to: string }
 
 export interface SourceForm {
   kind: SourceKind
-  name: NameFields
+  /** Nom : UN champ, valable pour toutes les langues (prérempli en français, à défaut en anglais) ; enregistré comme texte simple. */
+  name: string
   priority: string
   /** Statut d'une estimation ou d'une source manuelle (pour un capteur, il se déduit de l'état du matériel). */
   status: 'active' | 'planned'
@@ -152,7 +153,7 @@ export interface SourceForm {
 
 export function emptyForm(kind: SourceKind, priority: number): SourceForm {
   return {
-    kind, name: { en: '', fr: '', it: '' }, priority: String(priority), status: 'active', validFrom: '', validTo: '', staleAfterHours: String(DEFAULT_STALE_HOURS), driftTolerance: '',
+    kind, name: '', priority: String(priority), status: 'active', validFrom: '', validTo: '', staleAfterHours: String(DEFAULT_STALE_HOURS), driftTolerance: '',
     model: '', hardwareStatus: 'installed', nature: DEFAULT_SENSOR_NATURE, factor: String(DEFAULT_SENSOR_FACTOR), rollover: '', maxGapMinutes: String(DEFAULT_MAX_GAP_MINUTES),
     method: 'fixed_rate', quantityPerHour: '', schedule: [], ratioFlow: '', ratio: '', offsetPerHour: '',
     powerPerHour: '', runningFlow: '', runningThreshold: '0', loadPercent: '100', idlePerHour: '0',
@@ -170,7 +171,7 @@ const asCells = (v: unknown): string[] => (Array.isArray(v) && v.length === 24 &
 /** Formulaire prérempli depuis une source existante. Des paramètres inattendus donnent des champs vides, jamais une erreur. */
 export function formFromSource(s: FlowSource): SourceForm {
   const f = emptyForm(s.kind, s.priority)
-  f.name = nameFields(s.names ?? s.name)
+  f.name = singleName(s.names ?? s.name)
   f.status = s.status === 'planned' ? 'planned' : 'active'
   f.validFrom = (s.valid_from ?? '').slice(0, 10)
   f.validTo = (s.valid_to ?? '').slice(0, 10)
@@ -218,13 +219,13 @@ export function formFromSource(s: FlowSource): SourceForm {
 export type FieldKey =
   | 'name' | 'priority' | 'validFrom' | 'validTo' | 'stale' | 'tolerance'
   | 'quantity' | 'schedule' | 'ratioFlow' | 'ratio' | 'offset' | 'power' | 'runningFlow' | 'threshold' | 'load' | 'idle'
-  | 'weekday' | 'weekend' | 'total' | 'anchor' | 'factor' | 'rollover' | 'maxGap'
+  | 'weekday' | 'weekend' | 'total' | 'anchor' | 'factor' | 'rollover'
 
 export type ProblemCode =
   | 'name_required' | 'priority_invalid' | 'date_invalid' | 'dates_order' | 'stale_invalid' | 'tolerance_invalid'
   | 'quantity_invalid' | 'schedule_days' | 'schedule_hours' | 'flow_required' | 'flow_same' | 'flow_unknown' | 'ratio_invalid' | 'offset_invalid'
   | 'power_invalid' | 'threshold_invalid' | 'load_invalid' | 'idle_invalid' | 'weights_invalid' | 'weights_zero' | 'total_invalid' | 'anchor_required'
-  | 'factor_invalid' | 'rollover_invalid' | 'max_gap_invalid'
+  | 'factor_invalid' | 'rollover_invalid' | 'name_taken'
 
 export interface Problem { field: FieldKey; code: ProblemCode; /** Rang de la plage horaire fautive (champ `schedule`). */ index?: number }
 
@@ -235,7 +236,22 @@ export interface FormContext {
   flowCodes: ReadonlySet<string>
   /** Sources manuelles du même flux (ancrage d'un profil horaire). */
   anchors: ReadonlySet<string>
+  /** Autres sources non retirées du MÊME flux : leur nom ne peut pas être repris (le serveur refuse aussi : 409 `name_taken`). */
+  siblings?: readonly SiblingName[]
+  /** Code de la source modifiée (null à la création) : un nom qu'elle porte déjà n'est pas un doublon. */
+  own?: string | null
 }
+
+/** Nom d'une source du flux, pour la règle d'unicité (texte simple ou traductions). */
+export interface SiblingName { code: string; name: ConfigName }
+
+/** Sources du flux dont le nom compte pour l'unicité : non retirées (la source modifiée comprise, voir `nameTakenBy`). */
+export const siblingNames = (sources: readonly Pick<FlowSource, 'code' | 'name' | 'names' | 'status'>[]): SiblingName[] =>
+  sources.filter((s) => s.status !== 'retired').map((s) => ({ code: s.code, name: s.names ?? s.name ?? '' }))
+
+/** Source du même flux qui porte déjà ce nom (sans casse ni espaces en début / fin, toutes langues) ; null si le nom est libre. */
+export const nameClash = (f: Pick<SourceForm, 'name'>, ctx: Pick<FormContext, 'siblings' | 'own'>): SiblingName | null =>
+  nameTakenBy(f.name, ctx.siblings ?? [], ctx.own ?? null)
 
 const isDate = (s: string): boolean => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false
@@ -291,19 +307,20 @@ export function parseRollover(text: string): number | null | undefined {
   return n !== null && n > 0 ? n : undefined
 }
 
-/** Mêmes règles que le serveur : facteur > 0, rebouclage > 0 (index seulement), écart maximal entier >= 1 minute. */
+/** Mêmes règles que le serveur : facteur > 0, rebouclage > 0 (index seulement). L'écart maximal entre deux lectures n'est plus saisi à l'écran : la valeur
+ * reçue du serveur (ou le défaut) est renvoyée telle quelle (réglage du fichier d'usine et de l'API). */
 function sensorProblems(f: SourceForm): Problem[] {
   const out: Problem[] = []
   if (parseFactor(f.factor) === null) out.push({ field: 'factor', code: 'factor_invalid' })
   if (f.nature === 'index' && parseRollover(f.rollover) === undefined) out.push({ field: 'rollover', code: 'rollover_invalid' })
-  if (parseIntegerIn(f.maxGapMinutes, 1, Number.MAX_SAFE_INTEGER) === null) out.push({ field: 'maxGap', code: 'max_gap_invalid' })
   return out
 }
 
 /** Problèmes d'un formulaire, au bon champ. Liste vide = on peut envoyer. */
 export function validateForm(f: SourceForm, ctx: FormContext): Problem[] {
   const out: Problem[] = []
-  if (!namePayload(f.name)) out.push({ field: 'name', code: 'name_required' })
+  if (!f.name.trim()) out.push({ field: 'name', code: 'name_required' })
+  else if (nameClash(f, ctx)) out.push({ field: 'name', code: 'name_taken' })
   if (parseIntegerIn(f.priority, 1, 9999) === null) out.push({ field: 'priority', code: 'priority_invalid' })
   const from = f.validFrom.trim(), to = f.validTo.trim()
   if (from && !isDate(from)) out.push({ field: 'validFrom', code: 'date_invalid' })
@@ -367,9 +384,9 @@ export function hardwareStatusChoices(current: string): string[] {
 }
 
 /** Code d'une nouvelle source : préfixe du type + nom, unique parmi les codes déjà pris (cpt_ / est_ / rel_ comme dans les exemples du contrat). */
-export function newSourceCode(kind: SourceKind, name: NameFields, taken: ReadonlySet<string>): string {
+export function newSourceCode(kind: SourceKind, name: string, taken: ReadonlySet<string>): string {
   const prefix = kind === 'sensor' ? 'cpt' : kind === 'estimate' ? 'est' : 'rel'
-  const base = codeFromName(name.en || name.fr || name.it).replace(/^x_/, '')
+  const base = codeFromName(name).replace(/^x_/, '')
   return uniqueCode(base ? `${prefix}_${base}`.slice(0, 48) : prefix, taken)
 }
 
@@ -405,12 +422,12 @@ function estimateParams(f: SourceForm): Record<string, unknown> {
  * Les dates vides sont envoyées en `null` (une modification peut ainsi les effacer) ; le délai de bascule n'existe que pour un capteur ou une source manuelle.
  */
 export function buildInput(f: SourceForm, code?: string): SourceInput {
-  const names = namePayload(f.name)
   const body: SourceInput = {
     ...(code ? { code } : {}),
     kind: f.kind,
-    name: f.name.en.trim() || f.name.fr.trim() || f.name.it.trim() || null,
-    ...(names ? { names } : {}),
+    // Un seul nom, en texte simple : `names: null` retire d'éventuelles traductions héritées (comme pour les éléments de l'usine).
+    name: f.name.trim() || null,
+    names: null,
     priority: parseIntegerIn(f.priority, 1, 9999) ?? 1,
     status: f.kind === 'sensor' ? statusFromHardware(f.hardwareStatus) : f.status,
     valid_from: f.validFrom.trim() || null,
@@ -475,7 +492,22 @@ export function isLastActive(list: readonly Pick<FlowSource, 'code' | 'status'>[
 export type StateTone = 'good' | 'warn' | 'bad' | 'idle'
 
 /** Ton d'un état (la couleur n'est jamais seule : le libellé et l'icône l'accompagnent). */
-export const STATE_TONE: Record<SourceState, StateTone> = { ok: 'good', silent: 'warn', planned: 'idle', faulty: 'bad', retired: 'idle' }
+export const STATE_TONE: Record<SourceState, StateTone> = { ok: 'good', silent: 'warn', never: 'warn', planned: 'idle', faulty: 'bad', retired: 'idle' }
+
+const STATE_HINT: Record<SourceState, TKey> = {
+  ok: 'sources.state.ok.hint', silent: 'sources.state.silent.hint', never: 'sources.state.never.hint', planned: 'sources.state.planned.hint',
+  faulty: 'sources.state.faulty.hint', retired: 'sources.state.retired.hint',
+}
+
+/**
+ * Explication de l'état d'une source. « Silencieux » ou « Jamais reçu » ne disent « une autre source a pris le relais » que si c'est vrai (`relayed`) :
+ * sans relais (ou ancienne API sans le champ), le texte dit qu'aucune autre source ne la remplace.
+ */
+export function stateHintKey(s: Pick<FlowSource, 'state' | 'relayed'>): TKey {
+  if (s.state === 'silent' && !s.relayed) return 'sources.state.silent.noRelay.hint'
+  if (s.state === 'never' && !s.relayed) return 'sources.state.never.noRelay.hint'
+  return STATE_HINT[s.state]
+}
 
 /** Part (0..1) des heures de référence de la période qui reviennent à cette source ; null si la période n'a aucune référence. */
 export function referenceShare(list: readonly Pick<FlowSource, 'code' | 'stats'>[], code: string): number | null {

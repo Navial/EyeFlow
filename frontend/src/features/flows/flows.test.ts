@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import type { FlowOverview, FlowSource, SourceEvent } from '../../api/types'
 import { setCurrentLang } from '../../i18n/core'
 import {
-  NO_FILTERS, DEFAULT_SORT, alertCount, buildCreateBody, buildPatch, canCompare, comparisonSource, controlRows, draftFrom, filterFlows, findExisting,
+  NO_FILTERS, DEFAULT_SORT, alertCount, buildCreateBody, buildPatch, canCompare, comparisonSource, controlRows, descriptionText, draftFrom, filterFlows, findExisting,
   flowCode, flowCounts, flowEvents, fold, hasFilters, isAlerting, isDirty, isWithoutSource, newFlowProblems, nextSort, originRank, originState, parseStep,
   pathLabel, sortFlows, toleranceValue, trajetProblems, usageSummary, hasLowPct, isLowPct, lowPctProblems, parseLowPct, type NewFlowDraft,
 } from './model'
@@ -202,6 +202,14 @@ describe('modification du trajet', () => {
   })
   it('un espace en fin de description n’est pas une modification', () => {
     expect(buildPatch(base, { ...draftFrom(base), description: 'Atelier  ' })).toEqual({})
+  })
+  it('description traduite : un seul champ prérempli en français ; inchangée, rien n’est envoyé (les traductions restent) ; modifiée, un texte simple', () => {
+    const translated = flow('a>b:elec', { description: 'Main motor', descriptions: { en: 'Main motor', fr: 'Moteur principal', it: 'Motore' } })
+    expect(descriptionText(translated)).toBe('Moteur principal')
+    expect(descriptionText(flow('a>b:elec', { description: 'Main motor', descriptions: { en: 'Main motor' } }))).toBe('Main motor')
+    expect(draftFrom(translated).description).toBe('Moteur principal')
+    expect(buildPatch(translated, draftFrom(translated))).toEqual({})
+    expect(buildPatch(translated, { ...draftFrom(translated), description: 'Moteur 2' })).toEqual({ description: 'Moteur 2' })
   })
   it('passer en transit supprime le plafond', () => {
     expect(buildPatch(base, { ...draftFrom(base), usage: 'transit' })).toEqual({ usage: 'transit', max: null })

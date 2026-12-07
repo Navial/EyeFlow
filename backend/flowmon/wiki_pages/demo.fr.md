@@ -8,7 +8,7 @@ L'usine de démonstration n'est pas qu'un décor : elle rejoue **trente situatio
 
 > **Date de référence : mercredi 18 novembre 2026.** Les épisodes sont datés par rapport à cette journée. Si vous retrouvez la démo plus tard, les dates ci-dessous restent valables tant qu'elles sont dans l'historique (60 jours) ; la méthode pour les décaler est dans le [guide technique](wiki:technique).
 
-**Comment se déplacer dans le temps.** Sur l'écran [Usine](wiki:usine), choisissez le jour et l'heure dans la barre du haut. Pour l'historique d'une ressource, utilisez [Couches](wiki:couches) (période libre) ; pour la facture, [Coûts](wiki:couts).
+**Comment se déplacer dans le temps.** Sur l'écran [Usine](wiki:usine), choisissez le jour et l'heure dans la barre du haut. Pour l'historique d'une ressource, utilisez [Consommations](wiki:couches) (période libre) ; pour la facture, [Coûts](wiki:couts).
 
 ## 1. Une journée de production qui déraille
 
@@ -17,10 +17,10 @@ L'usine de démonstration n'est pas qu'un décor : elle rejoue **trente situatio
 | **Panne de la formeuse** (ven. 6 nov., 8 h → 18 h) | Usine, équipement *Formeuse* | consommations à zéro (0,6 kWh au lieu de 36), pas de vapeur ni d'air, 850 kg de pièces au lieu de 2 350 |
 | **Carnet de commandes creux** (20 et 21 oct.) | Usine / Coûts par équipement | la formeuse tourne à moitié : ~1 170 kg de pièces par jour |
 | **Billes humides** (26 → 30 oct.) | Usine, flèches vers *Déchets matière* | rebuts ×2,6 (≈ 210 kg/j au lieu de 80), vapeur +7 % |
-| **Veille anormale de la chaudière** (31 oct. → 1er nov.) | Couches, mazout | 168 L le dimanche au lieu de 36 : un purgeur resté ouvert |
+| **Veille anormale de la chaudière** (31 oct. → 1er nov.) | Consommations, mazout | 168 L le dimanche au lieu de 36 : un purgeur resté ouvert |
 | **Maintenance du compresseur** (sam. 7, 14 h → dim. 8 nov., 18 h) | Usine, *Compresseur* | plus d'électricité, plus d'air, plus de fuites pendant 28 h |
 | **Chauffage des moules oublié** (du 9 nov. au soir au 13 nov.) | Usine la nuit, ou le **mer. 11 nov. (férié)** | 14,6 kWh la nuit au lieu de 0,6 ; 351 kWh un jour férié |
-| **Grosse fuite d'air** (ven. 13, 12 h → dim. 15 nov., 6 h) | Usine, flux *Fuites d'air comprimé* ; Couches, air | fuites doublées (jusqu'à 2 291 m³ par jour au lieu de ~940) |
+| **Grosse fuite d'air** (ven. 13, 12 h → dim. 15 nov., 6 h) | Usine, flux *Fuites d'air comprimé* ; Consommations, air | fuites doublées (jusqu'à 2 291 m³ par jour au lieu de ~940) |
 | **Pic du lundi matin** (chaque lundi, 5 h → 7 h) | *Chaudière*, courbe sur 2 semaines | une bosse hebdomadaire de mazout (remise en température) |
 
 ![Panne de la formeuse, vendredi 6 novembre à 10 h](img:demo-panne-formeuse.png)
@@ -32,13 +32,13 @@ L'usine de démonstration n'est pas qu'un décor : elle rejoue **trente situatio
 | Situation | Où | Ce qu'on voit |
 |---|---|---|
 | **Dimanche ensoleillé : le surplus solaire part au réseau** (dim. 15 nov., 12 h) | Usine, *Panneaux solaires* ; Coûts | ≈ 50 kWh injectés dans la journée, revenu à 0,06 €/kWh, plus-value de l'heure positive |
-| **Même soleil, mais en semaine** (mar. 17 nov.) | Usine / Couches, électricité | tout est autoconsommé (120 kWh solaires), rien n'est injecté |
-| **Journées couvertes** (mar. 10 et sam. 14 nov.) | Couches, électricité | solaire quasi nul, réseau à 1 500 kWh ; part d'eau de pluie plus forte le 10 |
+| **Même soleil, mais en semaine** (mar. 17 nov.) | Usine / Consommations, électricité | tout est autoconsommé (120 kWh solaires), rien n'est injecté |
+| **Journées couvertes** (mar. 10 et sam. 14 nov.) | Consommations, électricité | solaire quasi nul, réseau à 1 500 kWh ; part d'eau de pluie plus forte le 10 |
 | **Prix de marché négatif** (dim. 15 nov., 9 h → 16 h) | [Prix](wiki:prix), Électricité, *Courbe* | la courbe passe sous zéro (jusqu'à −0,05 €/kWh) |
 | **Pic de prix** (jeu. 12 nov., 16 h → 21 h) | Prix, *Courbe* | un maximum à 0,40 €/kWh |
 | **Heures sans prix** (mar. 10 nov., 14 h → 20 h) | Coûts | « 6 heures n'ont pas de tarif : leur coût n'est pas compté » ; jamais 0 € |
 | **Changement de contrat** (1er nov.) | Prix, Électricité, *Historique* | trois versions : HP/HC, puis contrat dynamique indexé sur le marché, puis 2027 |
-| **Ressources sans prix** (toujours) | Prix ; Couches en euros | « Sans prix » sur 8 ressources sur 13 ; ruban gris hachuré « Aucun prix » |
+| **Ressources sans prix** (toujours) | Prix ; Consommations | « Sans prix » sur 8 ressources sur 13 ; bouton € indisponible, « pas de tarif » sur la fiche d'un équipement |
 
 ![La courbe des prix de l'électricité : changement de contrat, pic du 12 nov., prix négatif du 15 nov.](img:demo-prix.png)
 

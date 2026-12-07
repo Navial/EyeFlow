@@ -19,7 +19,7 @@ export function TrajetStep({ flow, resource }: { flow: FlowOverview; resource: R
   const t = useT()
   const canEdit = useCanEdit()
   // Le brouillon est repris à zéro quand les valeurs du serveur changent (après un enregistrement, ou si quelqu'un d'autre a modifié le flux).
-  const signature = JSON.stringify([flow.loss, flow.usage, flow.max, flow.low_pct ?? null, flow.description])
+  const signature = JSON.stringify([flow.loss, flow.usage, flow.max, flow.low_pct ?? null, flow.description, flow.descriptions ?? null])
   return (
     <div className="fx-trajet">
       <dl className="fx-kv">

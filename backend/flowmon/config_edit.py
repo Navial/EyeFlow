@@ -16,6 +16,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import re
+import unicodedata
 
 import yaml
 
@@ -36,9 +37,10 @@ ENTITY_KEYS = ("code", "name", "zone", "display", "description")
 class EditError(ValueError):
     """Modification impossible (élément introuvable, code déjà pris, fichier d'une forme inattendue)."""
 
-    def __init__(self, message: str, status: int = 422):
+    def __init__(self, message: str, status: int = 422, code: str | None = None):
         super().__init__(message)
         self.status = status
+        self.code = code                # code d'erreur de l'API quand il est plus précis que celui du statut (ex. `name_taken`)
 
 
 # ----------------------------------------------------------------------------- écriture d'un élément
@@ -221,7 +223,41 @@ def _merge(existing: dict, fields: dict, order: tuple[str, ...]) -> dict:
     return item
 
 
+# ----------------------------------------------------------------------------- noms uniques (par type d'élément)
+def name_key(text: str) -> str:
+    """Forme de comparaison d'un nom : sans tenir compte de la casse ni des espaces en début / fin (« Compresseur » = « compresseur  »)."""
+    return unicodedata.normalize("NFC", text).strip().casefold()
+
+
+def name_variants(value) -> set[str]:
+    """Toutes les formes d'un nom du fichier : le texte simple, ou chacune de ses traductions {en, fr, it}."""
+    if isinstance(value, str):
+        return {name_key(value)} if value.strip() else set()
+    if isinstance(value, dict):
+        return {name_key(v) for v in value.values() if isinstance(v, str) and v.strip()}
+    return set()
+
+
+def check_unique_name(data: dict, section: str, code: str, name, label: str, before=None) -> None:
+    """Refuse (EditError 409 `name_taken`) un nom déjà porté par un AUTRE élément de la même section, comparé à toutes ses langues.
+
+    Règle de l'interface seulement (pas de `check-config`) : un fichier qui contient déjà des doublons reste chargeable. Elle ne s'applique
+    qu'à un nom qui CHANGE : une forme déjà portée par l'élément lui-même (`before`, son nom actuel) est acceptée telle quelle."""
+    wanted = name_variants(name) - name_variants(before)
+    if not wanted:
+        return
+    for item in _list(data, section):
+        if not isinstance(item, dict) or item.get("code") == code:
+            continue
+        clash = wanted & name_variants(item.get("name"))
+        if clash:
+            shown = name.strip() if isinstance(name, str) else ", ".join(v for v in name.values() if isinstance(v, str))
+            raise EditError(f"{label} : le nom « {shown} » est déjà pris par '{item.get('code')}' (comparaison sans casse ni espaces "
+                            "en début / fin, dans toutes les langues)", 409, "name_taken")
+
+
 def _upsert(text: str, section: str, code: str, fields: dict, order: tuple[str, ...], create: bool, label: str) -> str:
+    """Le nom (`fields["name"]`) est écrit tel qu'envoyé : un texte simple remplace d'éventuelles traductions du fichier."""
     data = load(text)
     index = find(data, section, code)
     if create:
@@ -229,10 +265,14 @@ def _upsert(text: str, section: str, code: str, fields: dict, order: tuple[str, 
             raise EditError(f"{label} '{code}' existe déjà dans le fichier", 409)
         if not CODE_RE.match(code):
             raise EditError(f"code '{code}' invalide : minuscules sans accents, chiffres et _ (ex. 'compresseur_2')")
+        if fields.get("name"):
+            check_unique_name(data, section, code, fields["name"], label)
         return append_item(text, section, _merge({"code": code}, fields, order))
     if index is None:
         raise EditError(f"{label} '{code}' introuvable dans le fichier", 404)
     existing = _list(data, section)[index]
+    if fields.get("name"):
+        check_unique_name(data, section, code, fields["name"], label, existing.get("name"))
     item = _merge(existing, fields, order)
     return text if item == existing else replace_item(text, section, index, item)   # inchangé : alignements gardés
 

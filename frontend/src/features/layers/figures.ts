@@ -7,6 +7,7 @@ import type { SeriesFlow } from '../../api/types'
 import { HOUR, localDate, parseDate, zonedParts } from '../../lib/time'
 import type { Axis } from './buckets'
 import { shownFlows, type EntityInfo } from './buildLayers'
+import type { Gap } from './unattributed'
 
 const minutes = (hhmm: string): number => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5))
 
@@ -64,7 +65,11 @@ export interface Amount {
   estimated: number
 }
 
-export interface Row extends Amount { entity: string }
+export interface Row extends Amount {
+  entity: string
+  /** Heures de la période où au moins un de ses flux a une valeur. */
+  hours: number
+}
 
 function add(into: Amount, flow: SeriesFlow, axis: Axis, closed: ReadonlySet<number>, money: boolean): boolean {
   let sum = 0
@@ -104,9 +109,14 @@ export interface RankingOptions {
 export function consumers(flows: SeriesFlow[], o: RankingOptions): { rows: Row[]; silent: string[] } {
   const rows = new Map<string, Row>()
   const heard = new Set<string>()
+  const hours = new Map<string, Set<number>>()
   for (const flow of shownFlows(flows, { mode: 'consumption', hiddenEntities: o.hiddenEntities, showLosses: o.showLosses, info: o.info })) {
     let row = rows.get(flow.to_entity)
-    if (!row) rows.set(flow.to_entity, (row = { entity: flow.to_entity, total: 0, closed: 0, estimated: 0 }))
+    if (!row) rows.set(flow.to_entity, (row = { entity: flow.to_entity, total: 0, closed: 0, estimated: 0, hours: 0 }))
+    const seen = hours.get(flow.to_entity) ?? new Set<number>()
+    hours.set(flow.to_entity, seen)
+    for (const p of flow.points) if (p.v !== null && o.axis.slot.has(Date.parse(p.t))) seen.add(Date.parse(p.t))
+    row.hours = seen.size
     if (add(row, flow, o.axis, o.closed, o.money ?? false)) heard.add(flow.to_entity)
   }
   return {
@@ -150,4 +160,78 @@ export function supplyOf(flows: SeriesFlow[], external: ReadonlySet<string>, o: 
   const stocked = (e: string) => flows.some((f) => f.to_entity === e && f.usage === 'storage')
   const kind = list.some((s) => external.has(s.entity)) ? 'entered' : list.some((s) => stocked(s.entity)) ? 'stock' : 'produced'
   return { kind, sources: list, total: list.reduce((a, s) => a + s.total, 0) }
+}
+
+/**
+ * Heures sur lesquelles tout le monde se compare quand la ressource passe par un relais : celles où l'écart est calculable (tous les
+ * Input du relais mesurés). Sans elles, un équipement mesuré plus longtemps paraîtrait consommer davantage. Null : pas de relais.
+ */
+export function commonHours(gaps: Gap[]): Set<number> | null {
+  if (gaps.length === 0) return null
+  return new Set([...gaps[0].byHour.keys()].filter((t) => gaps.every((g) => g.byHour.has(t))))
+}
+
+/** Les mêmes flux, limités à ces heures. */
+export function onlyHours(flows: SeriesFlow[], hours: ReadonlySet<number>): SeriesFlow[] {
+  return flows.map((f) => ({ ...f, points: f.points.filter((p) => hours.has(Date.parse(p.t))) }))
+}
+
+export interface GapFigures {
+  /** Null : aucune heure à montrer (en euros : aucune heure avec un prix). */
+  total: number | null
+  closed: number
+  /** Par barre de l'axe, jamais négatif. */
+  perBucket: number[]
+}
+
+/** Prix unitaire de la ressource à chaque heure : celui de ce qui SORT du relais, à défaut de ce qui y entre. */
+function hourlyPrice(quantities: SeriesFlow[], costs: SeriesFlow[], relay: string): Map<number, number> {
+  const side = (pick: (f: SeriesFlow) => boolean) => {
+    const sums = new Map<number, { q: number; c: number }>()
+    const byFlow = new Map(costs.map((f) => [f.flow_code, new Map(f.points.map((p) => [Date.parse(p.t), p.v]))]))
+    for (const f of quantities.filter(pick)) {
+      for (const p of f.points) {
+        const t = Date.parse(p.t)
+        const cost = byFlow.get(f.flow_code)?.get(t)
+        if (p.v === null || p.v === 0 || cost === undefined || cost === null) continue
+        const s = sums.get(t) ?? { q: 0, c: 0 }
+        sums.set(t, { q: s.q + p.v, c: s.c + Math.abs(cost) })
+      }
+    }
+    return sums
+  }
+  const price = new Map<number, number>()
+  for (const sums of [side((f) => f.to_entity === relay), side((f) => f.from_entity === relay)]) {
+    for (const [t, s] of sums) price.set(t, s.c / s.q)               // les sorties, lues en dernier, l'emportent
+  }
+  return price
+}
+
+/**
+ * « Non mesuré » sur les heures retenues : en quantités, ou en euros quand `money` est fourni (chaque heure au prix de cette heure ;
+ * une heure sans prix n'est pas comptée). Une estimation : ce courant n'a pas de compteur, donc pas de tarif à lui.
+ */
+export function gapFigures(
+  gaps: Gap[], hours: ReadonlySet<number>, axis: Axis, closed: ReadonlySet<number>,
+  money?: { quantities: SeriesFlow[]; costs: SeriesFlow[] },
+): GapFigures {
+  const perBucket = new Array<number>(axis.times.length).fill(0)
+  let total = 0
+  let shut = 0
+  let counted = 0
+  for (const g of gaps) {
+    const price = money ? hourlyPrice(money.quantities.filter((f) => f.resource === g.resource), money.costs, g.entity) : null
+    for (const [t, quantity] of g.byHour) {
+      if (!hours.has(t)) continue
+      const unit = price ? price.get(t) : 1
+      if (unit === undefined) continue
+      const v = quantity * unit
+      counted += 1
+      total += v
+      if (closed.has(t)) shut += v
+      perBucket[axis.slot.get(t)!] += v
+    }
+  }
+  const positive = Math.max(0, total)
+  return { total: counted > 0 ? positive : null, closed: Math.min(Math.max(0, shut), positive), perBucket: perBucket.map((v) => Math.max(0, v)) }
 }

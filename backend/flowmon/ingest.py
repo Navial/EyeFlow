@@ -66,6 +66,7 @@ ORIGIN = "sensor"                                   # `flow_source_value.origin`
 REJECT_REASONS = ("unknown_sensor", "not_ingestable", "bad_ts", "future_ts", "too_old", "bad_value")
 LEVEL = "level"                                     # nature interne d'un capteur de niveau (jamais en base : la colonne `nature` n'y a pas de sens)
 LEVEL_INGESTABLE_STATUSES = ("installed", "faulty")  # un capteur de niveau prévu (`planned`), retiré ou au statut `simulated` ne reçoit rien
+FLOW_REFUSED_STATUSES = ("planned", "faulty", "removed")  # un capteur de flux prévu, en défaut ou retiré ne reçoit rien (sa source ne fournit jamais de valeur)
 
 TOKEN_PREFIX = "fmi_"
 TOKEN_BYTES = 32
@@ -316,14 +317,15 @@ def settings_of(row: dict) -> Settings:
 
 
 def unusable_reason(row: dict) -> str | None:
-    """Pourquoi un capteur ne reçoit pas de lectures (`not_ingestable`) : simulé ; capteur de flux retiré, sans source capteur en service ou sur un flux
-    retiré ; capteur de niveau dont le statut n'est pas `installed` / `faulty` ou dont le stock est retiré. None s'il est ingérable."""
+    """Pourquoi un capteur ne reçoit pas de lectures (`not_ingestable`) : simulé ; capteur de flux prévu, en défaut ou retiré, sans source capteur
+    en service ou sur un flux retiré ; capteur de niveau dont le statut n'est pas `installed` / `faulty` ou dont le stock est retiré. None s'il est
+    ingérable. (Un capteur de niveau en défaut reste ingérable : le stock garde son capteur, voir `storage.LEVEL_SENSOR_ACTIVE`.)"""
     if row["flow_id"] is None:                                                           # capteur de niveau d'un stock (NOTES_O.md §17.1)
         if row["protocol"] == "simulated" or row["status"] not in LEVEL_INGESTABLE_STATUSES or not row.get("entity_code") \
                 or not row.get("entity_active"):
             return "not_ingestable"
         return None
-    if row["protocol"] == "simulated" or row["status"] == "removed" or not row["source_ids"] or not row["flow_active"]:
+    if row["protocol"] == "simulated" or row["status"] in FLOW_REFUSED_STATUSES or not row["source_ids"] or not row["flow_active"]:
         return "not_ingestable"
     return None
 
@@ -558,7 +560,12 @@ def aggregate(conn, infos: dict, ranges_by_sensor: dict, now: dt.datetime) -> di
         refills.extend(created)
     if touched:                                    # toute l'étendue recalculée : les heures SANS valeur de capteur y basculent aussi sur la source suivante
         every = [edge for spans in touched.values() for span in spans for edge in span]
-        sources.refresh_all(conn, min(every), max(every), now=now, flow_codes=sorted(touched))
+        # ... mais jamais avant la première donnée réelle de l'usine : l'heure qui précède la première lecture n'a pas de valeur de capteur, et une
+        # estimation sans entrée (profil, débit fixe) y produirait une valeur et une bascule inventées.
+        first = sources.first_real_hour(conn)
+        start = max(min(every), first) if first is not None else None
+        if start is not None and start < max(every):
+            sources.refresh_all(conn, start, max(every), now=now, flow_codes=sorted(touched))
     return {"hours": total, "flows": sorted(touched), "refills": refills}
 
 

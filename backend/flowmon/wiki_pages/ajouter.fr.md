@@ -19,7 +19,9 @@ Les administrateurs et les responsables peuvent faire évoluer l'usine sans touc
 
 ## Créer un équipement
 
-Le formulaire demande le nom (traduisible), le type, la zone, le pictogramme, puis ses flux. Le champ **Documentation** permet de rédiger tout de suite la fiche de l'équipement (rôle, réglages, maintenance…) : voir [Fiches d'équipement](wiki:equipements).
+Le formulaire demande le nom, la zone, le pictogramme, puis ses flux. Le **nom** est un seul texte, identique dans toutes les langues de l'interface ; il doit être **unique** parmi les équipements (une zone ou une ressource peut porter le même nom qu'un équipement), sans tenir compte des majuscules ni des espaces au début ou à la fin. Le formulaire le signale tout de suite si le nom est déjà pris. Même règle pour les zones (entre elles) et les ressources (entre elles).
+
+Un élément plus ancien peut encore avoir un nom traduit (français, anglais, italien) dans le fichier de l'usine : le formulaire montre son nom français, et l'enregistrer remplace les traductions par ce seul nom. Les éléments qu'on n'enregistre pas gardent leurs traductions. La description d'un flux (écran [Flux](wiki:flux)) suit la même règle, sans obligation d'unicité. Le champ **Documentation** permet de rédiger tout de suite la fiche de l'équipement (rôle, réglages, maintenance…) : voir [Fiches d'équipement](wiki:equipements).
 
 ![Le formulaire d'un équipement](img:formulaire-equipement.png)
 

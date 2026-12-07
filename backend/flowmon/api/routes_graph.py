@@ -73,7 +73,7 @@ HOUR_EDGES_SQL = """SELECT g.flow_code AS code, g.flow_name AS name, g.from_enti
                       SELECT 1 FROM storage_gauge sg WHERE sg.entity_code = g.to_entity AND sg.resource_code = g.resource_code
                       AND sg.ts < %(ts)s + interval '1 hour')) THEN 0.0 END) AS quantity, m.quality,
                   -- provenance : type de la source de référence de l'heure (NULL = mesure directe ou pas de valeur)
-                  fs.kind AS source_kind
+                  fs.kind AS source_kind, COALESCE(m.origin = 'simulated', FALSE) AS simulated   -- valeur générée par la simulation (démo)
            FROM v_flow_graph g LEFT JOIN measurement m ON m.flow_id = g.flow_id AND m.ts = %(ts)s
                 LEFT JOIN flow_source fs ON fs.source_id = m.source_id ORDER BY g.flow_code"""
 
@@ -115,7 +115,8 @@ def day_edges(conn, site, start, end, valued: set[str]) -> list[dict]:
                   -- provenance (voir `provenance`) : quantité et heures estimées (qualité 1), types des sources de référence
                   sum(m.quantity) FILTER (WHERE m.quality = 1) AS est_quantity, count(m.ts) AS n_hours,
                   count(m.ts) FILTER (WHERE m.quality = 1) AS est_hours, count(m.ts) FILTER (WHERE m.source_id IS NULL) AS n_direct,
-                  array_agg(DISTINCT fs.kind) FILTER (WHERE fs.kind IS NOT NULL) AS kinds
+                  array_agg(DISTINCT fs.kind) FILTER (WHERE fs.kind IS NOT NULL) AS kinds,
+                  COALESCE(bool_or(m.origin = 'simulated'), FALSE) AS simulated          -- au moins une heure générée par la simulation (démo)
            FROM v_flow_graph g LEFT JOIN measurement m ON m.flow_id = g.flow_id AND m.ts >= %(s)s AND m.ts < %(e)s
                 LEFT JOIN flow_source fs ON fs.source_id = m.source_id
            GROUP BY g.flow_id, g.flow_code, g.flow_name, g.from_entity, g.to_entity, g.from_zone, g.to_zone, g.resource_code, g.unit, g.color,

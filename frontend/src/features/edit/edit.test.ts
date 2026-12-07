@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { codeFromName, displayName, nameFields, namePayload, parseQuantity, uniqueCode } from './codes'
+import { codeFromName, displayName, nameFields, nameKey, namePayload, nameTakenBy, nameVariants, parseQuantity, singleName, uniqueCode } from './codes'
 
 describe('noms traduits', () => {
   it('un texte simple remplit le champ anglais ; un dictionnaire, chaque langue', () => {
@@ -17,6 +17,39 @@ describe('noms traduits', () => {
     expect(displayName({ it: 'Vapore' }, 'fr')).toBe('Vapore')
     expect(displayName('Mazout', 'it')).toBe('Mazout')
     expect(displayName({}, 'en', 'vapeur')).toBe('vapeur')
+  })
+})
+
+describe('un seul champ « Nom »', () => {
+  it('prérempli avec le texte simple, sinon le français, sinon l’anglais, sinon une autre langue', () => {
+    expect(singleName('Mazout')).toBe('Mazout')
+    expect(singleName({ en: 'Boiler', fr: 'Chaudière', it: 'Caldaia' })).toBe('Chaudière')
+    expect(singleName({ en: 'Boiler', it: 'Caldaia' })).toBe('Boiler')
+    expect(singleName({ it: 'Caldaia' })).toBe('Caldaia')
+    expect(singleName(null)).toBe('')
+  })
+  it('comparaison sans casse ni espaces en début / fin, sur toutes les langues', () => {
+    expect(nameKey('  Chaudière ')).toBe('chaudière')
+    expect([...nameVariants({ en: 'Boiler', fr: 'Chaudière', it: ' ' })]).toEqual(['boiler', 'chaudière'])
+    expect(nameVariants(null).size).toBe(0)
+  })
+  const zones = [
+    { code: 'atelier', name: { en: 'Workshop', fr: 'Atelier', it: 'Officina' } },
+    { code: 'stock', name: 'Stockage' },
+    { code: 'vieux', name: { en: 'Old', fr: 'stockage' } },          // doublon hérité du fichier
+  ]
+  it('un nom porté par un autre élément est refusé, quelle que soit la casse, les espaces ou la langue', () => {
+    expect(nameTakenBy(' workshop ', zones, null)?.code).toBe('atelier')
+    expect(nameTakenBy('OFFICINA', zones, 'stock')?.code).toBe('atelier')
+    expect(nameTakenBy('Atelier', zones, null)?.code).toBe('atelier')
+    expect(nameTakenBy('Atelier 2', zones, null)).toBeNull()
+    expect(nameTakenBy('   ', zones, null)).toBeNull()
+  })
+  it('l’élément modifié peut garder l’un de ses noms, même hérité en double ; en prendre un nouveau déjà pris est refusé', () => {
+    expect(nameTakenBy('Atelier', zones, 'atelier')).toBeNull()
+    expect(nameTakenBy('workshop', zones, 'atelier')).toBeNull()
+    expect(nameTakenBy('Stockage', zones, 'vieux')).toBeNull()
+    expect(nameTakenBy('Old', zones, 'stock')?.code).toBe('vieux')
   })
 })
 

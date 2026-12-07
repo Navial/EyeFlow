@@ -14,6 +14,7 @@ Lecture (`router`, permission `data.read`, rangé dans la boucle de `app.py`) :
 Écriture (`edit_router`, permission `config.edit`) :
 * POST   /flows/{code}/sources          créer une source (origine `app`)
 * PUT    /sources/{code}                modifier (une source du fichier modifiée ici devient `app`)
+  Nom (création / modification) : un texte simple ; 409 `name_taken` s'il est déjà porté par une autre source non retirée du MÊME flux.
 * DELETE /sources/{code}                retirer (statut `retired`, les valeurs restent)
 * PUT    /flows/{code}/sources/order    nouvel ordre de priorité
 * POST   /sources/{code}/readings       saisir un relevé d'index ; DELETE /sources/{code}/readings/{id}
@@ -29,6 +30,7 @@ from __future__ import annotations
 import datetime as dt
 import importlib
 import re
+import unicodedata
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from psycopg.types.json import Jsonb
@@ -171,11 +173,15 @@ def _flow_sources(conn, flow: dict, period: Period, tz, names: Names) -> dict:
         state = r["status"] if r["status"] != "active" else "ok"
         if r["status"] == "active":
             recent = last.get(sid) is not None and last[sid] >= ref_end - dt.timedelta(hours=r["stale_after_hours"])
-            if not recent or sid in open_events:
+            if last.get(sid) is None:
+                state = "never"                                    # en service mais n'a encore jamais fourni de valeur (comme `never` de /sensors)
+            elif not recent or sid in open_events:
                 state = "silent"
         out.append({
             "code": r["code"], "kind": r["kind"], "name": r["name"], "names": r["name_i18n"], "method": r["method"], "params": r["params"] or {},
-            "priority": r["priority"], "status": r["status"], "state": state, "valid_from": local_iso(r["valid_from"], tz),
+            "priority": r["priority"], "status": r["status"], "state": state,
+            "relayed": sid in open_events,                         # une autre source la remplace (bascule en cours à la fin de la période)
+            "valid_from": local_iso(r["valid_from"], tz),
             "valid_to": local_iso(r["valid_to"], tz), "stale_after_hours": r["stale_after_hours"],
             "drift_tolerance_pct": _tolerance_of(r), "origin": r["origin"],
             "sensor": _sensor_payload(r),
@@ -575,6 +581,24 @@ def _validate(conn, flow: dict, entry: dict, errors: list[str], tz) -> None:
         raise _invalid(*errors)
 
 
+def _name_forms(name, names) -> set[str]:
+    """Toutes les formes de comparaison d'un nom de source (texte simple et traductions) : sans casse ni espaces en début / fin."""
+    texts = [name] + list((names or {}).values())
+    return {unicodedata.normalize("NFC", t).strip().casefold() for t in texts if isinstance(t, str) and t.strip()}
+
+
+def _check_name_unique(conn, flow: dict, entry: dict, own_id: int | None = None, before: set[str] | None = None) -> None:
+    """Refuse (409 `name_taken`) un nom déjà porté par une AUTRE source non retirée du MÊME flux (toutes langues confondues). Deux flux peuvent avoir
+    des sources de même nom. Comme pour les éléments de l'usine, une forme que la source porte déjà (`before`) est acceptée : un doublon hérité du
+    fichier ne bloque pas une modification qui ne change pas le nom."""
+    wanted = _name_forms(entry.get("name"), entry.get("names")) - (before or set())
+    if not wanted:
+        return
+    for r in conn.execute("SELECT source_id, code, name, name_i18n FROM flow_source WHERE flow_id = %s AND status <> 'retired'", (flow["flow_id"],)).fetchall():
+        if r["source_id"] != own_id and wanted & _name_forms(r["name"], r["name_i18n"]):
+            raise ApiError(409, "name_taken", f"name already used by source '{r['code']}' of this flow", extra={"other": r["code"]})
+
+
 def _recompute(request: Request, conn, flow_codes: list[str], manual: str | None = None) -> None:
     """Rejoue les calculs (estimations, répartition des relevés, valeur de référence, événements) sur toute la plage de données,
     pour les flux touchés (`refresh_all` recalcule aussi les flux dont une estimation lit un flux demandé)."""
@@ -585,7 +609,12 @@ def _recompute(request: Request, conn, flow_codes: list[str], manual: str | None
     now = getattr(request.app.state, "clock", utc_now)()
     if manual is not None:
         core.refresh_manual(conn, manual)
-    core.refresh_all(conn, window["first"], window["last"] + HOUR, now=now, flow_codes=flow_codes)
+    first = core.first_real_hour(conn)                         # rien n'est calculé avant la première donnée réelle de l'usine
+    if first is None:
+        return
+    start = max(window["first"], first)
+    if start < window["last"] + HOUR:
+        core.refresh_all(conn, start, window["last"] + HOUR, now=now, flow_codes=flow_codes)
 
 
 def _write(request: Request, conn, flow: dict, work, manual: str | None = None):
@@ -664,6 +693,7 @@ def create_source(code: str, body: SourceIn, request: Request, user=Depends(requ
     if entry["kind"] == "sensor":
         _sync_hardware_status(entry)
     _validate(conn, flow, entry, errors, site["tz"])
+    _check_name_unique(conn, flow, entry)
 
     def work():
         sensor_id = _save_sensor(conn, flow, entry, None) if entry["kind"] == "sensor" else None
@@ -696,6 +726,7 @@ def update_source(code: str, body: SourceChange, request: Request, conn=Depends(
     elif body.sensor is not None:
         errors.append("`sensor` : réservé aux sources de type capteur")
     _validate(conn, flow, entry, errors, site["tz"])
+    _check_name_unique(conn, flow, entry, row["source_id"], _name_forms(row["name"], row["name_i18n"]))
 
     def work():
         sensor_id = _save_sensor(conn, flow, entry, row["sensor_id"]) if row["kind"] == "sensor" else None

@@ -4,7 +4,8 @@ import type { SeriesFlow } from '../../api/types'
 import { HOUR, startOfLocalDay, toApiTime } from '../../lib/time'
 import { buildAxis } from './buckets'
 import type { EntityInfo } from './buildLayers'
-import { closedBuckets, closedHours, consumers, openClosedAxis, supplyOf } from './figures'
+import { closedBuckets, closedHours, commonHours, consumers, gapFigures, onlyHours, openClosedAxis, supplyOf } from './figures'
+import { computeGap } from './unattributed'
 
 const tz = 'Europe/Brussels'
 const week = (open: [string, string][]) => ({ '1': open, '2': open, '3': open, '4': open, '5': open, '6': [], '7': [] })
@@ -82,5 +83,32 @@ describe('d’où vient la ressource', () => {
   })
   it('une origine sans valeur est signalée, pas mise à 0', () => {
     expect(supplyOf([flow('reseau', 'tableau', [], 'transit')], external, options(new Set())).sources[0].silent).toBe(true)
+  })
+})
+
+describe('non mesuré et mêmes heures pour tous', () => {
+  const at8 = Date.parse(at('2026-12-04', 8)), at9 = Date.parse(at('2026-12-04', 9))
+  const pts = (...v: [number, number | null][]): [string, number, number | null][] => v.map(([h, x]) => ['2026-12-04', h, x])
+  const grid = flow('reseau', 'tableau', pts([8, 100]), 'transit')
+  const m1 = flow('tableau', 'm1', pts([8, 40], [9, 70]))
+  const gap = computeGap([grid, m1], { entity: 'tableau', resource: 'elec' }, axis)!
+  const hours = commonHours([gap])!
+
+  it('les heures communes sont celles où l’arrivée est mesurée', () => {
+    expect([...hours]).toEqual([at8])
+    expect(consumers(onlyHours([grid, m1], hours), options(new Set())).rows[0]).toMatchObject({ total: 40, hours: 1 })
+    expect(commonHours([])).toBeNull()
+  })
+  it('en quantités : entrée moins sorties', () => {
+    expect(gapFigures([gap], hours, axis, new Set([at8]))).toMatchObject({ total: 60, closed: 60 })
+  })
+  it('en euros : au prix de ce qui sort du relais à cette heure', () => {
+    const costs = [flow('reseau', 'tableau', pts([8, 10]), 'transit'), flow('tableau', 'm1', pts([8, 20], [9, 35]))]
+    expect(gapFigures([gap], hours, axis, new Set(), { quantities: [grid, m1], costs }).total).toBe(30)
+  })
+  it('sans aucun prix : pas de montant, plutôt que 0 €', () => {
+    const costs = [flow('tableau', 'm1', pts([8, null]))]
+    expect(gapFigures([gap], hours, axis, new Set(), { quantities: [grid, m1], costs }).total).toBeNull()
+    expect(hours.has(at9)).toBe(false)
   })
 })

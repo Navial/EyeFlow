@@ -139,7 +139,7 @@ function Workspace() {
   const last = site?.measurements?.last ? Date.parse(site.measurements.last) : null
 
   const filtered = hiddenEntities.size > 0 || !showLosses || (route.name === 'usine' && hiddenResources.size > 0)
-  const screenTitle = route.name === 'usine' ? t('nav.factory') : route.name === 'couches' ? t('nav.layers') : route.name === 'flux' ? t('nav.flows') : route.name === 'alerts' ? t('nav.alerts') : route.name === 'couts' ? t('nav.costs') : route.name === 'prix' ? t('nav.prices') : route.name === 'docs' ? t('nav.docs') : route.name === 'settings' ? t('settings.title') : t('nav.admin')
+  const screenTitle = route.name === 'usine' ? t('nav.factory') : route.name === 'consommations' ? t('nav.layers') : route.name === 'flux' ? t('nav.flows') : route.name === 'alerts' ? t('nav.alerts') : route.name === 'couts' ? t('nav.costs') : route.name === 'prix' ? t('nav.prices') : route.name === 'docs' ? t('nav.docs') : route.name === 'settings' ? t('settings.title') : t('nav.admin')
   // Les filtres de zones et de ressources ne portent pas sur les écrans Administration et Coûts : pas de barre d'outils.
   const noToolbar = selfContained || route.name === 'couts' || route.name === 'prix' || route.name === 'docs' || route.name === 'flux' || route.name === 'alerts'
   // Fuseau pour les dates de l'administration : celui de l'usine (réglable dans les Paramètres, relu après chaque changement), à défaut UTC. Jamais celui du navigateur.
@@ -164,7 +164,7 @@ function Workspace() {
           <Brand name={site?.name ?? t('app.title')} />
           <nav className="tabs" aria-label={t('nav.screens')}>
             <a href="#/usine" aria-current={route.name === 'usine' ? 'page' : undefined}>{t('nav.factory')}</a>
-            <a href="#/couches" aria-current={route.name === 'couches' ? 'page' : undefined}>{t('nav.layers')}</a>
+            <a href="#/consommations" aria-current={route.name === 'consommations' ? 'page' : undefined}>{t('nav.layers')}</a>
             <a href="#/flux" aria-current={route.name === 'flux' ? 'page' : undefined}>{t('nav.flows')}</a>
             <a href="#/alerts" aria-current={route.name === 'alerts' ? 'page' : undefined}>{t('nav.alerts')}<AlertsBadge /></a>
             {costsAllowed && <a href="#/couts" aria-current={route.name === 'couts' ? 'page' : undefined}>{t('nav.costs')}</a>}
@@ -212,7 +212,7 @@ function Workspace() {
           <Message title={t('project.empty.title')}>{t('project.empty.text')}</Message>
         ) : site && tree ? (
           route.name === 'usine'
-            ? <FactoryView site={site} onOpenLayers={(target) => navigate('couches', target)} />
+            ? <FactoryView site={site} onOpenLayers={(target) => navigate('consommations', target)} />
             : route.name === 'docs'
             ? <DocsView timezone={timezone} />
             : route.name === 'flux'

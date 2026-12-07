@@ -175,6 +175,9 @@ class Spy:
     def value_sources_config_errors(self, cfg):
         return self._real().value_sources_config_errors(cfg)
 
+    def first_real_hour(self, conn):
+        return self._real().first_real_hour(conn)
+
 
 @pytest.fixture()
 def spy(monkeypatch):
@@ -675,3 +678,68 @@ def test_the_tolerance_can_be_edited_by_config_editors_only(roles):
     assert roles["viewer"].put("/api/v1/sources/est_drift", json={"drift_tolerance_pct": 20}).status_code == 403
     assert roles["ouvrier"].post(f"/api/v1/flows/{FD}/sources", json={"kind": "manual", "drift_tolerance_pct": 20}).status_code == 403
     assert roles["viewer"].get(f"/api/v1/flows/{FD}/sources?{WEEK}").json()["sources"][1]["drift_tolerance_pct"] == 20
+
+
+# =========================================================================== non-régressions du kit de test (vague 6, lot A)
+FR = "chaudiere>premousseur:vapeur"                                 # flux sans source avant ces tests
+FN = "osmoseur>egout:eau_sale"                                      # idem
+
+
+def _open_fallbacks(flow):
+    return sql("""SELECT s.code AS source, e.started_at, e.detail FROM flow_source_event e JOIN flow f USING (flow_id) JOIN flow_source s USING (source_id)
+                  WHERE f.code = %s AND e.kind = 'fallback' AND e.ended_at IS NULL""", (flow,))
+
+
+def test_retiring_the_relay_source_closes_the_fallback_of_the_silent_sensor(admin):
+    """T1.2 : retirer la source de relais d'un flux ne laisse pas ouverte la bascule du capteur muet (ni une bascule qui nomme la source retirée)."""
+    with psycopg.connect(URL, autocommit=True) as conn:
+        conn.execute("DELETE FROM measurement WHERE flow_id = (SELECT flow_id FROM flow WHERE code = %s)", (FR,))
+        cpt = _source(conn, "cpt_relais", FR, "sensor", 1, name="Capteur muet", sensor="installed")
+        _values(conn, cpt, range(0, 100), 10)                                                          # muet à partir de l'heure 100
+    call(admin, "POST", f"/flows/{FR}/sources", {"code": "est_relais", "kind": "estimate", "method": "fixed_rate", "params": {"quantity_per_hour": 7}}, 201)
+    opened = _open_fallbacks(FR)
+    assert [(e["source"], e["detail"]["fallback_to"], e["started_at"]) for e in opened] == [("cpt_relais", "est_relais", h(100))]
+    silent = by_code(j(admin, f"/flows/{FR}/sources?{WEEK}")["sources"])["cpt_relais"]
+    assert (silent["state"], silent["relayed"]) == ("silent", True)
+    # deux relais : retirer le premier, la bascule continue mais nomme le suivant (jamais une source retirée)
+    call(admin, "POST", f"/flows/{FR}/sources", {"code": "est_relais_2", "kind": "estimate", "method": "fixed_rate", "params": {"quantity_per_hour": 5}}, 201)
+    call(admin, "DELETE", "/sources/est_relais", None, 204)
+    assert [(e["source"], e["detail"]["fallback_to"]) for e in _open_fallbacks(FR)] == [("cpt_relais", "est_relais_2")]
+    # plus aucun relais : rien ne remplace le capteur, la bascule ne reste pas ouverte
+    call(admin, "DELETE", "/sources/est_relais_2", None, 204)
+    assert _open_fallbacks(FR) == []
+    assert sql("""SELECT count(*) AS n FROM measurement m JOIN flow f USING (flow_id) WHERE f.code = %s AND m.ts >= %s""", (FR, h(100)))[0]["n"] == 0
+    silent = by_code(j(admin, f"/flows/{FR}/sources?{WEEK}")["sources"])["cpt_relais"]
+    assert (silent["state"], silent["relayed"]) == ("silent", False)                                 # muet, et personne ne prend le relais
+
+
+def test_a_sensor_that_never_received_anything_is_never_said_silent_or_relayed(admin):
+    """T1.5 : un capteur en service qui n'a jamais rien reçu, sans relais, est « never » (comme /sensors), pas « silent »."""
+    with psycopg.connect(URL, autocommit=True) as conn:
+        _source(conn, "cpt_jamais", FN, "sensor", 1, name="Jamais reçu", sensor="installed")
+    s = by_code(j(admin, f"/flows/{FN}/sources?{WEEK}")["sources"])["cpt_jamais"]
+    assert (s["state"], s["relayed"], s["stats"]["last_ts"]) == ("never", False, None)
+
+
+def test_graph_edges_say_whether_the_value_is_simulated(admin):
+    """T2 : le graphe dit si la valeur est réellement simulée (le libellé « démo » n'apparaît que dans ce cas)."""
+    assert edge(j(admin, "/graph?at=2026-10-06T10:00"), COMPUTED_FLOW)["simulated"] is True          # mesures de la démo (origin simulated)
+    assert edge(j(admin, "/graph?at=2026-10-06T10:00&span=day"), COMPUTED_FLOW)["simulated"] is True
+    assert edge(j(admin, "/graph?at=2026-10-11T10:00"), F1)["simulated"] is False                     # estimation calculée
+    assert edge(j(admin, "/graph?at=2026-10-11T10:00"), FR)["simulated"] is False                     # pas de valeur
+
+
+def test_a_source_name_is_unique_among_the_sources_of_its_flow_only(admin):
+    """T3 (sources) : un seul nom en texte simple ; 409 `name_taken` s'il est déjà porté par une autre source non retirée du MÊME flux."""
+    body = {"kind": "estimate", "method": "fixed_rate", "params": {"quantity_per_hour": 1}, "name": "  jamais REÇU ", "names": None}
+    r = admin.post(f"/api/v1/flows/{FN}/sources", json=body)
+    assert r.status_code == 409 and r.json()["code"] == "name_taken"
+    made = call(admin, "POST", f"/flows/{FR}/sources", body, 201)                     # même nom sur un autre flux : accepté
+    assert made["name"] == "jamais REÇU" and made["names"] is None
+    kept = call(admin, "PUT", "/sources/cpt_jamais", {"name": "Jamais reçu", "names": None, "stale_after_hours": 4}, 200)   # son propre nom
+    assert kept["name"] == "Jamais reçu" and kept["names"] is None
+    with psycopg.connect(URL, autocommit=True) as conn:
+        _source(conn, "est_autre_fn", FN, "estimate", 5, method="fixed_rate", params={"quantity_per_hour": 1}, name="Autre")
+    r = admin.put("/api/v1/sources/est_autre_fn", json={"name": "jamais reçu"})
+    assert r.status_code == 409 and r.json()["code"] == "name_taken"
+    assert sql("SELECT name FROM flow_source WHERE code = 'est_autre_fn'")[0]["name"] == "Autre"

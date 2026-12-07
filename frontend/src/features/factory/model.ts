@@ -118,6 +118,8 @@ export interface DisplayEdge {
   estimatedShare: number
   /** Type de la source de référence (« mixed » si les flux réunis diffèrent) ; null = flux sans source déclarée. */
   sourceKind: SourceKind | 'mixed' | null
+  /** Valeur générée par la simulation (démo), pour au moins un des flux réunis. */
+  simulated: boolean
 }
 
 /** Réunit les flux qui relient les mêmes deux nœuds pour la même ressource ; supprime ceux internes à un groupe replié. */
@@ -142,13 +144,14 @@ export function aggregateEdges(
       if (e.cost !== undefined && e.cost !== null) cur.cost = (cur.cost ?? 0) + e.cost
       if (e.gain !== undefined && e.gain !== null) cur.gain = (cur.gain ?? 0) + e.gain
       if (cur.mode !== e.mode) cur.mode = 'mixed'
+      if (e.simulated) cur.simulated = true
     } else {
       members.set(key, [e])
       out.set(key, {
         id: key, source, target, resource: e.resource, color: e.color, unit: e.unit, quantity: e.quantity,
         isLoss: e.is_loss, count: 1, codes: [e.code], mode: e.mode,
         cost: e.cost ?? null, valued: valuedResources.has(e.resource), gain: e.gain ?? null,
-        estimatedShare: normShare(e.estimated_share), sourceKind: e.source_kind ?? null,
+        estimatedShare: normShare(e.estimated_share), sourceKind: e.source_kind ?? null, simulated: e.simulated === true,
       })
     }
   }

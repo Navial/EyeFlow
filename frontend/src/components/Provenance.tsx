@@ -40,7 +40,7 @@ export function ShareNote({ share, block = false }: { share: number | null | und
   return <span className={`prov-note${block ? ' is-block' : ''}`}>{text}</span>
 }
 
-/** Pastille de provenance d'un flux : Mesurée / Estimée / Mixte / Relevé manuel / Calculée ; « ≈ » devant si elle est estimée en tout ou en partie. */
+/** Pastille de provenance d'un flux : Mesurée / Estimée / Mixte / Relevé manuel / Sans capteur (ou Valeur de démo si simulée) ; « ≈ » devant si elle est estimée en tout ou en partie. */
 export function ProvenanceBadge(input: ProvenanceInput) {
   const t = useT()
   const kind = flowProvenance(input)

@@ -63,13 +63,21 @@ describe('fenêtre de source : ajout', () => {
     expect(h).toContain('Un débit ou une puissance instantanés')
     expect(h).toContain('Facteur')
     expect(h).toContain('Valeur de rebouclage')
-    expect(h).toContain('Écart maximal entre deux lectures')
-    expect(h).toContain('value="15"')
+    expect(h).not.toContain('Écart maximal entre deux lectures')      // réglage du fichier d'usine et de l'API seulement (T4)
+    expect(h).not.toContain('value="15"')
     expect(h).toContain('value="2"') // priorité proposée : après la source manuelle existante
   })
-  it('un champ de nom par langue', () => {
+  it('un seul champ « Nom » (plus un champ par langue), prérempli en français', () => {
     const h = dialog(null)
-    for (const l of ['EN', 'FR', 'IT']) expect(h).toContain(`<span>${l}</span>`)
+    for (const l of ['EN', 'FR', 'IT']) expect(h).not.toContain(`<span>${l}</span>`)
+    expect(h).toContain('Un seul nom, identique dans toutes les langues')
+    const s = src({ code: 'cpt', kind: 'sensor', name: 'Meter', names: { en: 'Meter', fr: 'Compteur' }, sensor: { code: 'cpt', model: null, protocol: 'other', status: 'installed', connection: {} } })
+    expect(dialog(s, [s])).toContain('value="Compteur"')
+  })
+  it('doublon hérité du fichier : le nom actuel de la source modifiée ne bloque pas', () => {
+    const other = src({ code: 'est_a', name: 'Débit fixe' })
+    const mine = src({ code: 'est_b', name: 'débit fixe ' })
+    expect(dialog(mine, [other, mine])).not.toContain('déjà pris')
   })
   it('aucune erreur affichée avant le premier envoi', () => {
     const h = dialog(null)
@@ -93,7 +101,8 @@ describe('fenêtre de source : modification, un formulaire par méthode', () => 
     const h = dialog(s, [s])
     expect(h).not.toContain('Valeur de rebouclage')
     expect(h).toContain('value="0.25"')
-    expect(h).toContain('value="30"')
+    expect(h).not.toContain('value="30"')                                    // l'écart maximal n'est plus un champ du formulaire
+    expect(h).not.toContain('Écart maximal entre deux lectures')
     expect(h).toContain('en Nm³ par heure')
   })
   it('capteur simulé : l’état « Simulé » du matériel est conservé', () => {

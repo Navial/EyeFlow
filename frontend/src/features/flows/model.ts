@@ -146,10 +146,16 @@ export function parseStep(value: string | null | undefined): Step {
 // ----------------------------------------------------------------------------- étape « Trajet » : modification
 export interface TrajetDraft { loss: boolean; usage: FlowUsage; /** Texte saisi. */ max: string; /** Seuil de stock bas saisi (% de la capacité) ; vide = seuil par défaut de la règle. */ lowPct: string; description: string }
 
-export type DraftSource = Pick<FlowOverview, 'loss' | 'usage' | 'max' | 'description'> & { low_pct?: number | null }
+export type DraftSource = Pick<FlowOverview, 'loss' | 'usage' | 'max' | 'description'> & { low_pct?: number | null; descriptions?: FlowOverview['descriptions'] }
+
+/**
+ * Texte du champ « Description » (un seul champ, valable pour toutes les langues) : la traduction française d'une description traduite
+ * du fichier, sinon la description. L'enregistrer (si on la modifie) remplace les traductions par ce texte.
+ */
+export const descriptionText = (f: Pick<DraftSource, 'description' | 'descriptions'>): string => f.descriptions?.fr || f.description || ''
 
 export function draftFrom(f: DraftSource): TrajetDraft {
-  return { loss: f.loss, usage: f.usage, max: f.max === null ? '' : String(f.max), lowPct: f.low_pct === null || f.low_pct === undefined ? '' : String(f.low_pct), description: f.description ?? '' }
+  return { loss: f.loss, usage: f.usage, max: f.max === null ? '' : String(f.max), lowPct: f.low_pct === null || f.low_pct === undefined ? '' : String(f.low_pct), description: descriptionText(f) }
 }
 
 /** Le seuil de stock bas n'existe que pour une entrée de stockage (ni perte ni consommation ni transit). */
@@ -197,7 +203,7 @@ export function buildPatch(f: DraftSource, d: TrajetDraft): FlowPatchBody {
     if (low !== undefined && low !== before) patch.low_pct = low
   }
   const description = d.description.trim()
-  if (description !== (f.description ?? '').trim()) patch.description = description === '' ? null : description
+  if (description !== descriptionText(f).trim()) patch.description = description === '' ? null : description      // inchangée : ses traductions restent
   return patch
 }
 

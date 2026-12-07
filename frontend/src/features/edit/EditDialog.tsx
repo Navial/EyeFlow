@@ -5,11 +5,10 @@ import { useEditable, useSaveConfig, type SaveKind } from '../../api/queries'
 import type { EditableModel, FlowItem, FlowUsage, SaveResult, ZoneBoundary } from '../../api/types'
 import { Icon } from '../../components/Icon'
 import { useLang, useT, type TKey } from '../../i18n'
-import { LANGS } from '../../i18n/core'
 import { fmtNumber, prettyUnit } from '../../lib/format'
 import { GROUP_ORDER, entityIcon, groupLabel, resourceIcon } from '../../lib/icons'
 import { useIconColor } from '../../state/theme'
-import { CODE_RE, codeFromName, displayName, nameFields, namePayload, parseQuantity, uniqueCode, type NameFields } from './codes'
+import { CODE_RE, codeFromName, displayName, nameTakenBy, parseQuantity, singleName, uniqueCode } from './codes'
 import { useEditor, type EditTarget, type Notice } from './EditContext'
 import { IconPicker } from './IconPicker'
 import { useAuth } from '../../auth/AuthContext'
@@ -37,6 +36,7 @@ const ERROR_KEYS: Record<string, TKey> = {
   edit_disabled: 'edit.error.disabled',
   edit_invalid: 'edit.error.invalid',
   validation_error: 'edit.error.invalid',
+  name_taken: 'edit.error.nameTaken',
 }
 
 const UNITS = ['kWh', 'MWh', 'm3', 'Nm3', 'L', 'kg', 't']
@@ -97,32 +97,22 @@ export function Field({ label, hint, children, wide }: { label: string; hint?: R
   )
 }
 
-/** Nom : un champ par langue (le fichier d'usine garde les trois traductions). */
-function NameField({ value, onChange }: { value: NameFields; onChange: (v: NameFields) => void }) {
+/** Nom : UN champ, valable pour toutes les langues (il remplace d'éventuelles traductions du fichier). `takenBy` : nom d'affichage de
+ * l'élément du même type qui porte déjà ce nom (message sous le champ ; le serveur refuse aussi : 409 `name_taken`). */
+function NameField({ value, onChange, takenBy }: { value: string; onChange: (v: string) => void; takenBy: string | null }) {
   const t = useT()
-  const { lang } = useLang()
   return (
-    <div className="ffield is-wide">
-      <span className="ffield-label">{t('edit.name')}</span>
-      <div className="name-grid">
-        {LANGS.map((l) => (
-          <label key={l} className="name-lang">
-            <span>{l.toUpperCase()}</span>
-            <input type="text" value={value[l]} onChange={(e) => onChange({ ...value, [l]: e.target.value })} autoFocus={l === lang} />
-          </label>
-        ))}
-      </div>
-      <span className="ffield-hint">{t('edit.nameHint')}</span>
-    </div>
+    <Field label={t('edit.name')} wide hint={takenBy === null ? t('edit.nameSingleHint') : undefined}>
+      <input type="text" value={value} onChange={(e) => onChange(e.target.value)} autoFocus maxLength={200} aria-invalid={takenBy !== null} />
+      {takenBy !== null && <span className="field-error" role="alert">{t('edit.nameTaken', { other: takenBy })}</span>}
+    </Field>
   )
 }
 
 /** Code d'un nouvel élément : tiré du nom tant qu'on ne l'a pas écrit soi-même. */
-function useCode(name: NameFields, taken: ReadonlySet<string>) {
-  const { lang } = useLang()
+function useCode(name: string, taken: ReadonlySet<string>) {
   const [typed, setTyped] = useState<string | null>(null)
-  const base = name[lang] || name.en || name.fr || name.it
-  const value = typed ?? uniqueCode(codeFromName(base), taken)
+  const value = typed ?? uniqueCode(codeFromName(name), taken)
   const error: TKey | null = !value ? 'edit.code.required' : !CODE_RE.test(value) ? 'edit.code.format' : taken.has(value) ? 'edit.code.taken' : null
   return { value, error, set: setTyped }
 }
@@ -207,10 +197,11 @@ function Missing({ code, onCancel }: { code: string; onCancel: () => void }) {
   )
 }
 
-/** Problèmes communs : nom et code. */
-function baseProblems(t: ReturnType<typeof useT>, name: NameFields, code: string | null, codeError: TKey | null): string[] {
+/** Problèmes communs : nom (obligatoire, libre parmi les éléments du même type) et code. */
+function baseProblems(t: ReturnType<typeof useT>, name: string, takenBy: string | null, code: string | null, codeError: TKey | null): string[] {
   return [
-    ...(namePayload(name) ? [] : [t('edit.problem.name')]),
+    ...(name.trim() ? [] : [t('edit.problem.name')]),
+    ...(takenBy === null ? [] : [t('edit.nameTaken', { other: takenBy })]),
     ...(!code && codeError ? [t('edit.problem.code', { error: t(codeError) })] : []),
   ]
 }
@@ -222,7 +213,7 @@ function ResourceForm({ model, code, onCancel, onSaved }: FormProps) {
   const { lang } = useLang()
   const tint = useIconColor()
   const existing = code ? model.resources.find((r) => r.code === code) : undefined
-  const [name, setName] = useState<NameFields>(nameFields(existing?.name))
+  const [name, setName] = useState(() => singleName(existing?.name))
   const [unit, setUnit] = useState(existing?.unit ?? 'kWh')
   const [category, setCategory] = useState(existing?.category ?? 'energy')
   const [color, setColor] = useState(existing?.color ?? '#4F8EDB')
@@ -233,25 +224,27 @@ function ResourceForm({ model, code, onCancel, onSaved }: FormProps) {
   const canPrice = canEditPrices(useAuth().state)
   const { openPrice } = useEditor()
   const codeField = useCode(name, useMemo(() => new Set(model.resources.map((r) => r.code)), [model]))
+  const clash = nameTakenBy(name, model.resources, code)
+  const takenBy = clash && displayName(clash.name, lang, clash.code)
   const s = useSubmit('resources', code, onSaved)
   if (code && !existing) return <Missing code={code} onCancel={onCancel} />
 
   const onSubmit = (e: FormEvent) => {
     e.preventDefault()
     const problems = [
-      ...baseProblems(t, name, code, codeField.error),
+      ...baseProblems(t, name, takenBy, code, codeField.error),
       ...(unit.trim() ? [] : [t('edit.problem.unit')]),
       ...(/^#[0-9a-f]{6}$/i.test(color) ? [] : [t('edit.problem.color')]),
     ]
     s.submit(codeField.value, {
-      name: namePayload(name), unit: unit.trim(), category, color, icon, valuation: euro ? 'tariff' : null, description: orNull(description),
-    }, displayName(namePayload(name), lang, codeField.value), problems,
+      name: name.trim(), unit: unit.trim(), category, color, icon, valuation: euro ? 'tariff' : null, description: orNull(description),
+    }, name.trim(), problems,
     addPrice && !code ? async (saved) => { openPrice(saved) } : undefined)
   }
   return (
     <form className="modal-form" onSubmit={onSubmit}>
       <div className="modal-body form-grid">
-        <NameField value={name} onChange={setName} />
+        <NameField value={name} onChange={setName} takenBy={takenBy} />
         <CodeField code={code ?? codeField} editing={!!code} />
         <Field label={t('edit.unit')} hint={t('edit.unitHint')}>
           <input type="text" list="units" value={unit} onChange={(e) => setUnit(e.target.value)} required />
@@ -292,11 +285,13 @@ function ZoneForm({ model, code, onCancel, onSaved }: FormProps) {
   const t = useT()
   const { lang } = useLang()
   const existing = code ? model.zones.find((z) => z.code === code) : undefined
-  const [name, setName] = useState<NameFields>(nameFields(existing?.name))
+  const [name, setName] = useState(() => singleName(existing?.name))
   const [parent, setParent] = useState(existing?.parent ?? '')
   const [boundary, setBoundary] = useState<ZoneBoundary | ''>(existing?.boundary ?? '')
   const [description, setDescription] = useState(existing?.description ?? '')
   const codeField = useCode(name, useMemo(() => new Set(model.zones.map((z) => z.code)), [model]))
+  const clash = nameTakenBy(name, model.zones, code)
+  const takenBy = clash && displayName(clash.name, lang, clash.code)
   const s = useSubmit('zones', code, onSaved)
   // Une zone ne peut pas être rangée sous elle-même ni sous une de ses sous-zones.
   const excluded = useMemo(() => {
@@ -314,13 +309,13 @@ function ZoneForm({ model, code, onCancel, onSaved }: FormProps) {
 
   const onSubmit = (e: FormEvent) => {
     e.preventDefault()
-    s.submit(codeField.value, { name: namePayload(name), parent: orNull(parent), boundary: boundary || null, description: orNull(description) },
-      displayName(namePayload(name), lang, codeField.value), baseProblems(t, name, code, codeField.error))
+    s.submit(codeField.value, { name: name.trim(), parent: orNull(parent), boundary: boundary || null, description: orNull(description) },
+      name.trim(), baseProblems(t, name, takenBy, code, codeField.error))
   }
   return (
     <form className="modal-form" onSubmit={onSubmit}>
       <div className="modal-body form-grid">
-        <NameField value={name} onChange={setName} />
+        <NameField value={name} onChange={setName} takenBy={takenBy} />
         <CodeField code={code ?? codeField} editing={!!code} />
         <Field label={t('edit.parent')} hint={t('edit.parentHint')}>
           <select value={parent} onChange={(e) => setParent(e.target.value)}>
@@ -395,7 +390,7 @@ function EntityForm({ model, code, onCancel, onSaved }: FormProps) {
   const t = useT()
   const { lang } = useLang()
   const existing = code ? model.entities.find((x) => x.code === code) : undefined
-  const [name, setName] = useState<NameFields>(nameFields(existing?.name))
+  const [name, setName] = useState(() => singleName(existing?.name))
   const [zone, setZone] = useState(existing?.zone ?? model.zones.find((z) => z.parent)?.code ?? '')
   const [icon, setIcon] = useState<string | null>(existing?.display?.icon ?? null)
   // Description = fiche de l'équipement dans la documentation (créée à la première description). `null` : pas touchée.
@@ -411,6 +406,8 @@ function EntityForm({ model, code, onCancel, onSaved }: FormProps) {
   const [removed, setRemoved] = useState<ReadonlySet<string>>(new Set())
   const [added, setAdded] = useState<NewFlow[]>([])
   const codeField = useCode(name, useMemo(() => new Set(model.entities.map((x) => x.code)), [model]))
+  const clash = nameTakenBy(name, model.entities, code)
+  const takenBy = clash && displayName(clash.name, lang, clash.code)
   const s = useSubmit('entities', code, onSaved)
 
   const entityName = useMemo(() => new Map(model.entities.map((x) => [x.code, displayName(x.name, lang, x.code)])), [model, lang])
@@ -440,7 +437,7 @@ function EntityForm({ model, code, onCancel, onSaved }: FormProps) {
 
   const onSubmit = (e: FormEvent) => {
     e.preventDefault()
-    const problems = baseProblems(t, name, code, codeField.error)
+    const problems = baseProblems(t, name, takenBy, code, codeField.error)
     if (added.some((f) => !f.resource || !f.other)) problems.push(t('edit.problem.flow'))
     const badMax = [...Object.values(lineEdits).map((l) => l.max), ...added.map((f) => f.max)]
       .some((m) => m !== undefined && m.trim() !== '' && !(parseQuantity(m) > 0))
@@ -472,13 +469,13 @@ function EntityForm({ model, code, onCancel, onSaved }: FormProps) {
     // La version modifiée est celle qu'on a lue : la langue de la fiche existante (même si ce n'est pas celle de l'interface), sinon la langue de l'interface.
     const writeDoc = written === null || !canWiki ? undefined
       : (savedCode: string) => saveDoc.mutateAsync({ code: savedCode, lang: doc?.lang ?? lang, body: written, baseRev: doc?.rev })
-    s.submit(codeField.value, { name: namePayload(name), zone: orNull(zone), icon, flows }, displayName(namePayload(name), lang, codeField.value), problems, writeDoc)
+    s.submit(codeField.value, { name: name.trim(), zone: orNull(zone), icon, flows }, name.trim(), problems, writeDoc)
   }
 
   return (
     <form className="modal-form" onSubmit={onSubmit}>
       <div className="modal-body form-grid">
-        <NameField value={name} onChange={setName} />
+        <NameField value={name} onChange={setName} takenBy={takenBy} />
         <CodeField code={code ?? codeField} editing={!!code} />
         <Field label={t('edit.zone')}>
           <select value={zone} onChange={(e) => setZone(e.target.value)}>

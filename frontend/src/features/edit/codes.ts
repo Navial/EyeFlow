@@ -1,10 +1,10 @@
-/** Aides pures des formulaires d'édition : codes de configuration, noms traduits, valeurs des caractéristiques. */
+/** Aides pures des formulaires d'édition : codes de configuration, noms (un seul champ ; traductions héritées du fichier), valeurs des caractéristiques. */
 import type { ConfigName } from '../../api/types'
 import { LANGS, type Lang } from '../../i18n/core'
 
 export type NameFields = Record<Lang, string>
 
-/** Nom du fichier -> un champ par langue. Un texte simple (valable pour toutes les langues) va dans le champ anglais. */
+/** Nom du fichier -> un champ par langue (encore utilisé par le dialogue des sources d'un flux). Un texte simple (valable pour toutes les langues) va dans le champ anglais. */
 export function nameFields(name: ConfigName | null | undefined): NameFields {
   const out: NameFields = { en: '', fr: '', it: '' }
   if (typeof name === 'string') out.en = name
@@ -17,6 +17,38 @@ export function namePayload(fields: NameFields): Partial<Record<Lang, string>> |
   const out: Partial<Record<Lang, string>> = {}
   for (const l of LANGS) if (fields[l].trim()) out[l] = fields[l].trim()
   return Object.keys(out).length ? out : null
+}
+
+/**
+ * Texte du champ « Nom » (un seul champ, valable pour toutes les langues) : le texte simple du fichier, sinon sa traduction
+ * française, sinon l'anglais, sinon la première langue remplie. Enregistrer l'élément remplace ses traductions par ce texte.
+ */
+export function singleName(name: ConfigName | null | undefined): string {
+  if (typeof name === 'string') return name
+  if (!name) return ''
+  return name.fr || name.en || LANGS.map((l) => name[l]).find(Boolean) || ''
+}
+
+/** Forme de comparaison d'un nom : sans casse ni espaces en début / fin (même règle que le serveur, `config_edit.name_key`). */
+export const nameKey = (text: string): string => text.normalize('NFC').trim().toLowerCase()
+
+/** Toutes les formes d'un nom du fichier (texte simple ou chacune de ses traductions). */
+export function nameVariants(name: ConfigName | null | undefined): Set<string> {
+  const texts = typeof name === 'string' ? [name] : name ? Object.values(name) : []
+  return new Set(texts.filter((x): x is string => typeof x === 'string' && x.trim() !== '').map(nameKey))
+}
+
+/**
+ * Élément (de la même liste) qui porte déjà ce nom, dans n'importe laquelle de ses langues ; null si le nom est libre.
+ * Comme le serveur (409 `name_taken`), une forme que l'élément modifié porte déjà (`code`) n'est pas un doublon : un doublon
+ * hérité du fichier ne bloque pas l'enregistrement tant que le nom ne change pas.
+ */
+export function nameTakenBy<T extends { code: string; name: ConfigName }>(text: string, items: readonly T[], code: string | null): T | null {
+  const key = nameKey(text)
+  if (!key) return null
+  const own = items.find((x) => x.code === code)
+  if (own && nameVariants(own.name).has(key)) return null
+  return items.find((x) => x.code !== code && nameVariants(x.name).has(key)) ?? null
 }
 
 /** Nom à afficher dans la langue demandée, sinon l'anglais, sinon la première langue remplie, sinon le code. */

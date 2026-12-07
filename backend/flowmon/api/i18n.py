@@ -4,6 +4,10 @@ Partout où l'API renvoie un `name`, elle ajoute `names` : `{"en": ..., "fr": ..
 fichier d'usine), ou `null` quand le fichier ne donne qu'un texte simple (valable pour toutes les langues). `name` reste
 une chaîne : l'anglais s'il est fourni, sinon le texte donné. Le navigateur choisit `names[lang] ?? name`.
 
+Les formulaires de l'interface n'écrivent plus que des noms simples (un seul champ « Nom », unique par type d'élément : 409 `name_taken`,
+voir `config_edit.check_unique_name`) : un élément enregistré depuis l'application a donc `names = null`. Les traductions qui restent
+viennent du fichier (éléments jamais modifiés depuis l'application) et sont toujours servies.
+
 Les traductions sont lues en une requête par appel d'API (quelques dizaines de lignes) : pas de cache à invalider quand
 `flowmon load-config` change un nom.
 """

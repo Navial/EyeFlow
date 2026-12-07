@@ -76,7 +76,7 @@ export interface SeriesParams {
   granularity: string
   /** 'cost' = montants en euros (quantité × tarif) au lieu des quantités ; demande la permission `finance.read`. */
   value?: 'quantity' | 'cost'
-  /** Faux = pas de requête (l'écran Couches est dans l'autre mode). */
+  /** Faux = pas de requête (l'écran Consommations est dans l'autre mode). */
   enabled?: boolean
 }
 
@@ -102,7 +102,7 @@ export interface EntitySeriesParams {
   enabled?: boolean
 }
 
-/** Évolution jour par jour (ou heure par heure) des flux d'une machine : vue « jour par jour » de l'écran Couches. */
+/** Évolution jour par jour (ou heure par heure) des flux d'une machine : vue « jour par jour » de l'écran Consommations. */
 export function useEntitySeries(p: EntitySeriesParams) {
   const localize = useLocalizer()
   return useQuery({
@@ -125,7 +125,7 @@ export function useEntityDetail(entity: string) {
   })
 }
 
-/** Flux entrants et sortants d'une machine sur une période, avec valeur en euros (vue « par machine » de l'écran Couches). */
+/** Flux entrants et sortants d'une machine sur une période, avec valeur en euros (vue « par machine » de l'écran Consommations). */
 export function useEntityFlows(entity: string | null, from: string, to: string | undefined) {
   const localize = useLocalizer()
   return useQuery({

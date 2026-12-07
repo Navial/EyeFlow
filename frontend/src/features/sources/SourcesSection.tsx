@@ -1,4 +1,4 @@
-import { Archive, ChevronDown, ChevronUp, CircleCheck, CircleX, Clock, Gauge, Calculator, PenLine, Pencil, Plus, Star, Trash2, TriangleAlert, type LucideIcon } from 'lucide-react'
+import { Archive, ChevronDown, ChevronUp, CircleCheck, CircleDashed, CircleX, Clock, Gauge, Calculator, PenLine, Pencil, Plus, Star, Trash2, TriangleAlert, type LucideIcon } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useSite } from '../../api/queries'
 import { useFlowSources, useFlowSourcesSeries, useReorderSources, useRetireSource } from '../../api/sources'
@@ -21,17 +21,15 @@ import { SourceStarter } from './SourceStarter'
 import { SourcesChart } from './SourcesChart'
 import {
   PERIOD_DAYS, STATE_TONE, buildComparison, canEditDays, defaultPeriod, fmtGap, fmtGapAbs, hasComparison, isDayEntry, isLastActive, movableCodes, moveCode, openDrifts, openFallbacks,
-  referenceShare, shareParts, sortSources, sourceLabel,
+  referenceShare, shareParts, sortSources, sourceLabel, stateHintKey,
 } from './model'
 import './sources.css'
 
 const KIND_ICON: Record<SourceKind, LucideIcon> = { sensor: Gauge, estimate: Calculator, manual: PenLine }
-const STATE_ICON: Record<SourceState, LucideIcon> = { ok: CircleCheck, silent: TriangleAlert, planned: Clock, faulty: CircleX, retired: Archive }
+const STATE_ICON: Record<SourceState, LucideIcon> = { ok: CircleCheck, silent: TriangleAlert, never: CircleDashed, planned: Clock, faulty: CircleX, retired: Archive }
 const STATE_KEY: Record<SourceState, TKey> = {
-  ok: 'sources.state.ok', silent: 'sources.state.silent', planned: 'sources.state.planned', faulty: 'sources.state.faulty', retired: 'sources.state.retired',
-}
-const STATE_HINT: Record<SourceState, TKey> = {
-  ok: 'sources.state.ok.hint', silent: 'sources.state.silent.hint', planned: 'sources.state.planned.hint', faulty: 'sources.state.faulty.hint', retired: 'sources.state.retired.hint',
+  ok: 'sources.state.ok', silent: 'sources.state.silent', never: 'sources.state.never', planned: 'sources.state.planned', faulty: 'sources.state.faulty',
+  retired: 'sources.state.retired',
 }
 const SHARE_KEY: Record<SourceKind, TKey> = { sensor: 'sources.shares.sensor', estimate: 'sources.shares.estimate', manual: 'sources.shares.manual' }
 const ALERT_KIND_KEY: Record<SourceKind, TKey> = { sensor: 'sources.alert.kind.sensor', estimate: 'sources.alert.kind.estimate', manual: 'sources.alert.kind.manual' }
@@ -193,7 +191,8 @@ function Shares({ data }: { data: FlowSourcesResponse }) {
 }
 
 // ----------------------------------------------------------------------------- une source
-/** Réglages de lecture d'un capteur, tels que le serveur les renvoie (une valeur absente n'est pas inventée : la ligne manque). */
+/** Réglages de lecture d'un capteur, tels que le serveur les renvoie (une valeur absente n'est pas inventée : la ligne manque). L'écart maximal entre deux
+ * lectures n'est pas affiché (réglage du fichier d'usine et de l'API seulement). */
 function SensorSettings({ sensor }: { sensor: NonNullable<FlowSource['sensor']> }) {
   const t = useT()
   const rate = sensor.nature === 'rate'
@@ -203,7 +202,6 @@ function SensorSettings({ sensor }: { sensor: NonNullable<FlowSource['sensor']> 
       {sensor.nature && (<><dt>{t('sources.sensor.nature')}</dt><dd>{t(rate ? 'sources.sensor.nature.rate' : 'sources.sensor.nature.index')}</dd></>)}
       {typeof sensor.factor === 'number' && (<><dt>{t('sources.sensor.factor')}</dt><dd>{fmt(sensor.factor)}</dd></>)}
       {!rate && typeof sensor.rollover === 'number' && (<><dt>{t('sources.sensor.rollover')}</dt><dd>{fmt(sensor.rollover)}</dd></>)}
-      {typeof sensor.max_gap_minutes === 'number' && (<><dt>{t('sources.sensor.maxGap')}</dt><dd>{t('sources.sensor.minutesValue', { n: sensor.max_gap_minutes })}</dd></>)}
     </dl>
   )
 }
@@ -242,7 +240,7 @@ function SourceItem({ source: s, unit, timezone, editable, isRef, share, busy, c
       {sub && <div className="src-sub muted">{sub}</div>}
       {s.kind === 'sensor' && s.sensor && !retired && <SensorSettings sensor={s.sensor} />}
       <div className="src-badges">
-        <span className={`src-state is-${STATE_TONE[s.state]}`} title={t(STATE_HINT[s.state])}><Icon icon={STATE_ICON[s.state]} size={13} />{t(STATE_KEY[s.state])}</span>
+        <span className={`src-state is-${STATE_TONE[s.state]}`} title={t(stateHintKey(s))}><Icon icon={STATE_ICON[s.state]} size={13} />{t(STATE_KEY[s.state])}</span>
         {isRef && <span className="src-refbadge"><Icon icon={Star} size={13} />{t('sources.reference')}</span>}
         {!retired && <span className="src-prio">{t('sources.priorityN', { n: s.priority })}</span>}
       </div>

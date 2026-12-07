@@ -123,6 +123,8 @@ export interface ProvenanceInput {
   mode?: string | null
   sourceKind?: ValueSourceKind
   share?: number | null
+  /** La valeur a été générée par la simulation (démo). Seul un flux « calculé » simulé s'affiche « Valeur de démo » ; sinon « Sans capteur ». */
+  simulated?: boolean
 }
 
 /**
@@ -165,9 +167,14 @@ const LABEL_KEY: Record<Provenance, TKey> = {
   computed: 'panel.measure.computed',
 }
 
-/** Clé du libellé « Mesurée / Estimée / Mixte / Relevé manuel / Valeur de démo (non mesurée) » d'un flux. */
+/**
+ * Clé du libellé « Mesurée / Estimée / Mixte / Relevé manuel / Sans capteur » d'un flux ; « Valeur de démo (non mesurée) » seulement pour un flux
+ * sans capteur dont la valeur est réellement simulée (`simulated`).
+ */
 export function provenanceLabelKey(input: ProvenanceInput): TKey {
-  return LABEL_KEY[flowProvenance(input)]
+  const kind = flowProvenance(input)
+  if (kind === 'computed' && input.simulated) return 'panel.measure.simulated'
+  return LABEL_KEY[kind]
 }
 
 // ----------------------------------------------------------------------------- tracé d'un flux estimé (diagramme d'usine)

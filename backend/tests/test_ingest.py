@@ -476,3 +476,59 @@ def test_a_sensor_declared_in_the_factory_file_carries_its_settings_and_a_change
     target["sources"][0]["max_gap_minutes"] = 30
     load()                                                                                  # des lectures horaires ne couvrent pas une heure avec 30 minutes d'écart
     assert hourly("cpt_yaml") == {} and at(18, 7) not in reference(flow)
+
+
+# ============================================================================ non-régressions du kit de test (vague 6, lot A)
+HOUR = dt.timedelta(hours=1)
+
+
+@needs_db
+def test_nothing_is_computed_before_the_first_real_data_of_the_factory(db):
+    """T1.1 : à l'arrivée des PREMIÈRES lectures, l'heure qui précède la première lecture (recalculée car sa borne de fin est la lecture) ne reçoit
+    ni valeur d'une estimation sans entrée (débit fixe), ni bascule. Les dates sont les plus anciennes de la base : rien de réel n'existe avant."""
+    flow = "compresseur>formeuse:air"
+    add_sensor(db, flow, "cpt_premier", priority=1, stale=1)
+    db.execute("""INSERT INTO flow_source (code, flow_id, kind, method, params, priority, status, origin)
+                  SELECT 'est_premier', flow_id, 'estimate', 'fixed_rate', '{"quantity_per_hour": 4}'::jsonb, 2, 'active', 'app' FROM flow WHERE code = %s""",
+               (flow,))
+    first = at(10, 5, month=1)
+    assert sql("SELECT count(*) AS n FROM measurement WHERE ts <= %s", (first,))[0]["n"] == 0
+    send(db, [("cpt_premier", first + dt.timedelta(hours=i), 100.0 + 10 * i) for i in range(0, 4)] + [("cpt_premier", at(10, 12, month=1), 200.0)],
+         at(10, 14, month=1))
+    ref = reference(flow)
+    assert first - HOUR not in ref                                                      # l'heure d'avant la première lecture : rien (ni 4, ni 0)
+    assert [ref[first + dt.timedelta(hours=i)]["source"] for i in range(3)] == ["cpt_premier"] * 3
+    assert ref[at(10, 9, month=1)]["source"] == "est_premier"                           # APRÈS la première donnée, l'estimation relaie comme avant
+    starts = [e["started_at"].astimezone(UTC) for e in sql(
+        "SELECT e.started_at FROM flow_source_event e JOIN flow f USING (flow_id) WHERE f.code = %s AND e.kind = 'fallback'", (flow,))]
+    assert starts and min(starts) >= first                                              # aucune bascule d'une heure avant les lectures
+
+
+@needs_db
+def test_a_value_from_real_readings_never_becomes_simulated_when_the_sensor_is_set_back_to_simulated(db):
+    """T1.3 : recharger un fichier où le capteur redevient `protocol: simulated` (puis la passe d'évaluation) ne réétiquette pas en « simulated »
+    les valeurs de référence tirées de lectures réelles."""
+    from flowmon import sources
+    flow = "citerne_mazout>chaudiere:mazout"
+    sid = add_sensor(db, flow, "cpt_reel")
+    send(db, [("cpt_reel", at(12, h), 10.0 * h) for h in range(6, 10)], NOW)
+    assert {r["origin"] for r in reference(flow).values()} == {"sensor"}
+    db.execute("UPDATE sensor SET protocol = 'simulated', status = 'simulated' WHERE sensor_id = %s", (sid,))
+    with db.transaction():
+        sources.refresh_all(db, at(12, 0), at(13, 0), now=NOW, flow_codes=[flow])
+    ref = reference(flow)
+    assert {ts: (r["origin"], r["source"]) for ts, r in ref.items()} == {at(12, h): ("sensor", "cpt_reel") for h in range(6, 9)}
+    db.execute("UPDATE sensor SET protocol = 'modbus', status = 'installed' WHERE sensor_id = %s", (sid,))
+
+
+@needs_db
+def test_a_planned_or_faulty_flow_sensor_is_not_ingestable_like_a_planned_level_sensor(db):
+    """T1.4 : un capteur de flux prévu ou en défaut refuse les lectures (`not_ingestable`), comme un capteur de niveau prévu."""
+    for code, status in (("cpt_prevu", "planned"), ("cpt_panne", "faulty")):
+        sid = add_sensor(db, "tableau_elec>compresseur:elec", code, priority=5)
+        db.execute("UPDATE sensor SET status = %s WHERE sensor_id = %s", (status, sid))
+        db.execute("UPDATE flow_source SET status = %s WHERE sensor_id = %s", (status, sid))
+    out = send(db, [("cpt_prevu", at(19, 6), 1.0), ("cpt_panne", at(19, 6), 1.0)], NOW)
+    assert out["accepted"] == 0
+    assert [(r["sensor"], r["reason"]) for r in out["rejected"]] == [("cpt_prevu", "not_ingestable"), ("cpt_panne", "not_ingestable")]
+    assert sql("SELECT count(*) AS n FROM sensor_reading r JOIN sensor s USING (sensor_id) WHERE s.code IN ('cpt_prevu', 'cpt_panne')")[0]["n"] == 0

@@ -25,6 +25,8 @@ export interface Gap extends Relay {
   output: number
   /** Écart signé par barre de l'axe (Input - Output). */
   perBucket: number[]
+  /** Écart signé de chaque heure calculée : sert à chiffrer en euros et à comparer tout le monde sur les mêmes heures. */
+  byHour: Map<number, number>
   /** Heures avec des mesures mais sans écart calculable (un Input manque). */
   skippedHours: number
   /** Origines d'un Input sans aucune mesure sur la période : il n'est pas compté, l'écart est donc un minimum. */
@@ -93,7 +95,7 @@ export function computeGap(flows: SeriesFlow[], relay: Relay, axis: Axis): Gap |
   for (const s of [...inputs, ...outputs]) for (const t of s.values.keys()) hours.add(t)
 
   const gap: Gap = {
-    ...relay, input: 0, output: 0, perBucket: new Array<number>(axis.times.length).fill(0), skippedHours: 0,
+    ...relay, input: 0, output: 0, perBucket: new Array<number>(axis.times.length).fill(0), byHour: new Map(), skippedHours: 0,
     silentFrom: inputs.filter((i) => i.values.size === 0).map((i) => i.flow.from_entity),
   }
   let computed = 0
@@ -104,9 +106,18 @@ export function computeGap(flows: SeriesFlow[], relay: Relay, axis: Axis): Gap |
     gap.input += entered
     gap.output += left
     gap.perBucket[axis.slot.get(t)!] += entered - left
+    gap.byHour.set(t, entered - left)
     computed += 1
   }
   return computed > 0 ? gap : null
+}
+
+/**
+ * Un écart n'a pas de sens quand une arrivée n'est jamais mesurée ET que les sorties dépassent ce qui reste : l'essentiel de l'apport
+ * manque (compteur du réseau en panne, seul le solaire mesuré). Une arrivée muette avec un écart positif reste un minimum valable.
+ */
+export function isUsable(gap: Gap): boolean {
+  return gap.silentFrom.length === 0 || gap.input - gap.output >= 0
 }
 
 export interface Unattributed {

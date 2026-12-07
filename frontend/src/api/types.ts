@@ -134,6 +134,8 @@ export interface GraphEdge {
   estimated_share?: number
   /** Provenance de la valeur de référence : un seul type, « mixed » si plusieurs sur la période, null = flux sans source déclarée. */
   source_kind?: SourceKind | 'mixed' | null
+  /** La valeur (ou au moins une heure de la journée) a été générée par la simulation (démo) ; absent = faux. */
+  simulated?: boolean
 }
 
 export interface GraphResponse {
@@ -596,8 +598,9 @@ export type SourceKind = 'sensor' | 'estimate' | 'manual'
 export type SensorNature = 'index' | 'rate'
 export type SourceMethod = 'fixed_rate' | 'flow_ratio' | 'nominal_power' | 'hourly_profile'
 export type SourceStatus = 'planned' | 'active' | 'faulty' | 'retired'
-/** État CALCULÉ : ok = fournit des valeurs ; silent = actif mais sans valeur récente (la référence a basculé) ; les autres = son statut. */
-export type SourceState = 'ok' | 'silent' | 'planned' | 'faulty' | 'retired'
+/** État CALCULÉ : ok = fournit des valeurs ; silent = actif mais sans valeur récente ; never = actif mais n'a encore jamais fourni de valeur ;
+ * les autres = son statut. Qu'une autre source la remplace ou non : `FlowSource.relayed`. */
+export type SourceState = 'ok' | 'silent' | 'never' | 'planned' | 'faulty' | 'retired'
 
 export interface SourceStats {
   /** Heures avec une valeur de cette source dans la période. */
@@ -621,6 +624,8 @@ export interface FlowSource {
   priority: number
   status: SourceStatus
   state: SourceState
+  /** Une autre source la remplace (bascule en cours à la fin de la période) ; absent d'une ancienne API = inconnu. */
+  relayed?: boolean
   valid_from: string | null
   valid_to: string | null
   stale_after_hours: number
@@ -689,7 +694,8 @@ export interface SourceInput {
   code?: string
   kind: SourceKind
   name?: string | null
-  names?: NameMap
+  /** Traductions du nom ; l'interface envoie `null` (un seul nom, en texte simple). */
+  names?: NameMap | null
   method?: SourceMethod | null
   params?: Record<string, unknown>
   priority?: number

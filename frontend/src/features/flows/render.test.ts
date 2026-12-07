@@ -96,7 +96,8 @@ describe('liste des flux (rendu)', () => {
     expect(out).toContain('Mesurée par un capteur')
     expect(out).toContain('Estimée')
     expect(out).toContain('Aucune source')
-    expect(out).toContain('Valeur de démo')
+    expect(out).toContain('Sans capteur')                       // flux calculé sans capteur : plus « Valeur de démo » (T2)
+    expect(out).not.toContain('Valeur de démo')
   })
   it('le badge « Simulé » n’apparaît que pour une référence issue d’un capteur simulé, jamais pour « Aucune source »', () => {
     const out = list()

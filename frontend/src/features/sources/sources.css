@@ -133,9 +133,6 @@
 .src-card:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
 .src-card strong { font: 600 15px var(--font-cond, inherit); }
 .src-card span { font-size: 12.5px; }
-.src-names-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-.src-name-lang { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.src-name-lang > span { width: 20px; flex: none; font-size: 11.5px; font-weight: 600; color: var(--muted); }
 .src-radios { display: flex; flex-wrap: wrap; gap: 6px 18px; }
 .src-radios legend { flex-basis: 100%; }
 .src-radios .field-hint { flex-basis: 100%; }
@@ -173,7 +170,6 @@
 @media (max-width: 760px), (max-height: 520px) and (pointer: coarse) {
   .src-form { padding: 6px 14px 16px; gap: 14px; }
   .src-grid { grid-template-columns: minmax(0, 1fr); }
-  .src-names-grid { grid-template-columns: minmax(0, 1fr); }
   .src-hours { grid-template-columns: repeat(6, minmax(0, 1fr)); }
   .src-cards { grid-template-columns: minmax(0, 1fr); }
   .src-chart .chart { height: 210px; }

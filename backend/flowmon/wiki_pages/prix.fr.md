@@ -61,5 +61,5 @@ Les séries du fichier d'usine ne se modifient pas ici. Aucune série ne se remp
 
 ## Bon à savoir
 
-- Tous les écrans qui montrent des euros (diagramme, Coûts, Couches) utilisent ces prix : un changement se répercute immédiatement.
+- Tous les écrans qui montrent des euros (diagramme, Coûts, Consommations) utilisent ces prix : un changement se répercute immédiatement.
 - L'ancienne comparaison de « scénarios » de contrats n'existe plus : pour tester un autre prix, ajoutez-le à partir d'une date.

@@ -35,7 +35,8 @@ Dans la fiche du flux, rubrique **Valeur** : **Ajouter une source**, type **Capt
   - **un débit ou une puissance instantanés** : la valeur d'une heure est la moyenne dans le temps, par heure.
 - **Facteur** : multiplie chaque lecture pour obtenir l'unité de la ressource (1 : rien ne change).
 - **Valeur de rebouclage** (index seulement, facultative) : la valeur à laquelle le compteur repart de zéro.
-- **Écart maximal entre deux lectures** (15 minutes par défaut).
+- **Écart maximal entre deux lectures** : 15 minutes par défaut. Il ne se règle pas dans la fiche : seulement dans le fichier de l'usine (`max_gap_minutes`) ou par l'API.
+- **État du matériel** : seul un capteur **installé** reçoit des lectures. Un capteur **prévu**, **en défaut** ou **retiré** les refuse (voir l'étape 4).
 
 ## Étape 2 : créer le jeton
 
@@ -82,13 +83,14 @@ Content-Type: application/json
 
 - `ts` : l'instant de la lecture, **avec son fuseau** (ISO 8601). `value` : la valeur lue, telle que le capteur la donne (le facteur s'applique ensuite).
 - Au plus **5 000 lectures par envoi**, et **60 envois par minute et par jeton**.
-- La réponse dit combien de lectures sont **acceptées**, **déjà connues** (même instant, même valeur : sans effet), **corrigées** (même instant, autre valeur) et **refusées**, chaque refus avec sa raison : capteur inconnu, instant invalide, dans le futur ou de plus de 400 jours, valeur invalide (non numérique, ou négative pour un index). Une lecture refusée n'empêche pas les autres.
+- La réponse dit combien de lectures sont **acceptées**, **déjà connues** (même instant, même valeur : sans effet), **corrigées** (même instant, autre valeur) et **refusées**, chaque refus avec sa raison : capteur inconnu, capteur qui ne reçoit pas de lectures (`not_ingestable` : simulé, prévu, en défaut, retiré, ou sans source en service ; pour un capteur de niveau : simulé, prévu, retiré, ou stock retiré, un capteur de niveau en défaut restant accepté), instant invalide, dans le futur ou de plus de 400 jours, valeur invalide (non numérique, ou négative pour un index). Une lecture refusée n'empêche pas les autres.
 - Envoyer deux fois le même lot est sans danger.
 - Jeton absent, inconnu ou révoqué : erreur 401, sans autre détail.
 
 ## Quand une heure a-t-elle une valeur ?
 
 - Seules les heures **terminées** sont calculées. Les heures sont comptées en heure universelle (UTC), alignées sur l'heure pleine.
+- Rien n'est calculé **avant la première donnée réelle de l'usine** : les premières lectures ne font apparaître ni estimation ni bascule sur l'heure qui les précède.
 - **Index** : il faut une lecture proche du début de l'heure **et** une proche de la fin (dans l'écart maximal). Sinon, l'heure n'a **pas de valeur**.
 - **Débit** : il faut des lectures assez rapprochées pour couvrir toute l'heure. Sinon, pas de valeur.
 - Un index qui **baisse** sans rebouclage connu (compteur remis à zéro) : l'heure concernée n'a pas de valeur. Avec une valeur de rebouclage, la baisse est comprise comme un tour complet du compteur.

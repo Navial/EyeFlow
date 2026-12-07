@@ -118,6 +118,32 @@ def test_update_resource_and_zone(setup):
     assert z["parent_code"] == "production"
 
 
+def test_a_single_name_replaces_translations_and_must_be_unique(setup):
+    """Un seul nom (texte simple) depuis l'interface : il remplace les traductions de l'élément modifié, pas celles des autres ;
+    un nom déjà porté par un autre élément du même type (sans casse ni espaces, toutes langues) : 409 `name_taken`, rien n'est écrit."""
+    client, path = setup
+    entity = lambda code: next(x for x in yaml.safe_load(path.read_text(encoding="utf-8"))["entities"] if x["code"] == code)
+    before = path.read_text(encoding="utf-8")
+    compressor = entity("compresseur")["name"]
+    assert isinstance(compressor, dict) and compressor["fr"] == "Compresseur"
+    for name in ("Compresseur", "  compresseur  ", "COMPRESSORE"):
+        err = call(client, "PATCH", "/entities/chaudiere", {"name": name, "zone": "utilites"}, 409)
+        assert err["code"] == "name_taken" and "compresseur" in err["detail"]
+    err = call(client, "POST", "/entities", {"code": "chaudiere_bis", "name": "boiler", "zone": "utilites"}, 409)
+    assert err["code"] == "name_taken"
+    assert call(client, "POST", "/zones", {"code": "z_dup", "name": "utilities"}, 409)["code"] == "name_taken"
+    assert path.read_text(encoding="utf-8") == before                                          # refus : fichier intact
+
+    call(client, "PATCH", "/entities/chaudiere", {"name": "Chaudière vapeur", "zone": "utilites"})
+    assert entity("chaudiere")["name"] == "Chaudière vapeur"                                   # texte simple écrit
+    assert entity("compresseur")["name"] == compressor                                         # élément non modifié : traductions intactes
+    node = call(client, "GET", "/entities/chaudiere")
+    assert node["name"] == "Chaudière vapeur" and node["names"] is None                         # en base : texte simple, plus de traductions
+    assert call(client, "GET", "/entities/compresseur")["names"]["it"] == "Compressore"
+    call(client, "PATCH", "/entities/chaudiere", {"name": "CHAUDIÈRE VAPEUR", "zone": "utilites"})   # sa propre forme, autre casse : permis
+    call(client, "POST", "/zones", {"code": "z_boiler", "name": "Boiler", "parent": "usine"}, 201)  # unicité par type : une zone peut s'appeler comme une machine
+
+
 def test_changing_the_usage_of_an_existing_line_and_a_zone_boundary(setup):
     client, path = setup
     model = call(client, "GET", "/config/editable")

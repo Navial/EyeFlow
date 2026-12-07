@@ -34,7 +34,7 @@ Les sources d'un flux ont une **priorité** (1 = utilisée en premier). Pour cha
 
 - Un capteur (ou un relevé manuel) a un **délai avant bascule** (3 heures par défaut) : on laisse à la valeur le temps d'arriver avant de passer à la source suivante.
 - Une **estimation** n'attend jamais : elle est calculée tout de suite.
-- Une source **Prévue** (pas encore installée), **En défaut** ou **Retirée** ne fournit jamais de valeur.
+- Une source **Prévue** (pas encore installée), **En défaut** ou **Retirée** ne fournit jamais de valeur ; un capteur de flux dans l'un de ces états refuse aussi les lectures envoyées.
 - Dans la démonstration, les capteurs sont **simulés** : leurs valeurs sont générées, d'où le badge **Simulé** dans la liste des flux. Un flux mesuré sans aucune source n'a pas de valeur.
 - Les valeurs de toutes les sources sont conservées : on peut les comparer, même quand ce n'est pas elles qui font référence.
 
@@ -82,8 +82,8 @@ Dans la fiche d'un flux, étape **Valeur** (ou section **Sources** du panneau de
 - **Ajouter une source** : type, méthode, priorité, dates de validité (facultatives), délai avant bascule ;
 - **Monter / Descendre** pour changer la priorité ;
 - **Saisir un relevé** pour une source manuelle (date, heure, index) ;
-- **Retirer** une source : elle cesse de fournir des valeurs. L'historique est recalculé **sans elle** ; pour clore une source en conservant ce qu'elle a fourni, mettez plutôt une date de fin de validité.
+- **Retirer** une source : elle cesse de fournir des valeurs. L'historique est recalculé **sans elle** ; pour clore une source en conservant ce qu'elle a fourni, mettez plutôt une date de fin de validité. Si c'était la source qui remplaçait un capteur muet, la bascule passe à la source suivante ; s'il n'y en a plus, la bascule se ferme (le capteur muet sans relais est signalé par l'alerte « Données absentes »).
 
-Chaque source affiche son état (**OK**, **Silencieux**, **Prévu**, **En défaut**, **Retiré**), sa dernière valeur, son **écart moyen à la référence** et la part des heures où elle a servi de référence. Un graphique compare les courbes de toutes les sources sur la période.
+Chaque source affiche son état (**OK**, **Silencieux** : plus de valeur récente, **Jamais reçu** : en service mais encore aucune valeur, **Prévu**, **En défaut**, **Retiré**), avec, au survol, si une autre source prend le relais ou non, sa dernière valeur, son **écart moyen à la référence** et la part des heures où elle a servi de référence. Un graphique compare les courbes de toutes les sources sur la période.
 
 > **Côté fichier.** Les sources se déclarent aussi dans le fichier de l'usine (clé `sources:` d'un flux). Détails et contrat : `NOTES_H.md`. Une source créée ou modifiée dans l'application n'est plus écrasée par le fichier.

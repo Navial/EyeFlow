@@ -3,7 +3,7 @@ import type { SeriesFlow } from '../../api/types'
 import { HOUR, startOfLocalDay, toApiTime } from '../../lib/time'
 import { MAX_PERIOD_DAYS, buildAxis, isDrawableRange, measuredCoverage, priceCoverage, rebucket } from './buckets'
 import { buildLayers, shownFlows, type EntityInfo } from './buildLayers'
-import { computeGap, externalEntities, findRelays, mergeGaps } from './unattributed'
+import { computeGap, externalEntities, findRelays, isUsable, mergeGaps } from './unattributed'
 
 const tz = 'Europe/Brussels'
 const day = (date: string, hour: number) => toApiTime(startOfLocalDay(date, tz) + hour * HOUR)
@@ -132,6 +132,11 @@ describe('non attribué', () => {
     expect(gap.silentFrom).toEqual(['solaire'])
     expect(gap.input).toBe(100)
   })
+  it('arrivée principale muette et sorties au-dessus du reste : écart inutilisable ; sinon c’est un minimum valable', () => {
+    const solar = flow('solaire', 'tableau', [5], 'transit')
+    expect(isUsable(computeGap([grid([]), solar, flow('tableau', 'm1', [40])], relay, axis)!)).toBe(false)
+    expect(isUsable(computeGap([grid([100]), flow('solaire', 'tableau', [], 'transit'), flow('tableau', 'm1', [40])], relay, axis)!)).toBe(true)
+  })
   it('sans aucune entrée mesurée il n’y a pas d’écart', () => {
     expect(computeGap([grid([]), flow('tableau', 'm1', [40])], relay, axis)).toBeNull()
   })
@@ -150,9 +155,9 @@ describe('non attribué', () => {
     expect(m.totals.cons).toBe(100)
     expect(m.layers[1]).toMatchObject({ unattributed: true, values: [60] })
   })
-  it('en bilan : sous l’axe ; absente en production et en euros', () => {
+  it('en bilan : sous l’axe ; absente en production ; présente en euros (montant estimé)', () => {
     expect(buildLayers(bucketed, { ...opts, mode: 'balance' }).layers.find((l) => l.unattributed)!.values).toEqual([-60])
     expect(buildLayers(bucketed, { ...opts, mode: 'production' }).layers.some((l) => l.unattributed)).toBe(false)
-    expect(buildLayers(bucketed, { ...opts, mode: 'consumption', money: true }).layers.some((l) => l.unattributed)).toBe(false)
+    expect(buildLayers(bucketed, { ...opts, mode: 'consumption', money: true }).layers.some((l) => l.unattributed)).toBe(true)
   })
 })

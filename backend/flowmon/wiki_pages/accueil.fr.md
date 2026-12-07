@@ -13,7 +13,7 @@ order: 10
 | Je veux… | Page |
 |---|---|
 | Voir où passe chaque flux, à l'heure près | [Usine](wiki:usine) |
-| Comprendre un équipement ou une ressource en détail | [Couches](wiki:couches) |
+| Comprendre un équipement ou une ressource en détail | [Consommations](wiki:couches) |
 | Connaître la facture et le coût de chaque équipement | [Coûts](wiki:couts) |
 | Savoir d'où vient la valeur d'un flux, configurer ses capteurs et estimations | [Flux](wiki:flux), [Origine de la valeur](wiki:sources) |
 | Être prévenu d'une anomalie (donnée absente, consommation hors ouverture, stock bas) | [Alertes](wiki:alertes) |

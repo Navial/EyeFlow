@@ -208,9 +208,10 @@ export function DetailPanel({ site, graph, selection, structure, edges, onClose,
     const edgePrice = e.count === 1 ? graph.edges.find((x) => x.code === e.codes[0]) : undefined
     const edgeInfo = edgePrice
     const earned = e.cost !== null && e.cost < -MONEY_EPS
-    // Libellé de la mesure : Mesurée / Estimée / Mixte / Relevé manuel / Valeur de démo (non mesurée), d'après la source de référence puis le mode.
+    // Libellé de la mesure : Mesurée / Estimée / Mixte / Relevé manuel / Sans capteur (« Valeur de démo » si la valeur est simulée), d'après la source de
+    // référence puis le mode.
     // Sans part estimée ni source déclarée (flux d'avant les sources, ou ancien serveur) : le texte simple, comme avant ; sinon une pastille (« ≈ » si estimée).
-    const provInput = { mode: e.mode, sourceKind: e.sourceKind, share: e.estimatedShare }
+    const provInput = { mode: e.mode, sourceKind: e.sourceKind, share: e.estimatedShare, simulated: e.simulated }
     const provenanceCell = !hasProvenanceDetail(provInput)
       ? t(provenanceLabelKey(provInput))
       : <><ProvenanceBadge {...provInput} />{isMixed(e.estimatedShare) && <> <ShareNote share={e.estimatedShare} /></>}</>

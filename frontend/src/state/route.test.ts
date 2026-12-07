@@ -4,7 +4,12 @@ import { legacyRedirect, parseRoute, routeHref } from './route'
 describe('routage par ancre', () => {
   it('les écrans existants ne changent pas', () => {
     expect(parseRoute('#/usine').name).toBe('usine')
-    expect(parseRoute('#/couches').name).toBe('couches')
+    expect(parseRoute('#/consommations').name).toBe('consommations')
+    expect(parseRoute('#/consommations?resource=elec').params.get('resource')).toBe('elec')
+    // ancienne adresse de l'écran « Couches » : mêmes paramètres
+    expect(legacyRedirect('#/couches')).toBe('#/consommations')
+    expect(legacyRedirect('#/couches?entity=chaudiere')).toBe('#/consommations?entity=chaudiere')
+    expect(parseRoute('#/couches?resource=elec').name).toBe('consommations')
     expect(parseRoute('#/couches?resource=elec').params.get('resource')).toBe('elec')
   })
   it('#/couts est reconnu', () => {

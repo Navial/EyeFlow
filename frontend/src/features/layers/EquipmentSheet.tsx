@@ -21,7 +21,7 @@ import { pickGranularity } from './Overview'
 import { KpiCards, type Kpi } from './OverviewParts'
 import { CATEGORICAL, OTHERS_COLOR } from './palette'
 import { PeriodNote } from './PeriodNote'
-import { conversionRatio, sideOf, type Group } from './sheet'
+import { conversionRatio, sideOf, type Group, type Line } from './sheet'
 import { computeGap, findRelays, type Gap } from './unattributed'
 
 const TIME_TITLE: Record<Granularity, TKey> = { hour: 'cons.time.hour', day: 'cons.time.day', week: 'cons.time.week', month: 'cons.time.month' }
@@ -38,9 +38,7 @@ interface Props {
   onDetail: (detail: 'day' | 'hour') => void
 }
 
-/** Un côté de la fiche. Les barres ne se comparent qu'entre les flux d'une MÊME ressource. */
-function Side({ title, groups, costs, pending, periodHours, currency, resources, nameOf, showClosed }: {
-  title: string
+interface SideProps {
   groups: Group[]
   /** Montants par flux ; null : la personne n'a pas le droit de les voir. */
   costs: Map<string, EntityFlowRow> | null
@@ -50,27 +48,98 @@ function Side({ title, groups, costs, pending, periodHours, currency, resources,
   currency: string
   resources: Map<string, Resource>
   nameOf: (entity: string) => string
-  showClosed: boolean
-}) {
+}
+
+function Neighbour({ line, nameOf }: { line: Line; nameOf: (entity: string) => string }) {
   const t = useT()
-  const cost = (flow: string, resource: string, measured: boolean) => {
-    if (costs === null || !measured) return null
-    if (resources.get(resource)?.valuation !== 'tariff') return <span className="muted">{t('fiche.noTariff')}</span>
-    if (pending !== null) return <span className="muted">{pending}</span>
-    const row = costs.get(flow)
-    if (!row || row.cost === null) return <span className="muted">{t('cons.noPrice')}</span>
-    const missing = row.uncosted_hours ?? 0
-    return (
-      <>
-        <b>{fmtMoney(row.cost, currency)}</b>
-        {row.cost < 0 && <small>{t('fiche.revenue')}</small>}
-        {missing > 0 && <small className="is-warn">{t('fiche.priceHours', { n: row.hours - missing, total: row.hours })}</small>}
-      </>
-    )
-  }
+  return (
+    <span className="side-name">
+      <a href={routeHref('consommations', { entity: line.neighbour })}>{nameOf(line.neighbour)}</a>
+      {line.isLoss && <small className="loss-tag">{t('io.loss')}</small>}
+    </span>
+  )
+}
+
+/** Quantité d'un flux ; sous la valeur, seulement ce qui la limite (estimée, mesurée en partie). */
+function Quantity({ line, unit, periodHours }: { line: Line; unit: string; periodHours: number }) {
+  const t = useT()
+  if (line.total === null) return <span className="side-qty muted">{t('cons.noValue')}</span>
+  return (
+    <span className="side-qty">
+      <b><Prov share={line.estimated}>{fmtQty(line.total, unit)}</Prov></b>
+      {isMixed(line.estimated) && <ShareNote share={line.estimated} block />}
+      {line.hours < periodHours && <small className="is-warn">{t('fiche.measuredHours', { n: line.hours, total: periodHours })}</small>}
+    </span>
+  )
+}
+
+function Cost({ line, resource, costs, pending, currency }: { line: Line; resource: Resource | undefined } & Pick<SideProps, 'costs' | 'pending' | 'currency'>) {
+  const t = useT()
+  if (costs === null) return null
+  const text = (value: string) => <span className="side-cost muted">{value}</span>
+  if (line.total === null) return text('')
+  if (resource?.valuation !== 'tariff') return text(t('fiche.noTariff'))
+  if (pending !== null) return text(pending)
+  const row = costs.get(line.flow)
+  if (!row || row.cost === null) return text(t('cons.noPrice'))
+  const missing = row.uncosted_hours ?? 0
+  return (
+    <span className="side-cost">
+      {fmtMoney(row.cost, currency)}
+      {row.cost < 0 && <small>{t('fiche.revenue')}</small>}
+      {missing > 0 && <small className="is-warn">{t('fiche.priceHours', { n: row.hours - missing, total: row.hours })}</small>}
+    </span>
+  )
+}
+
+/** Input : une ligne par ressource et par origine, en colonnes alignées. */
+function Inputs({ groups, costs, pending, periodHours, currency, resources, nameOf }: SideProps) {
+  const t = useT()
+  const row = `in-row${costs === null ? ' no-cost' : ''}`
   return (
     <section className="chart-card side-card">
-      <div className="card-head"><h2>{title}</h2></div>
+      <div className="card-head"><h2>{t('fiche.in.title')}</h2></div>
+      {groups.length === 0 ? <p className="muted">{t('fiche.noFlow')}</p> : (
+        <>
+          <div className={`${row} in-columns`} aria-hidden="true">
+            <span>{t('fiche.col.from')}</span><span className="side-qty">{t('fiche.col.quantity')}</span>
+            {costs !== null && <span className="side-cost">{t('fiche.col.cost')}</span>}
+          </div>
+          <ul>
+            {groups.flatMap((g) => [
+              ...g.lines.map((l) => (
+                <li key={l.flow} className={row}>
+                  <span><b>{resources.get(g.resource)?.name ?? g.resource}</b><br /><Neighbour line={l} nameOf={nameOf} /></span>
+                  <Quantity line={l} unit={g.unit} periodHours={periodHours} />
+                  <Cost line={l} resource={resources.get(g.resource)} costs={costs} pending={pending} currency={currency} />
+                </li>
+              )),
+              ...(g.lines.length > 1
+                ? [(
+                    <li key={`total:${g.resource}`} className={`${row} in-total`}>
+                      <b>{t('fiche.total', { name: resources.get(g.resource)?.name ?? g.resource })}</b>
+                      <span className="side-qty"><b>{g.total === null ? '—' : <Prov share={g.estimated}>{fmtQty(g.total, g.unit)}</Prov>}</b></span>
+                    </li>
+                  )]
+                : []),
+            ])}
+          </ul>
+        </>
+      )}
+    </section>
+  )
+}
+
+/** Output : par ressource, son total puis les destinations en barres, comparées seulement entre elles. */
+function Outputs({ groups, costs, pending, periodHours, currency, resources, nameOf, noLoss }: SideProps & {
+  /** Aucune perte déclarée dans la configuration : jugé sur tous les flux, pas sur les lignes affichées (filtres). */
+  noLoss: boolean
+}) {
+  const t = useT()
+  const priced = costs !== null && groups.some((g) => resources.get(g.resource)?.valuation === 'tariff')
+  return (
+    <section className="chart-card side-card">
+      <div className="card-head"><h2>{t('fiche.out.title')}</h2></div>
       {groups.length === 0 && <p className="muted">{t('fiche.noFlow')}</p>}
       {groups.map((g) => {
         const r = resources.get(g.resource)
@@ -83,28 +152,21 @@ function Side({ title, groups, costs, pending, periodHours, currency, resources,
             </div>
             <ul>
               {g.lines.map((l) => (
-                <li key={l.flow}>
-                  <span className="side-name">
-                    <a href={routeHref('couches', { entity: l.neighbour })}>{nameOf(l.neighbour)}</a>
-                    {l.isLoss && <small className="loss-tag">{t('io.loss')}</small>}
-                  </span>
+                <li key={l.flow} className={`out-row${priced ? ' has-cost' : ''}`}>
+                  <Neighbour line={l} nameOf={nameOf} />
                   <span className="side-track" aria-hidden="true">
                     <i style={{ width: `${max > 0 && l.total !== null ? Math.max(0, l.total / max) * 100 : 0}%`, background: r?.color }} />
                   </span>
-                  <span className="side-qty">
-                    {l.total === null ? <span className="muted">{t('cons.noValue')}</span> : <Prov share={l.estimated}>{fmtQty(l.total, g.unit)}</Prov>}
-                    {l.total !== null && isMixed(l.estimated) && <ShareNote share={l.estimated} block />}
-                    {l.total !== null && l.hours < periodHours && <small className="is-warn">{t('fiche.measuredHours', { n: l.hours, total: periodHours })}</small>}
-                    {l.total !== null && g.total !== null && g.total > 0 && g.lines.length > 1 && <small>{fmtPercent(l.total / g.total)}</small>}
-                    {showClosed && !l.toStock && l.total !== null && l.total > 0 && <small>{t('cons.closedPart', { q: fmtQty(l.closed, g.unit), pct: fmtPercent(l.closed / l.total) })}</small>}
-                  </span>
-                  {costs !== null && <span className="side-cost">{cost(l.flow, g.resource, l.total !== null)}</span>}
+                  <Quantity line={l} unit={g.unit} periodHours={periodHours} />
+                  <span className="side-share muted">{l.total !== null && g.total !== null && g.total > 0 ? fmtPercent(l.total / g.total) : ''}</span>
+                  {priced && <Cost line={l} resource={r} costs={costs} pending={pending} currency={currency} />}
                 </li>
               ))}
             </ul>
           </div>
         )
       })}
+      {groups.length > 0 && <p className="muted gap-help">{t('fiche.bars')}{noLoss && ` ${t('fiche.noLoss')}`}</p>}
     </section>
   )
 }
@@ -274,8 +336,8 @@ export function EquipmentSheet({ site, entity, period, info, resources, costsAll
           {isStock && <p className="muted">{t('fiche.stock')}</p>}
 
           <div className="sheet-sides">
-            <Side title={t('io.input')} groups={inputs} costs={costs} pending={pending} periodHours={axis.slot.size} currency={site.currency} resources={byCode} nameOf={nameOf} showClosed={schedule !== null} />
-            <Side title={t('io.output')} groups={outputs} costs={costs} pending={pending} periodHours={axis.slot.size} currency={site.currency} resources={byCode} nameOf={nameOf} showClosed={schedule !== null} />
+            <Inputs groups={inputs} costs={costs} pending={pending} periodHours={axis.slot.size} currency={site.currency} resources={byCode} nameOf={nameOf} />
+            <Outputs groups={outputs} costs={costs} pending={pending} periodHours={axis.slot.size} currency={site.currency} resources={byCode} nameOf={nameOf} noLoss={!flows.some((f) => f.from_entity === entity && f.is_loss)} />
           </div>
 
           {current !== null && (

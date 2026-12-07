@@ -385,3 +385,64 @@ def test_migration_018_and_schema_section_11_are_identical():
     schema = (ROOT / "db" / "schema.sql").read_text(encoding="utf-8")
     assert migration.split("\n\n", 1)[1].strip() in schema
     assert "\r" not in migration and "ADD COLUMN IF NOT EXISTS description" in migration
+
+
+# ----------------------------------------------------------------------------- un seul nom, unique par type d'élément
+def item_of(text: str, section: str, code: str) -> dict:
+    return next(x for x in yaml.safe_load(text)[section] if x.get("code") == code)
+
+
+def test_a_plain_name_replaces_the_translations_and_other_items_keep_theirs():
+    out = ce.upsert_entity(DEMO, "chaudiere", {"name": "Chaudière vapeur"}, None, False)
+    assert item_of(out, "entities", "chaudiere")["name"] == "Chaudière vapeur"
+    assert changed_lines(DEMO, out)[0].startswith("-  - { code: chaudiere,") and len(changed_lines(DEMO, out)) == 2
+    assert item_of(out, "entities", "compresseur")["name"] == {"en": "Compressor", "fr": "Compresseur", "it": "Compressore"}
+    parse_config(out.encode())
+
+
+@pytest.mark.parametrize("name", ["Compresseur", "  compresseur ", "COMPRESSOR", "compressore"])
+def test_a_name_taken_by_another_item_is_refused_whatever_the_case_spaces_or_language(name):
+    with pytest.raises(ce.EditError) as err:
+        ce.upsert_entity(DEMO, "chaudiere", {"name": name}, None, False)
+    assert err.value.status == 409 and err.value.code == "name_taken" and "compresseur" in str(err.value)
+    with pytest.raises(ce.EditError) as err:
+        ce.upsert_entity(DEMO, "chaudiere_2", {"name": name, "zone": "utilites"}, None, True)
+    assert err.value.code == "name_taken"
+
+
+def test_names_are_unique_per_kind_only():
+    out = ce.upsert_zone(DEMO, "chaudieres", {"name": "Chaudière", "parent": "usine"}, True)      # une zone peut porter le nom d'une machine
+    assert item_of(out, "zones", "chaudieres")["name"] == "Chaudière"
+    with pytest.raises(ce.EditError, match="déjà pris"):
+        ce.upsert_zone(DEMO, "z2", {"name": "utilités"}, True)
+    with pytest.raises(ce.EditError, match="déjà pris"):
+        ce.upsert_resource(DEMO, "elec", {"name": "heating OIL"}, False)
+
+
+def test_an_item_may_keep_one_of_its_own_names_even_an_inherited_duplicate():
+    out = ce.upsert_entity(DEMO, "chaudiere", {"name": "chaudière"}, None, False)                # sa propre traduction (autre casse) : pas un doublon
+    assert item_of(out, "entities", "chaudiere")["name"] == "chaudière"
+    dup = DEMO.replace('name: { en: "Compressor", fr: "Compresseur", it: "Compressore" }', 'name: "Chaudière"')   # doublon hérité du fichier
+    assert dup != DEMO
+    assert ce.upsert_entity(dup, "compresseur", {"name": "Chaudière", "zone": "utilites"}, None, False)   # inchangé : accepté
+    with pytest.raises(ce.EditError, match="déjà pris"):
+        ce.upsert_entity(dup, "compresseur", {"name": "Boiler"}, None, False)                  # nouveau nom pris : refusé
+
+
+def test_demo_and_test_kit_files_have_no_duplicate_names():
+    """La règle n'est imposée que par l'interface ; les deux fichiers livrés la respectent déjà (pas de doublon à tolérer)."""
+    for path in (ROOT / "config" / "usine_demo.yaml", ROOT / "tools" / "test_kit" / "usine_test.yaml"):
+        data = yaml.safe_load(path.read_text(encoding="utf-8-sig"))
+        for section in ("resources", "zones", "entities"):
+            seen: dict[str, str] = {}
+            for item in data.get(section) or []:
+                for key in ce.name_variants(item.get("name")):
+                    assert seen.setdefault(key, item["code"]) == item["code"], f"{path.name} {section} : « {key} » en double"
+
+
+def test_a_plain_flow_description_replaces_its_translations_only():
+    code = "silo_pse>formeuse:polystyrene_preexpanse"
+    out = ce.update_flow(DEMO, code, {"description": {"en": "Feeding", "fr": "Alimentation"}})
+    out2 = ce.update_flow(out, code, {"description": "Alimentation des formeuses"})
+    assert flow_of(out2, code)["description"] == "Alimentation des formeuses"
+    assert len(changed_lines(out, out2)) == 2                                                  # seule la ligne du flux change
