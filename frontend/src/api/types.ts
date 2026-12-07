@@ -223,6 +223,12 @@ export interface EntityFlowRow {
   estimated_share?: number
 }
 
+/** GET /entities/{code} (champs utilisés). `nominal_ratio` : unités de sortie par unité d'entrée, déclaré dans la configuration. */
+export interface EntityDetail {
+  code: string
+  conversions: { input_resource: string; output_resource: string; nominal_ratio: number | null; note?: string | null }[]
+}
+
 export interface EntityFlowsResponse {
   entity: { code: string; name: string; names?: NameMap }
   period: { from: string; to: string }

@@ -4,7 +4,7 @@ import { externalEntities, type EntityRef, type ZoneRef } from '../features/laye
 import { useLocalizer } from '../i18n'
 import { getJson, patchJson, postJson, putJson } from './client'
 import type { CostBillResponse, CostEntityResponse, EditableModel, Project, ProjectCreateBody, SaveResult } from './types'
-import type { BalanceResponse, BillResponse, EntityFlowsResponse, GraphResponse, Resource, SeriesResponse, SiteInfo, TreeNodeDto } from './types'
+import type { BalanceResponse, BillResponse, EntityDetail, EntityFlowsResponse, GraphResponse, Resource, SeriesResponse, SiteInfo, TreeNodeDto } from './types'
 import { toApiTime } from '../lib/time'
 
 const MINUTE = 60_000
@@ -113,6 +113,15 @@ export function useEntitySeries(p: EntitySeriesParams) {
     enabled: (p.enabled ?? true) && p.entity !== null && p.from !== '',
     placeholderData: keepPreviousData,
     staleTime: 30_000,
+  })
+}
+
+/** Fiche de configuration d'un équipement : ses rendements nominaux déclarés. */
+export function useEntityDetail(entity: string) {
+  return useQuery({
+    queryKey: ['entity', entity],
+    queryFn: ({ signal }) => getJson<EntityDetail>(`/entities/${entity}`, undefined, signal),
+    staleTime: 10 * MINUTE,
   })
 }
 

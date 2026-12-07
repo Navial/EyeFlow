@@ -1,6 +1,6 @@
 /**
- * Liste des machines proposées dans la vue « par machine » : groupées par zone, dans l'ordre de l'arbre de l'usine.
- * Tous les équipements sont proposés (il n'y a plus de type : un fournisseur ou une sortie se regarde comme le reste).
+ * Liste des équipements proposés dans la fiche : groupés par zone, dans l'ordre de l'arbre de l'usine.
+ * Tous les équipements sont proposés (il n'y a pas de type : un fournisseur ou une sortie se regarde comme le reste).
  */
 import type { TreeNodeDto } from '../../api/types'
 
@@ -25,19 +25,4 @@ export function selectableGroups(tree: TreeNodeDto): EntityGroup[] {
   }
   walk(tree, [])
   return out
-}
-
-export const allOptions = (groups: EntityGroup[]): EntityOption[] => groups.flatMap((g) => g.entities)
-
-/** Équipement proposé au départ : le premier de l'usine. */
-export function defaultEntity(groups: EntityGroup[]): string | null {
-  return allOptions(groups)[0]?.code ?? null
-}
-
-/** Entité à afficher : la demande (lien `#/couches?entity=`), sinon le dernier choix mémorisé, sinon le défaut ; toujours une entité qui existe. */
-export function resolveEntity(requested: string | null | undefined, stored: string | null, groups: EntityGroup[]): string | null {
-  const known = new Set(allOptions(groups).map((e) => e.code))
-  if (requested && known.has(requested)) return requested
-  if (stored && known.has(stored)) return stored
-  return defaultEntity(groups)
 }

@@ -9,7 +9,7 @@ import { fmtBucket } from '../../lib/time'
 import type { ResolvedTheme } from '../../state/theme'
 import type { LayerModel, Mode } from './buildLayers'
 import { CHART_INK } from './palette'
-import { hatchPattern } from './sankeyOption'
+import { hatchPattern } from './hatch'
 
 echarts.use([BarChart, LineChart, CustomChart, GridComponent, TooltipComponent, LegendComponent, DataZoomComponent, CanvasRenderer])
 
@@ -27,7 +27,7 @@ interface Props {
    * (en euros : tous les flux ont un prix) ; `expected` : attendues ; `measured` : mesurées (distingue « pas de mesures » de « pas de
    * prix »). Absent : rien à signaler.
    */
-  fill?: { present: number[]; covered: number[]; expected: number[]; measured: number[] }
+  fill?: { present: number[]; covered: number[]; expected: number[]; measured: number[]; closed?: boolean[] }
 }
 
 interface TipParam { seriesName: string; value: number; color: string }
@@ -65,7 +65,9 @@ export function LayersChart({ model, granularity, timezone, style, mode, theme, 
     const position = new Map(model.times.map((time, i) => [time, i]))
     const emptyLabel = (i: number) => t(fill!.measured[i] > 0 ? 'chart.noPrice' : 'chart.noData')
     const partialLabel = (i: number) => t('chart.partial', { n: fill!.covered[i], total: fill!.expected[i] })
-    const emptyBars = model.times.map((_, i) => i).filter(isEmpty)
+        // Barre entièrement hors des heures d'ouverture : fond grisé et mention sous la date (au pas du jour ou plus).
+    const isClosed = (i: number) => fill?.closed?.[i] === true
+    const shaded = model.times.map((_, i) => i).filter((i) => isEmpty(i) || isClosed(i))
     // « Non attribué » : hachures, pour ne jamais passer pour un équipement.
     const patterns = new Map(model.layers.filter((l) => l.unattributed).map((l) => [l.key, hatchPattern(l.color, window.devicePixelRatio || 1)]))
     const fmtTip = (raw: unknown): string => {
@@ -119,7 +121,8 @@ export function LayersChart({ model, granularity, timezone, style, mode, theme, 
           // Une barre incomplète le dit sous sa date (« 5 h/24 »).
           formatter: (time: string) => {
             const i = position.get(time)!
-            return granularity !== 'hour' && isPartial(i) ? `${labels[i]}\n${partialLabel(i)}` : labels[i]
+            if (granularity === 'hour') return labels[i]
+            return [labels[i], isPartial(i) ? partialLabel(i) : '', isClosed(i) ? t('chart.closed') : ''].filter(Boolean).join('\n')
           },
         },
         position: mode === 'balance' ? 'bottom' : 'bottom',
@@ -158,18 +161,18 @@ export function LayersChart({ model, granularity, timezone, style, mode, theme, 
             emphasis: { focus: 'series', lineStyle: { width: 2 } },
           }
         }),
-        ...(emptyBars.length > 0
+        ...(shaded.length > 0
           ? [{
               type: 'custom', silent: true, z: 0, animation: false,
-              data: emptyBars.map((i) => [i, 0]),
+              data: shaded.map((i) => [i, 0]),
               encode: { x: 0, y: 1 },
               renderItem: (params: { coordSys: unknown }, api: { value: (d: number) => number; coord: (v: number[]) => number[]; size: (v: number[]) => number[] }) => {
                 const grid = params.coordSys as { y: number; height: number }
                 const x = api.coord([api.value(0), 0])[0]
                 const width = api.size([1, 0])[0]
-                const rect = { type: 'rect', shape: { x: x - width / 2 + 0.5, y: grid.y, width: Math.max(width - 1, 1), height: grid.height }, style: { fill: k.muted, opacity: 0.13 } }
+                const rect = { type: 'rect', shape: { x: x - width / 2 + 0.5, y: grid.y, width: Math.max(width - 1, 1), height: grid.height }, style: { fill: k.muted, opacity: isClosed(api.value(0)) ? 0.24 : 0.1 } }
                 const text = { type: 'text', style: { text: emptyLabel(api.value(0)), x, y: grid.y + grid.height / 2, fill: k.muted, align: 'center', verticalAlign: 'middle', fontSize: 11 } }
-                return { type: 'group', children: width >= 56 ? [rect, text] : [rect] }
+                return { type: 'group', children: isEmpty(api.value(0)) && width >= 56 ? [rect, text] : [rect] }
               },
             }]
           : []),

@@ -3,31 +3,32 @@ title: Écran Couches
 parent: guide
 order: 20
 ---
-Quand le diagramme de l'usine ne suffit plus, **Couches** zoome sur un équipement ou sur une ressource. Deux modes, au même filtre que l'écran Usine.
+Quand le diagramme de l'usine ne suffit plus, **Couches** répond à trois questions sur une ressource : combien, qui, quand.
 
-## Par équipement
+## La vue d'ensemble
 
-Un diagramme de Sankey (flux proportionnels à la quantité) centré sur un équipement : **Input à gauche, l'équipement au centre, Output à droite**. Les pertes sont hachurées.
-
-![Un équipement et ses flux](img:couches-par-equipement.png)
-
-- Le survol donne la quantité, la part et les euros.
-- Un clic sur un voisin recentre le schéma sur lui.
-- L'épaisseur est normalisée **par ressource** : on ne compare pas l'électricité et l'eau entre elles.
-- Un tableau et un export CSV donnent les mêmes chiffres.
-- En mode **euros**, une ressource **sans prix** reste affichée, en ruban gris hachuré « Aucun prix », pour qu'on ne la croie pas gratuite : on voit les mêmes ressources qu'en quantités. Le prix se définit sur l'écran [Prix](wiki:prix).
-- Un lien direct est possible : `#/couches?entity=chaudiere`.
-
-## Par ressource
-
-Le graphe empilé d'**une ressource** sur une période (de 24 heures à 90 jours, ou deux dates libres). Le pas est choisi tout seul ; jusqu'à 100 jours, une bascule **Par jour / Par heure** se trouve au-dessus du graphique (aires par heure, barres sinon).
+Trois réglages : la **ressource** (les premières de la configuration en accès direct, les autres dans la liste), la **période** (de 24 heures à 90 jours, ou deux dates libres) et l'**unité** (quantité ou euros). L'export CSV donne les valeurs des flux, au pas affiché. En euros, un équipement mesuré mais sans prix est signalé comme tel.
 
 ![Une ressource dans le temps](img:couches-par-ressource.png)
 
-- **Consommation** (affichée au départ) : qui consomme la ressource. **Production** : qui la fournit.
-- **Bilan** : ce qui est fourni au-dessus de zéro, ce qui est consommé en dessous.
-- Les couleurs suivent le classement des consommateurs de la période : le plus gros en premier. Décocher un équipement ou passer en euros ne repeint rien.
-- Tableau des totaux et export CSV en dessous.
+- **Chiffres clés** : ce qui est entré dans l'usine (ou sorti d'un stock, ou produit sur place), ce qui est mesuré par équipement, le non attribué et ce qui est consommé **usine fermée**.
+- **Qui consomme ?** : les équipements du plus gros au plus petit. La partie claire d'une barre est consommée usine fermée. Un clic sur un nom ouvre sa fiche.
+- **D'où vient la ressource ?** : les origines (réseau, panneaux solaires, chaudière, citerne...). Une livraison dans un stock n'est pas une consommation. Les filtres d'équipements et de pertes ne changent pas ces origines.
+- **Jour par jour** (ou heure par heure, bascule jusqu'à 100 jours) : barres empilées sur toute la période, fond foncé quand l'usine est fermée.
+- « Usine fermée » suit les horaires des [paramètres de l'usine](wiki:projet) ; sans horaires déclarés, ces indications n'apparaissent pas. Une heure ouverte en partie compte comme ouverte.
+- Les couleurs suivent le classement des consommateurs de la période. Décocher un équipement ou passer en euros ne repeint rien.
+
+## La fiche d'un équipement
+
+Elle s'ouvre en cliquant sur un nom dans la vue d'ensemble, ou avec **Voir la fiche** dans le panneau de l'Usine. Un lien direct est possible : `#/couches?entity=chaudiere`. **Voir sur le plan** revient au diagramme de l'usine, centré sur l'équipement.
+
+- **Rendement** : seulement pour une conversion déclarée dans la configuration (par exemple mazout vers vapeur). C'est la sortie utile, hors pertes, divisée par l'Input, sur les seules heures où tous ces flux sont mesurés. La valeur nominale configurée est rappelée à côté.
+- **Consommé usine fermée** : pour la première ressource d'énergie que l'équipement consomme.
+- **Coût connu des Input** : au tarif de chaque heure. La fiche dit quand un prix manque.
+- **Input et Output** : une ligne par flux, avec la quantité, sa part, la part consommée usine fermée, le coût et l'équipement à l'autre bout (cliquable). Les barres ne se comparent qu'à l'intérieur d'une même ressource. Un flux sans mesure est écrit « aucune valeur », jamais 0 ; un flux mesuré en partie indique ses heures (« mesuré 20 h sur 168 »).
+- **Relais** (tableau électrique) : entrée, sorties mesurées et écart. Pour un **stock**, la différence entre Input et Output est une variation de niveau, pas un écart.
+- **Jour par jour** : une ressource à la fois, avec les mêmes conventions que la vue d'ensemble.
+- L'export CSV donne les totaux par flux sur la période.
 
 ## Ce que contient vraiment la période
 
@@ -44,5 +45,5 @@ La couche hachurée **Non attribué** est ce qui entre dans un **relais** (un é
 - L'écart se calcule **heure par heure**. Une heure où un des Input n'a pas de mesure n'est pas calculée, et le bandeau le dit.
 - Si les sorties mesurées dépassent l'entrée, la barre affiche 0 et le bandeau le signale.
 - En euros, la couche n'existe pas (un écart n'a pas de tarif) : le bandeau rappelle la quantité qui manque aux montants.
-- La fiche du relais (mode **Par équipement**) donne le même écart en toutes lettres. L'export CSV ne contient que les valeurs des flux.
+- La fiche du relais donne le même écart en toutes lettres. L'export CSV ne contient que les valeurs des flux.
 

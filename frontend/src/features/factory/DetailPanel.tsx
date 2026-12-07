@@ -156,7 +156,7 @@ function Balance({ site, entity, graph, nameOf, fmt }: { site: SiteInfo; entity:
   )
 }
 
-/** Où mène « historique en couches » : la vue par machine pour une machine, sinon la vue par ressource. */
+/** Où mène le bouton du panneau : la fiche pour un équipement, sinon la vue d'ensemble de la ressource. */
 export type LayersTarget = { resource: string } | { entity: string }
 
 export function DetailPanel({ site, graph, selection, structure, edges, onClose, onOpenLayers, onToggleGroup }: Props) {
@@ -329,7 +329,7 @@ export function DetailPanel({ site, graph, selection, structure, edges, onClose,
         {body}
         {(openEntity || openResource) && (
           <button className="btn btn-primary" onClick={() => onOpenLayers(openEntity ? { entity: openEntity } : { resource: openResource! })}>
-            {t('panel.openLayers')}
+            {t(openEntity ? 'panel.openSheet' : 'panel.openLayers')}
           </button>
         )}
       </div>

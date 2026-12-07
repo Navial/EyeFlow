@@ -18,13 +18,7 @@ export interface Stored {
   direction: Direction | null
   /** Montrer en euros les ressources valorisées (électricité) au lieu des quantités. */
   euro: boolean
-  /** Écran Couches : empilement par ressource (défaut) ou diagramme de Sankey d'une machine. */
-  layersView: LayersViewMode
-  /** Dernière machine choisie dans la vue « par machine » ; null = la première machine de l'usine. */
-  layersEntity: string | null
 }
-
-export type LayersViewMode = 'resource' | 'machine'
 
 export const KEY = 'flowmon.filters.v2'
 /** Ancienne clé : `schematic` y valait false par défaut, donc impossible de savoir si c'était un choix. */
@@ -32,7 +26,6 @@ export const LEGACY_KEY = 'flowmon.filters.v1'
 
 export const DEFAULTS: Stored = {
   hiddenEntities: [], hiddenResources: [], showLosses: true, animate: true, schematic: null, direction: null, euro: false,
-  layersView: 'resource', layersEntity: null,
 }
 
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
@@ -47,8 +40,6 @@ function sanitize(o: Record<string, unknown>): Stored {
     schematic: typeof o.schematic === 'boolean' ? o.schematic : null,
     direction: o.direction === 'RIGHT' || o.direction === 'DOWN' ? o.direction : null,
     euro: bool(o.euro, DEFAULTS.euro),
-    layersView: o.layersView === 'machine' ? 'machine' : 'resource',
-    layersEntity: typeof o.layersEntity === 'string' && o.layersEntity !== '' ? o.layersEntity : null,
   }
 }
 
@@ -70,7 +61,7 @@ export function parseStored(current: string | null, legacy: string | null): Stor
   const now = parseObject(current)
   if (now) return sanitize(now)
   const old = parseObject(legacy)
-  if (old) return sanitize({ ...old, schematic: old.schematic === true ? true : null, direction: null, layersView: undefined, layersEntity: undefined })
+  if (old) return sanitize({ ...old, schematic: old.schematic === true ? true : null, direction: null })
   return DEFAULTS
 }
 

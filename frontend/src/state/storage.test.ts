@@ -65,32 +65,11 @@ describe('affichage selon l’appareil', () => {
   })
 })
 
-describe('vue Couches mémorisée', () => {
-  it('par défaut : vue par ressource, aucune machine choisie', () => {
-    expect(DEFAULTS.layersView).toBe('resource')
-    expect(DEFAULTS.layersEntity).toBeNull()
-    expect(parseStored(null, null).layersView).toBe('resource')
-  })
-  it('relit la vue par machine et la machine choisie ; une valeur invalide revient au défaut', () => {
-    const s = parseStored(JSON.stringify({ layersView: 'machine', layersEntity: 'chaudiere' }), null)
-    expect(s.layersView).toBe('machine')
-    expect(s.layersEntity).toBe('chaudiere')
-    const bad = parseStored(JSON.stringify({ layersView: 'sankey', layersEntity: 42 }), null)
-    expect(bad.layersView).toBe('resource')
-    expect(bad.layersEntity).toBeNull()
-    expect(parseStored(JSON.stringify({ layersEntity: '' }), null).layersEntity).toBeNull()
-  })
-  it('un réglage mémorisé AVANT cette fonction (sans ces champs) reste lisible, le reste est conservé', () => {
-    const before = JSON.stringify({ hiddenEntities: ['silo_pse'], hiddenResources: ['air'], showLosses: false, animate: false, schematic: true, direction: 'DOWN', euro: true })
-    const s = parseStored(before, null)
-    expect(s.layersView).toBe('resource')
-    expect(s.layersEntity).toBeNull()
-    expect(s).toMatchObject({ hiddenEntities: ['silo_pse'], hiddenResources: ['air'], showLosses: false, animate: false, schematic: true, direction: 'DOWN', euro: true })
-  })
-  it('la migration depuis l’ancienne clé ne fabrique pas de choix de vue', () => {
-    const s = parseStored(null, JSON.stringify({ hiddenEntities: ['x'], layersView: 'machine', layersEntity: 'y' }))
-    expect(s.layersView).toBe('resource')
-    expect(s.layersEntity).toBeNull()
-    expect(s.hiddenEntities).toEqual(['x'])
+describe('anciens réglages de l’écran Couches', () => {
+  it('un réglage qui contient encore la vue mémorisée reste lisible : ces champs sont ignorés', () => {
+    const s = parseStored(JSON.stringify({ hiddenEntities: ['silo_pse'], showLosses: false, layersView: 'machine', layersEntity: 'chaudiere' }), null)
+    expect(s).toMatchObject({ hiddenEntities: ['silo_pse'], showLosses: false })
+    expect(s).not.toHaveProperty('layersView')
+    expect(s).not.toHaveProperty('layersEntity')
   })
 })

@@ -1,38 +1,29 @@
+/**
+ * Écran Couches : les réglages (ressource, période, unité), puis la vue d'ensemble d'une ressource (`Overview`), ou, pour un
+ * équipement ouvert depuis une ligne ou un lien `#/couches?entity=`, sa fiche (`EquipmentSheet`).
+ */
 import { useEffect, useMemo, useState } from 'react'
 import { apiUrl } from '../../api/client'
+import { useResources } from '../../api/queries'
+import type { Resource, SiteInfo, TreeNodeDto } from '../../api/types'
 import { useAuth } from '../../auth/AuthContext'
 import { canSeeCosts } from '../../auth/model'
-import { useResources, useSeries, useZoneMembership } from '../../api/queries'
-import type { Resource, SiteInfo, TreeNodeDto } from '../../api/types'
-import { useT, type TKey } from '../../i18n'
-import { currencySymbol, fmtMoney, fmtNumber, fmtPercent, fmtQty, prettyUnit } from '../../lib/format'
+import { useT } from '../../i18n'
+import { currencySymbol, prettyUnit } from '../../lib/format'
 import { HOUR, addDays, daysBetween, localDate, toApiTime } from '../../lib/time'
-import { useFilters } from '../../state/filters'
-import { useTheme } from '../../state/theme'
-import { MAX_PERIOD_DAYS, buildAxis, isDrawableRange, measuredCoverage, priceCoverage, rebucket } from './buckets'
-import { assignSlots, buildLayers, shownFlows, type EntityInfo, type Mode } from './buildLayers'
-import { resolveEntity, selectableGroups } from './entityOptions'
-import { LayersChart, type ChartStyle } from './LayersChart'
-import { MachineView } from './MachineView'
-import { CATEGORICAL, OTHERS_COLOR } from './palette'
-import { PeriodNote } from './PeriodNote'
-import { computeGap, findRelays, mergeGaps, type Gap } from './unattributed'
+import { routeHref } from '../../state/route'
+import { MAX_PERIOD_DAYS, isDrawableRange } from './buckets'
+import type { EntityInfo } from './buildLayers'
+import { selectableGroups } from './entityOptions'
+import { EquipmentSheet } from './EquipmentSheet'
+import { Overview, pickGranularity } from './Overview'
 
 type Preset = '24h' | '7d' | '30d' | '90d' | 'custom'
-type Gran = 'hour' | 'day' | 'week' | 'month'
 
 const PRESETS: Preset[] = ['24h', '7d', '30d', '90d', 'custom']
 const PRESET_DAYS: Record<'7d' | '30d' | '90d', number> = { '7d': 7, '30d': 30, '90d': 90 }
-const PER_KEY: Record<Gran, TKey> = {
-  hour: 'layers.per.hour', day: 'layers.per.day', week: 'layers.per.week', month: 'layers.per.month',
-}
-/** Au-delà, le détail jour / heure n'est plus proposé : le pas devient la semaine ou le mois. */
-const DETAIL_MAX_DAYS = 100
-const MODES: { id: Mode; label: TKey; help: TKey }[] = [
-  { id: 'consumption', label: 'layers.mode.consumption', help: 'layers.help.consumption' },
-  { id: 'balance', label: 'layers.mode.balance', help: 'layers.help.balance' },
-  { id: 'production', label: 'layers.mode.production', help: 'layers.help.production' },
-]
+/** Ressources en accès direct (les premières de la configuration) ; les autres sont dans la liste. */
+const PILLS = 6
 
 function collectInfo(node: TreeNodeDto, out: Map<string, EntityInfo>): Map<string, EntityInfo> {
   if (node.type === 'entity') out.set(node.code, { name: node.name })
@@ -40,47 +31,28 @@ function collectInfo(node: TreeNodeDto, out: Map<string, EntityInfo>): Map<strin
   return out
 }
 
-function autoGranularity(days: number): Gran {
-  if (days <= 3) return 'hour'
-  if (days <= 100) return 'day'
-  if (days <= 400) return 'week'
-  return 'month'
-}
-
 interface Props {
   site: SiteInfo
   tree: TreeNodeDto
-  /** Lien `#/couches?resource=` : ouvre la vue par ressource sur cette ressource. */
+  /** Lien `#/couches?resource=` : ouvre la vue d'ensemble sur cette ressource. */
   initialResource?: string
-  /** Lien `#/couches?entity=` : ouvre la vue par machine sur cette entité. */
+  /** Lien `#/couches?entity=` : ouvre la fiche de cet équipement. */
   initialEntity?: string
 }
 
 export function LayersView({ site, tree, initialResource, initialEntity }: Props) {
   const t = useT()
   const resourcesQ = useResources()
-  const { hiddenEntities, showLosses, layersView, setLayersView, layersEntity, setLayersEntity } = useFilters()
-  const { resolved } = useTheme()
   const tz = site.timezone
+  const resources: Resource[] = resourcesQ.data ?? []
 
-  // Lien profond : `?resource=` (bouton « historique en couches » de l'usine) ouvre la vue par ressource, `?entity=` la vue par machine.
-  // Il ne vaut qu'à l'ouverture de l'écran (tant que `boot` existe) ; ensuite la personne garde la main et son choix est mémorisé.
-  const [boot, setBoot] = useState<{ resource?: string; entity?: string } | null>(initialResource || initialEntity ? { resource: initialResource, entity: initialEntity } : null)
-  useEffect(() => {
-    if (boot?.resource) setLayersView('resource')
-    else if (boot?.entity) setLayersView('machine')
-    if (boot?.entity && !boot.resource) setLayersEntity(boot.entity)
-    setBoot(null)
-  }, [])
-  const view = boot ? (boot.resource ? 'resource' : 'machine') : layersView
-
-  const [resource, setResource] = useState(initialResource ?? 'elec')
-  const [mode, setMode] = useState<Mode>('consumption')
+  const [picked, setPicked] = useState(initialResource ?? 'elec')
+  useEffect(() => { if (initialResource) setPicked(initialResource) }, [initialResource])
+  const current = resources.find((r) => r.code === picked) ?? resources[0]
   // Quantités (kWh, kg…) ou prix (euros) : le prix demande le droit de voir les montants, et une ressource valorisée par un tarif.
   const costsAllowed = canSeeCosts(useAuth().state)
   const [value, setValue] = useState<'quantity' | 'cost'>('quantity')
   const [preset, setPreset] = useState<Preset>('7d')
-  // Pas automatique ; la personne peut seulement choisir entre jour et heure (null : pas encore choisi).
   const [detail, setDetail] = useState<'day' | 'hour' | null>(null)
 
   const endExclusive = site.measurements?.end_exclusive ? Date.parse(site.measurements.end_exclusive) : null
@@ -100,117 +72,30 @@ export function LayersView({ site, tree, initialResource, initialEntity }: Props
   }, [preset, custom, endExclusive, lastDate])
   const invalidPeriod = period === null && preset === 'custom' && lastDate !== null
 
-  const canDetail = (period?.days ?? 7) <= DETAIL_MAX_DAYS
-  const granularity: Gran = (canDetail ? detail : null) ?? autoGranularity(period?.days ?? 7)
-  // Des totaux par jour, semaine ou mois sont des quantités par période : des barres, pas une courbe qui relie des points.
-  const style: ChartStyle = granularity === 'hour' ? 'area' : 'bar'
   const info = useMemo(() => collectInfo(tree, new Map()), [tree])
   const groups = useMemo(() => selectableGroups(tree), [tree])
-  const entity = resolveEntity(boot?.resource ? null : boot?.entity, layersEntity, groups)
-  const resources: Resource[] = resourcesQ.data ?? []
-  const current = resources.find((r) => r.code === resource)
-  const byResource = view === 'resource'
-  // Par ressource : seul un tarif donne un prix. Par équipement : chaque ressource de la machine est jugée à part (celles sans tarif disparaissent).
-  const priceAvailable = costsAllowed && (!byResource || current?.valuation === 'tariff')
+  // Un lien vers un équipement inconnu ramène à la vue d'ensemble : jamais une fiche choisie au hasard.
+  const entity = initialEntity && info.has(initialEntity) ? initialEntity : null
+  const sheet = entity !== null
+  // Vue d'ensemble : seul un tarif donne un prix. La fiche montre quantités et montants côte à côte, sans bascule.
+  const priceAvailable = costsAllowed && current?.valuation === 'tariff'
   const money = value === 'cost' && priceAvailable
   const symbol = currencySymbol(site.currency)
-  // Les séries sont toujours demandées heure par heure : c'est ce qui permet de dire quelles barres sont complètes (`buckets.ts`).
-  const hourly = { resource, from: period?.from ?? '', to: period?.to, granularity: 'hour' }
-  const quantityQ = useSeries({ ...hourly, value: 'quantity', enabled: byResource && period !== null })
-  const costQ = useSeries({ ...hourly, value: 'cost', enabled: byResource && money && period !== null })
-  const seriesQ = money ? costQ : quantityQ
-  const { external, failed: zonesFailed } = useZoneMembership(byResource)
-  // Pendant un changement de ressource ou de période, les séries affichées sont encore les anciennes : on n'en tire ni bandeau ni écart.
-  const stale = quantityQ.isPlaceholderData || (money && costQ.isPlaceholderData)
-  const failure = quantityQ.error ?? (money ? costQ.error : null)
 
-  const axis = useMemo(() => buildAxis(period ?? { from: '', to: '' }, granularity, tz), [period, granularity, tz])
-  const coverage = useMemo(() => measuredCoverage(quantityQ.data?.series ?? [], axis), [quantityQ.data, axis])
-  // En euros : seuls les flux affichés comptent, rapportés à leurs propres heures mesurées.
-  const price = useMemo(() => {
-    if (!money || !costQ.data) return null
-    const shown = shownFlows(costQ.data.series, { mode, hiddenEntities, showLosses, info })
-    const codes = new Set(shown.map((f) => f.flow_code))
-    return { ...priceCoverage(shown, axis), measured: measuredCoverage((quantityQ.data?.series ?? []).filter((f) => codes.has(f.flow_code)), axis) }
-  }, [money, costQ.data, quantityQ.data, axis, mode, hiddenEntities, showLosses, info])
-  const unattributed = useMemo(() => {
-    const flows = quantityQ.data?.series ?? []
-    if (external === null || stale) return null
-    const gaps = findRelays(flows, external)
-      .filter((r) => !hiddenEntities.has(r.entity))
-      .map((r) => computeGap(flows, r, axis))
-      .filter((g): g is Gap => g !== null)
-    return mergeGaps(gaps, axis.times.length)
-  }, [quantityQ.data, external, stale, hiddenEntities, axis])
-
-  // Les teintes viennent des quantités : passer en euros ne repeint pas les équipements.
-  // Quantités encore celles de l'ancienne sélection : leurs teintes ne connaissent pas les nouveaux équipements (ils passeraient dans « Autres »).
-  const slots = useMemo(
-    () => (quantityQ.data && !quantityQ.isPlaceholderData ? assignSlots(quantityQ.data.series, info) : undefined),
-    [quantityQ.data, quantityQ.isPlaceholderData, info],
-  )
-  const model = useMemo(
-    () => buildLayers(rebucket(seriesQ.data?.series ?? [], axis), {
-      mode, hiddenEntities, showLosses, info, palette: CATEGORICAL[resolved], othersColor: OTHERS_COLOR[resolved],
-      money, unit: money ? symbol : undefined, times: axis.times, unattributed, slots,
-    }),
-    [seriesQ.data, axis, mode, hiddenEntities, showLosses, info, resolved, money, symbol, unattributed, slots, t],
-  )
-  const loaded = seriesQ.data !== undefined && quantityQ.data !== undefined && !stale
-  const fill = useMemo(() => {
-    if (!loaded) return undefined
-    const measured = coverage.perBucket
-    return price
-      ? { present: price.some.perBucket, covered: price.full.perBucket, expected: axis.expected, measured }
-      : { present: measured, covered: measured, expected: axis.expected, measured }
-  }, [loaded, price, coverage, axis])
-  const hasGapLayer = model.layers.some((l) => l.unattributed)
-  const names = (codes: string[]) => codes.map((c) => info.get(c)?.name ?? c).join(', ')
-  // Remarques sur l'écart : seulement là où il compte (jamais en lecture « Production »).
-  const mayHaveRelay = (quantityQ.data?.series ?? []).some((f) => f.usage === 'transit')
-  const gapNotes = mode === 'production' ? [] : [
-    zonesFailed && mayHaveRelay && <p key="unavailable">{t('layers.gap.unavailable')}</p>,
-    ...(unattributed
-      ? [
-          money && unattributed.total > 0 && <p key="money">{t('layers.gap.money', { q: fmtQty(unattributed.total, current?.unit ?? '') })}</p>,
-          unattributed.silentFrom.length > 0 && <p key="silent">{t('layers.gap.silent', { names: names(unattributed.silentFrom) })}</p>,
-          unattributed.skippedHours > 0 && <p key="skipped">{t('layers.gap.skipped', { n: unattributed.skippedHours })}</p>,
-          !money && unattributed.negativeBars > 0 && <p key="negative">{t('layers.gap.negative', { n: unattributed.negativeBars })}</p>,
-        ]
-      : []),
-  ]
-
-  const csv = period ? apiUrl('/series', { resource, from: period.from, to: period.to, granularity, include_losses: true, format: 'csv', ...(money ? { value: 'cost' } : {}) }) : '#'
-  const unit = money ? symbol : current ? prettyUnit(current.unit) : ''
-  const amount = (v: number) => (money ? fmtMoney(v, site.currency) : `${fmtNumber(v)} ${unit}`)
-  // Les jours par jour d'une machine : une barre par jour (par heure sur 24 h), jamais plus fin que ce que la période permet.
-  const days = period?.days ?? 7
-  const dailyGranularity: Gran = days <= 1 ? 'hour' : days <= 100 ? 'day' : autoGranularity(days)
-  const sideTotal = (side: 'prod' | 'cons') => model.totals[side]
-  const modeHelp = t(MODES.find((m) => m.id === mode)!.help)
+  const csv = period && current
+    ? apiUrl('/series', { resource: current.code, from: period.from, to: period.to, granularity: pickGranularity(period.days, detail), include_losses: true, format: 'csv', ...(money ? { value: 'cost' } : {}) })
+    : null
   const presetLabel = (p: Preset) => (p === '24h' ? t('layers.range.24h') : p === 'custom' ? t('layers.range.custom') : t('layers.range.days', { n: PRESET_DAYS[p] }))
+  const quantityLabel = current ? prettyUnit(current.unit) : ''
 
   return (
     <div className="layers">
+      {sheet && <p className="crumbs"><a href={routeHref('couches')}>← {t('cons.back')}</a></p>}
       <div className="layers-controls">
-        <div className="field">
-          <span>{t('layers.view')}</span>
-          <div className="seg" role="group" aria-label={t('layers.view.label')}>
-            <button className={byResource ? 'is-on' : ''} aria-pressed={byResource} onClick={() => setLayersView('resource')}>{t('layers.view.resource')}</button>
-            <button className={!byResource ? 'is-on' : ''} aria-pressed={!byResource} onClick={() => setLayersView('machine')}>{t('layers.view.equipment')}</button>
-          </div>
-        </div>
-        {byResource ? (
-          <label className="field">
-            <span>{t('layers.resource')}</span>
-            <select value={resource} onChange={(e) => setResource(e.target.value)}>
-              {resources.map((r) => <option key={r.code} value={r.code}>{r.name} ({prettyUnit(r.unit)})</option>)}
-            </select>
-          </label>
-        ) : (
+        {sheet ? (
           <label className="field">
             <span>{t('layers.equipment')}</span>
-            <select value={entity ?? ''} onChange={(e) => setLayersEntity(e.target.value)} disabled={entity === null}>
+            <select value={entity} onChange={(e) => { window.location.hash = routeHref('couches', { entity: e.target.value }).slice(1) }}>
               {groups.map((g) => (
                 <optgroup key={g.key} label={g.label}>
                   {g.entities.map((e) => <option key={e.code} value={e.code}>{e.name}</option>)}
@@ -218,24 +103,22 @@ export function LayersView({ site, tree, initialResource, initialEntity }: Props
               ))}
             </select>
           </label>
-        )}
-        {byResource && (
-          <div className="field">
-            <span>{t('layers.reading')}</span>
-            <div className="seg" role="group" aria-label={t('layers.reading.label')}>
-              {MODES.map((m) => <button key={m.id} className={mode === m.id ? 'is-on' : ''} aria-pressed={mode === m.id} onClick={() => setMode(m.id)}>{t(m.label)}</button>)}
-            </div>
+        ) : (
+          <div className="pills" role="group" aria-label={t('layers.resource')}>
+            {resources.slice(0, PILLS).map((r) => (
+              <button key={r.code} type="button" className={current?.code === r.code ? 'is-on' : ''} aria-pressed={current?.code === r.code} onClick={() => setPicked(r.code)}>{r.name}</button>
+            ))}
+            {resources.length > PILLS && (
+              <select aria-label={t('cons.allResources', { n: resources.length })}
+                className={resources.slice(PILLS).some((r) => r.code === current?.code) ? 'is-on' : ''}
+                value={resources.slice(PILLS).some((r) => r.code === current?.code) ? current!.code : ''}
+                onChange={(e) => e.target.value && setPicked(e.target.value)}>
+                <option value="">{t('cons.allResources', { n: resources.length })}</option>
+                {resources.slice(PILLS).map((r) => <option key={r.code} value={r.code}>{r.name}</option>)}
+              </select>
+            )}
           </div>
         )}
-        <div className="field">
-          <span>{t('layers.value')}</span>
-          <div className="seg" role="group" aria-label={t('layers.value.label')}>
-            <button className={!money ? 'is-on' : ''} aria-pressed={!money} onClick={() => setValue('quantity')}>{t('layers.value.qty')}</button>
-            <button className={money ? 'is-on' : ''} aria-pressed={money} disabled={!priceAvailable}
-              title={!costsAllowed ? t('layers.value.noRight') : !priceAvailable ? t('layers.value.noTariff') : undefined}
-              onClick={() => setValue('cost')}>{t('layers.value.price')}</button>
-          </div>
-        </div>
         <div className="field">
           <span>{t('layers.period')}</span>
           <div className="seg" role="group" aria-label={t('layers.period')}>
@@ -253,69 +136,22 @@ export function LayersView({ site, tree, initialResource, initialEntity }: Props
             </div>
           </div>
         )}
+        {!sheet && <div className="field">
+          <span>{t('layers.value')}</span>
+          <div className="seg" role="group" aria-label={t('layers.value.label')}>
+            <button className={!money ? 'is-on' : ''} aria-pressed={!money} onClick={() => setValue('quantity')}>{quantityLabel}</button>
+            <button className={money ? 'is-on' : ''} aria-pressed={money} disabled={!priceAvailable} onClick={() => setValue('cost')}>{symbol}</button>
+          </div>
+          {!priceAvailable && <small className="muted">{t(!costsAllowed ? 'layers.value.noRight' : 'layers.value.noTariff')}</small>}
+        </div>}
+        {!sheet && csv && <a className="btn csv-link" href={csv} download>{t('layers.exportCsv')}</a>}
       </div>
 
-      {invalidPeriod ? (
-        <p className="period-note" role="alert">{t('layers.period.invalid', { n: MAX_PERIOD_DAYS })}</p>
-      ) : byResource ? (
-        <>
-          <p className="muted layers-help">
-            {modeHelp} {t(PER_KEY[granularity])} {t('layers.filterNote')}{money && ` ${t('layers.moneyNote')}`}
-          </p>
-
-          {loaded && <PeriodNote coverage={coverage} price={price} timezone={tz}>{gapNotes}</PeriodNote>}
-
-          <section className={`chart-card${stale ? ' is-stale' : ''}`} aria-busy={seriesQ.isFetching}>
-            {failure && <div className="overlay-msg is-error">{(failure as Error).message}</div>}
-            {!failure && (loaded || period === null) && model.layers.length === 0 && (
-              <div className="overlay-msg">{t('layers.empty')}</div>
-            )}
-            {canDetail && (
-              <div className="seg detail-switch" role="group" aria-label={t('layers.detail.label')}>
-                {(['day', 'hour'] as const).map((d) => (
-                  <button key={d} className={granularity === d ? 'is-on' : ''} aria-pressed={granularity === d} onClick={() => setDetail(d)}>
-                    {t(d === 'day' ? 'layers.detail.day' : 'layers.detail.hour')}
-                  </button>
-                ))}
-              </div>
-            )}
-            <LayersChart model={model} granularity={granularity} timezone={tz} style={style} mode={mode} theme={resolved} fill={fill} />
-            {hasGapLayer && unattributed && <p className="muted gap-help">{t('layers.gap.help', { names: names(unattributed.entities) })}</p>}
-          </section>
-
-          {model.layers.length > 0 && (
-            <section className="table-card">
-              <div className="table-head">
-                <h2>{t('layers.totals')}</h2>
-                <a className="btn" href={csv} download>{t('layers.exportCsv')}</a>
-              </div>
-              <table>
-                <thead>
-                  <tr><th>{t('layers.col.layer')}</th><th>{t('layers.col.direction')}</th><th className="num">{t('layers.col.total')}</th><th className="num">{t('layers.col.share')}</th></tr>
-                </thead>
-                <tbody>
-                  {model.layers.map((l) => (
-                    <tr key={l.key}>
-                      <td><span className={`sw${l.unattributed ? ' is-hatched' : ''}`} style={l.unattributed ? undefined : { background: l.color }} />{l.name}</td>
-                      <td>{t(l.side === 'prod' ? 'io.output' : 'io.input')}</td>
-                      <td className="num">{amount(l.total)}</td>
-                      <td className="num">{sideTotal(l.side) > 0 ? fmtPercent(l.total / sideTotal(l.side)) : '—'}</td>
-                    </tr>
-                  ))}
-                </tbody>
-                <tfoot>
-                  {mode !== 'consumption' && <tr><td colSpan={2}>{t('layers.total.output')}</td><td className="num">{amount(model.totals.prod)}</td><td /></tr>}
-                  {mode !== 'production' && <tr><td colSpan={2}>{t('layers.total.input')}</td><td className="num">{amount(model.totals.cons)}</td><td /></tr>}
-                </tfoot>
-              </table>
-            </section>
-          )}
-        </>
-      ) : (
-        <>
-          <MachineView site={site} entity={entity} period={period} info={info} resources={resources} money={money} granularity={dailyGranularity} onSelect={setLayersEntity} />
-        </>
-      )}
+      {invalidPeriod
+        ? <p className="period-note" role="alert">{t('layers.period.invalid', { n: MAX_PERIOD_DAYS })}</p>
+        : sheet
+          ? <EquipmentSheet key={entity} site={site} entity={entity} period={period} info={info} resources={resources} costsAllowed={costsAllowed} detail={detail} onDetail={setDetail} />
+          : <Overview site={site} resource={current} period={period} info={info} money={money} detail={detail} onDetail={setDetail} />}
     </div>
   )
 }

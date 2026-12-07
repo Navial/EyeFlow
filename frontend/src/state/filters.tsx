@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { Direction } from '../features/factory/layout'
 import { useIsCompact, useIsPortrait } from '../lib/useMedia'
-import { loadScoped, parseStored, resolveDirection, resolveSchematic, saveScoped, type LayersViewMode, type Stored } from './storage'
+import { loadScoped, parseStored, resolveDirection, resolveSchematic, saveScoped, type Stored } from './storage'
 
 /** Filtres partagés par toutes les vues (le format mémorisé et ses valeurs par défaut sont dans `storage.ts`). */
 function load(scope: string | null): Stored {
@@ -23,10 +23,6 @@ export interface FiltersApi {
   /** Sens des flux effectif (choix de la personne, sinon selon l'appareil). */
   direction: Direction
   euro: boolean
-  /** Écran Couches : par ressource (empilement) ou par machine (Sankey). */
-  layersView: LayersViewMode
-  /** Machine choisie dans la vue « par machine » ; null = pas encore choisie (la première machine de l'usine). */
-  layersEntity: string | null
   /** Instant affiché (ms) ; null = suivre la dernière heure complète. */
   at: number | null
   /** Écran Usine : les valeurs de l'heure affichée (`hour`) ou le cumul de la journée qui la contient (`day`). */
@@ -39,8 +35,6 @@ export interface FiltersApi {
   setSchematic: (v: boolean) => void
   setDirection: (v: Direction) => void
   setEuro: (v: boolean) => void
-  setLayersView: (v: LayersViewMode) => void
-  setLayersEntity: (v: string) => void
   setAt: (v: number | null) => void
   setSpan: (v: 'hour' | 'day') => void
 }
@@ -85,21 +79,18 @@ export function FiltersProvider({ children, scope = null }: { children: ReactNod
   const setSchematic = useCallback((v: boolean) => setStored((p) => ({ ...p, schematic: v })), [])
   const setDirection = useCallback((v: Direction) => setStored((p) => ({ ...p, direction: v })), [])
   const setEuro = useCallback((v: boolean) => setStored((p) => ({ ...p, euro: v })), [])
-  const setLayersView = useCallback((v: LayersViewMode) => setStored((p) => ({ ...p, layersView: v })), [])
-  const setLayersEntity = useCallback((v: string) => setStored((p) => ({ ...p, layersEntity: v })), [])
 
   const value = useMemo<FiltersApi>(
     () => ({
       hiddenEntities, hiddenResources, showLosses: stored.showLosses, animate: stored.animate,
       schematic: resolveSchematic(stored.schematic, compact), direction: resolveDirection(stored.direction, upright), euro: stored.euro,
-      layersView: stored.layersView, layersEntity: stored.layersEntity, at, span,
+      at, span,
       setHiddenEntities, setHiddenResources, toggleResource, setShowLosses, setAnimate, setSchematic, setDirection, setEuro,
-      setLayersView, setLayersEntity, setAt, setSpan,
+      setAt, setSpan,
     }),
     [hiddenEntities, hiddenResources, stored.showLosses, stored.animate, stored.schematic, stored.direction, compact, upright, stored.euro,
-      stored.layersView, stored.layersEntity, at, span,
-      setHiddenEntities, setHiddenResources, toggleResource, setShowLosses, setAnimate, setSchematic, setDirection, setEuro,
-      setLayersView, setLayersEntity],
+      at, span,
+      setHiddenEntities, setHiddenResources, toggleResource, setShowLosses, setAnimate, setSchematic, setDirection, setEuro],
   )
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }
