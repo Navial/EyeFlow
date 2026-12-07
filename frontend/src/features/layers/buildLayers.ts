@@ -27,6 +27,8 @@ export interface Layer {
   /** Total en valeur absolue sur la période. */
   total: number
   isOthers: boolean
+  /** Couche « Non attribué » (hachurée) : ce qu'aucune mesure ne retrouve à la sortie d'un relais. */
+  unattributed?: boolean
 }
 
 export interface LayerModel {
@@ -85,6 +87,27 @@ export interface BuildOptions {
   money?: boolean
   /** Unité affichée à la place de celle des flux (le symbole de la devise en mode montants). */
   unit?: string
+  /** Axe complet de la période (barres sans mesure comprises) ; par défaut, les seuls instants présents dans les séries. */
+  times?: string[]
+  /** Écart des relais, aligné sur `times`. Quantités seulement : un écart n'a pas de tarif. */
+  unattributed?: { values: number[]; total: number } | null
+}
+
+type ShownOptions = Pick<BuildOptions, 'mode' | 'hiddenEntities' | 'showLosses'>
+
+/** La contribution passe-t-elle les réglages (lecture, équipements masqués, pertes) ? */
+function isShown(c: Contribution, o: ShownOptions): boolean {
+  if (o.hiddenEntities.has(c.entity)) return false
+  if (c.flow.is_loss && !o.showLosses) return false
+  if (o.mode === 'consumption') return c.side === 'cons'
+  if (o.mode === 'production') return c.side === 'prod'
+  return true
+}
+
+/** Flux qui entrent réellement dans les couches : les seuls dont un prix manquant compte. */
+export function shownFlows(flows: SeriesFlow[], o: ShownOptions & Pick<BuildOptions, 'info'>): SeriesFlow[] {
+  const codes = new Set(contributions(flows, o.info).filter((c) => isShown(c, o)).map((c) => c.flow.flow_code))
+  return flows.filter((f) => codes.has(f.flow_code))
 }
 
 export function buildLayers(flows: SeriesFlow[], o: BuildOptions): LayerModel {
@@ -92,17 +115,15 @@ export function buildLayers(flows: SeriesFlow[], o: BuildOptions): LayerModel {
   const slots = assignSlots(flows, o.info)
 
   const stamps = new Map<number, string>()
-  for (const f of flows) for (const p of f.points) stamps.set(Date.parse(p.t), p.t)
+  if (o.times) for (const t of o.times) stamps.set(Date.parse(t), t)
+  else for (const f of flows) for (const p of f.points) stamps.set(Date.parse(p.t), p.t)
   const order = [...stamps.keys()].sort((a, b) => a - b)
   const times = order.map((k) => stamps.get(k)!)
   const index = new Map(order.map((k, i) => [k, i]))
 
   const acc = new Map<string, Layer>()
   for (const c of contributions(flows, o.info)) {
-    if (o.hiddenEntities.has(c.entity)) continue
-    if (c.flow.is_loss && !o.showLosses) continue
-    if (o.mode === 'consumption' && c.side !== 'cons') continue
-    if (o.mode === 'production' && c.side !== 'prod') continue
+    if (!isShown(c, o)) continue
 
     const slot = slots.get(c.entity) ?? null
     const entityKey = slot === null ? 'others' : c.entity
@@ -132,8 +153,18 @@ export function buildLayers(flows: SeriesFlow[], o: BuildOptions): LayerModel {
   const both = new Set<string>()
   for (const l of layers) if (layers.some((m) => m !== l && m.entity === l.entity)) both.add(l.entity)
   layers = layers.map((l) => (both.has(l.entity) ? { ...l, name: translate('layers.sideName', { name: l.name, side: translate(l.side === 'prod' ? 'io.output' : 'io.input') }) } : l))
-  // Couches empilées : la production d'abord (au-dessus de l'axe), les plus grosses au plus près de l'axe, « Autres » en dernier.
-  layers.sort((a, b) => (a.side === b.side ? Number(a.isOthers) - Number(b.isOthers) || b.total - a.total : a.side === 'prod' ? -1 : 1))
+  const gap = o.unattributed
+  if (gap && !o.money && o.mode !== 'production' && (gap.total > 0 || gap.values.some((v) => v !== 0))) {
+    const sign = o.mode === 'balance' ? -1 : 1
+    layers.push({
+      key: 'unattributed', entity: 'unattributed', side: 'cons', isOthers: false, unattributed: true,
+      name: translate('layers.unattributed'), color: o.othersColor, values: gap.values.map((v) => (v === 0 ? 0 : sign * v)), total: gap.total,
+    })
+  }
+  // Couches empilées : la production d'abord (au-dessus de l'axe), les plus grosses au plus près de l'axe, puis « Autres », puis « Non attribué ».
+  layers.sort((a, b) => (a.side === b.side
+    ? Number(a.unattributed ?? false) - Number(b.unattributed ?? false) || Number(a.isOthers) - Number(b.isOthers) || b.total - a.total
+    : a.side === 'prod' ? -1 : 1))
 
   const totals = { prod: 0, cons: 0 }
   for (const l of layers) totals[l.side] += l.total

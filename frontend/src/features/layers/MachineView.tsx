@@ -1,8 +1,8 @@
 import { Info, TriangleAlert } from 'lucide-react'
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { apiUrl } from '../../api/client'
-import { useEntityFlows, useEntitySeries } from '../../api/queries'
-import type { Resource, SiteInfo } from '../../api/types'
+import { useEntityFlows, useEntitySeries, useZoneMembership } from '../../api/queries'
+import type { Resource, SeriesFlow, SiteInfo } from '../../api/types'
 import { ErrorText } from '../../components/ErrorText'
 import { Icon } from '../../components/Icon'
 import { Prov, ShareNote } from '../../components/Provenance'
@@ -13,11 +13,14 @@ import { fmtEstQty, hasEstimate, isMixed } from '../../lib/provenance'
 import { useFilters } from '../../state/filters'
 import { useIconColor, useTheme } from '../../state/theme'
 import { NodeIcon } from '../factory/nodes'
+import { buildAxis, measuredCoverage, priceCoverage, rebucket, type Granularity } from './buckets'
 import { buildMachineDaily, resourcesOf } from './buildMachineDaily'
 import { buildSankey, type EntityInfo, type ResourceInfo, type SankeyModel, type SankeyRow } from './buildSankey'
 import { LayersChart } from './LayersChart'
 import { MachineSankey } from './MachineSankey'
 import { CATEGORICAL, OTHERS_COLOR } from './palette'
+import { PeriodNote } from './PeriodNote'
+import { computeGap, findRelays, type Gap } from './unattributed'
 
 interface Props {
   site: SiteInfo
@@ -28,7 +31,7 @@ interface Props {
   /** Prix (euros) à la place des quantités. */
   money: boolean
   /** Pas de la vue « Jour par jour » : 'day' (ou 'hour' pour une période de 24 h). */
-  granularity: string
+  granularity: Granularity
   /** Recentre le diagramme sur une autre entité (clic sur un nœud voisin ou sur son nom dans le tableau). */
   onSelect: (entity: string) => void
 }
@@ -140,14 +143,22 @@ function FlowTable({ model, currency, csv, onSelect }: { model: SankeyModel; cur
 
 type Sub = 'flow' | 'daily'
 
+/** Flux affichés pour un équipement : voisin non masqué, et pertes seulement si elles sont cochées. */
+function visibleAround(flows: SeriesFlow[], entity: string, hidden: ReadonlySet<string>, showLosses: boolean): SeriesFlow[] {
+  return flows.filter((f) => (showLosses || !f.is_loss) && !hidden.has(f.from_entity === entity ? f.to_entity : f.from_entity))
+}
+
 /** Vue « Jour par jour » : l'évolution d'une ressource à travers la machine (Output au-dessus de l'axe, Input en dessous). */
 function DailyView({ site, entity, period, info, resources, money, granularity }: Omit<Props, 'onSelect'> & { entity: string; period: { from: string; to: string } | null }) {
   const t = useT()
   const { resolved } = useTheme()
   const { hiddenEntities, showLosses } = useFilters()
-  const q = useEntitySeries({ entity, from: period?.from ?? '', to: period?.to, granularity, value: money ? 'cost' : 'quantity' })
+  // Heure par heure, regroupé ici sur l'axe complet de la période (`buckets.ts`).
+  const hourly = { entity, from: period?.from ?? '', to: period?.to, granularity: 'hour' }
+  const q = useEntitySeries({ ...hourly, value: money ? 'cost' : 'quantity' })
   // Mode prix : les quantités disent quelles ressources l'équipement manipule, même celles sans prix (qu'on ne cache pas).
-  const qtyQ = useEntitySeries({ entity, from: period?.from ?? '', to: period?.to, granularity, value: 'quantity', enabled: money })
+  const qtyQ = useEntitySeries({ ...hourly, value: 'quantity', enabled: money })
+  const axis = useMemo(() => buildAxis(period ?? { from: '', to: '' }, granularity, site.timezone), [period, granularity, site.timezone])
   const [picked, setPicked] = useState<string | null>(null)
   const symbol = currencySymbol(site.currency)
 
@@ -158,17 +169,26 @@ function DailyView({ site, entity, period, info, resources, money, granularity }
   const pricedCodes = useMemo(() => new Set(resourcesOf(q.data?.series ?? [])), [q.data])
   const current = present.find((r) => r.code === picked) ?? present[0] ?? null
   const noPrice = money && current !== null && !pricedCodes.has(current.code) && !q.isPending && !qtyQ.isPending
+  const own = useMemo(() => (q.data?.series ?? []).filter((f) => f.resource === current?.code), [q.data, current])
+  const stale = q.isPlaceholderData || (money && qtyQ.isPlaceholderData)
+  const fill = useMemo(() => {
+    if (!q.data || stale) return undefined
+    const quantities = money ? (qtyQ.data?.series ?? []).filter((f) => f.resource === current?.code) : own
+    const measured = measuredCoverage(visibleAround(quantities, entity, hiddenEntities, showLosses), axis).perBucket
+    if (!money) return { present: measured, covered: measured, expected: axis.expected, measured }
+    const price = priceCoverage(visibleAround(own, entity, hiddenEntities, showLosses), axis)
+    return { present: price.some.perBucket, covered: price.full.perBucket, expected: axis.expected, measured }
+  }, [q.data, stale, qtyQ.data, own, current, axis, money, entity, hiddenEntities, showLosses])
   const model = useMemo(
-    () => buildMachineDaily((q.data?.series ?? []).filter((f) => f.resource === current?.code), {
+    () => buildMachineDaily(rebucket(own, axis), {
       center: entity, hiddenEntities, showLosses, info, palette: CATEGORICAL[resolved], othersColor: OTHERS_COLOR[resolved],
-      money, unit: money ? symbol : undefined,
+      money, unit: money ? symbol : undefined, times: axis.times,
     }),
-    [q.data, current, entity, hiddenEntities, showLosses, info, resolved, money, symbol, t],
+    [own, axis, entity, hiddenEntities, showLosses, info, resolved, money, symbol, t],
   )
   const csv = period ? apiUrl(`/entities/${entity}/series`, { from: period.from, to: period.to, granularity, format: 'csv', ...(money ? { value: 'cost' } : {}) }) : '#'
   const shown = (v: number) => (money ? fmtMoney(v, site.currency) : fmtQty(v, current?.unit ?? ''))
   const side = (s: 'prod' | 'cons') => model.totals[s]
-  const stale = q.isPlaceholderData
 
   return (
     <>
@@ -190,7 +210,7 @@ function DailyView({ site, entity, period, info, resources, money, granularity }
             <p><b>{t('sankey.noPrice.title', { names: current!.name })}</b> {t('layers.noPrice.body')}</p>
           </div>
         )}
-        {!noPrice && <LayersChart model={model} granularity={granularity} timezone={site.timezone} style={granularity === 'hour' ? 'area' : 'bar'} mode="balance" theme={resolved} />}
+        {!noPrice && <LayersChart model={model} granularity={granularity} timezone={site.timezone} style={granularity === 'hour' ? 'area' : 'bar'} mode="balance" theme={resolved} fill={fill} />}
       </section>
       {!noPrice && model.layers.length > 0 && (
         <section className="table-card">
@@ -231,6 +251,32 @@ export function MachineView({ site, entity, period, info, resources, money, gran
   const flowsQ = useEntityFlows(sub === 'flow' ? entity : null, period?.from ?? '', period?.to)
   const data = flowsQ.data
 
+  // Ce que la période contient (mesures, prix) et, pour un relais, ce qui entre sans ressortir par une mesure.
+  const hourly = { entity, from: period?.from ?? '', to: period?.to, granularity: 'hour' }
+  const quantityQ = useEntitySeries({ ...hourly, value: 'quantity', enabled: period !== null })
+  const costQ = useEntitySeries({ ...hourly, value: 'cost', enabled: money && period !== null })
+  const { external, failed: zonesFailed } = useZoneMembership()
+  const axis = useMemo(() => buildAxis(period ?? { from: '', to: '' }, 'day', site.timezone), [period, site.timezone])
+  // Séries encore celles de l'ancienne sélection : ni bandeau ni écart tant que les nouvelles ne sont pas là.
+  const oldData = quantityQ.isPlaceholderData
+  const coverage = useMemo(() => (quantityQ.data && !oldData ? measuredCoverage(quantityQ.data.series, axis) : null), [quantityQ.data, oldData, axis])
+  // Les prix se rapportent aux heures des seuls flux qui peuvent en avoir un (ressources à tarif) : rien à dire s'il n'y en a pas.
+  const price = useMemo(() => {
+    if (!money || !costQ.data || !quantityQ.data || costQ.isPlaceholderData || oldData || entity === null) return null
+    const shown = visibleAround(costQ.data.series, entity, hiddenEntities, showLosses)
+    if (shown.length === 0) return null
+    const codes = new Set(shown.map((f) => f.flow_code))
+    return { ...priceCoverage(shown, axis), measured: measuredCoverage(quantityQ.data.series.filter((f) => codes.has(f.flow_code)), axis) }
+  }, [money, costQ.data, costQ.isPlaceholderData, quantityQ.data, oldData, entity, hiddenEntities, showLosses, axis])
+  const gaps = useMemo(() => {
+    const flows = quantityQ.data?.series ?? []
+    if (external === null || oldData) return []
+    return findRelays(flows, external)
+      .filter((r) => r.entity === entity)
+      .map((r) => computeGap(flows, r, axis))
+      .filter((g): g is Gap => g !== null)
+  }, [quantityQ.data, oldData, external, entity, axis])
+
   const resMap = useMemo(
     () => new Map<string, ResourceInfo>(resources.map((r) => [r.code, { code: r.code, name: r.name, unit: r.unit, color: r.color, category: r.category, icon: r.icon, valuation: r.valuation }])),
     [resources],
@@ -248,6 +294,27 @@ export function MachineView({ site, entity, period, info, resources, money, gran
   const stale = flowsQ.isPlaceholderData
   const emptyKey = model?.empty === 'noData' ? 'sankey.empty.noData' : model?.empty === 'stopped' ? 'sankey.empty.stopped' : 'sankey.empty.filtered'
 
+  const mayHaveRelay = (quantityQ.data?.series ?? []).some((f) => f.usage === 'transit' && f.to_entity === entity)
+  const periodNote = (
+    <PeriodNote coverage={coverage} price={price} timezone={site.timezone}>
+      {zonesFailed && mayHaveRelay && <p>{t('layers.gap.unavailable')}</p>}
+      {gaps.map((g) => {
+        const r = resMap.get(g.resource)
+        const qty = (v: number) => fmtQty(v, r?.unit ?? '')
+        const name = r?.name ?? g.resource
+        const diff = g.input - g.output
+        return (
+          <Fragment key={g.resource}>
+            {diff > 0.001 && <p><b>{t('layers.gap.entity', { resource: name, gap: qty(diff), input: qty(g.input), output: qty(g.output) })}</b></p>}
+            {diff < -0.001 && <p><b>{t('layers.gap.entityNegative', { resource: name, input: qty(g.input), output: qty(g.output) })}</b></p>}
+            {g.silentFrom.length > 0 && <p>{t('layers.gap.silent', { names: g.silentFrom.map((c) => info.get(c)?.name ?? c).join(', ') })}</p>}
+            {g.skippedHours > 0 && <p>{t('layers.gap.skipped', { n: g.skippedHours })}</p>}
+          </Fragment>
+        )
+      })}
+    </PeriodNote>
+  )
+
   const switcher = (
     <div className="seg" role="group" aria-label={t('layers.sub.label')}>
       <button className={sub === 'flow' ? 'is-on' : ''} aria-pressed={sub === 'flow'} onClick={() => setSub('flow')}>{t('layers.sub.flow')}</button>
@@ -258,6 +325,7 @@ export function MachineView({ site, entity, period, info, resources, money, gran
     return (
       <>
         {switcher}
+        {periodNote}
         <p className="muted layers-help">{t(granularity === 'hour' ? 'layers.daily.helpHour' : 'layers.daily.help')}{money && ` ${t('layers.moneyNote')}`}</p>
         <DailyView site={site} entity={entity} period={period} info={info} resources={resources} money={money} granularity={granularity} />
       </>
@@ -267,6 +335,7 @@ export function MachineView({ site, entity, period, info, resources, money, gran
   return (
     <>
       {switcher}
+      {periodNote}
       <p className="muted layers-help">{t('layers.help.equipment')}</p>
       <section className={`chart-card sk-card${stale ? ' is-stale' : ''}`} aria-busy={flowsQ.isFetching}>
         {model && model.empty === null && (money ? <div className="sk-scale"><span className="muted">{t('sankey.moneyNote')}</span></div> : <ScaleNote />)}

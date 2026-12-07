@@ -1,4 +1,4 @@
-import { BarChart, LineChart } from 'echarts/charts'
+import { BarChart, CustomChart, LineChart } from 'echarts/charts'
 import { DataZoomComponent, GridComponent, LegendComponent, TooltipComponent } from 'echarts/components'
 import * as echarts from 'echarts/core'
 import { CanvasRenderer } from 'echarts/renderers'
@@ -9,8 +9,9 @@ import { fmtBucket } from '../../lib/time'
 import type { ResolvedTheme } from '../../state/theme'
 import type { LayerModel, Mode } from './buildLayers'
 import { CHART_INK } from './palette'
+import { hatchPattern } from './sankeyOption'
 
-echarts.use([BarChart, LineChart, GridComponent, TooltipComponent, LegendComponent, DataZoomComponent, CanvasRenderer])
+echarts.use([BarChart, LineChart, CustomChart, GridComponent, TooltipComponent, LegendComponent, DataZoomComponent, CanvasRenderer])
 
 export type ChartStyle = 'area' | 'bar'
 
@@ -21,13 +22,19 @@ interface Props {
   style: ChartStyle
   mode: Mode
   theme: ResolvedTheme
+  /**
+   * Ce que chaque barre contient vraiment, en heures. `present` : avec une valeur à dessiner (0 = barre vide) ; `covered` : complètes
+   * (en euros : tous les flux ont un prix) ; `expected` : attendues ; `measured` : mesurées (distingue « pas de mesures » de « pas de
+   * prix »). Absent : rien à signaler.
+   */
+  fill?: { present: number[]; covered: number[]; expected: number[]; measured: number[] }
 }
 
 interface TipParam { seriesName: string; value: number; color: string }
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
 
-export function LayersChart({ model, granularity, timezone, style, mode, theme }: Props) {
+export function LayersChart({ model, granularity, timezone, style, mode, theme, fill }: Props) {
   const t = useT()
   const host = useRef<HTMLDivElement>(null)
   const chart = useRef<echarts.ECharts | null>(null)
@@ -48,10 +55,19 @@ export function LayersChart({ model, granularity, timezone, style, mode, theme }
     // Le dimanche du passage à l'heure d'hiver, 02 h existe deux fois : on distingue les deux.
     const labels = raw.map((l, i) => (raw.indexOf(l) !== i || raw.lastIndexOf(l) !== i ? `${l} (${t(raw.indexOf(l) === i ? 'time.summer' : 'time.winter')})` : l))
     const zoom = model.times.length > 36
+    // Barre vide : rien à dessiner. Barre incomplète : une partie seulement de ses heures (sans objet au pas horaire).
+    const isEmpty = (i: number) => fill !== undefined && fill.present[i] === 0
+    const isPartial = (i: number) => fill !== undefined && fill.present[i] > 0 && fill.covered[i] < fill.expected[i]
+    const position = new Map(model.times.map((time, i) => [time, i]))
+    const emptyLabel = (i: number) => t(fill!.measured[i] > 0 ? 'chart.noPrice' : 'chart.noData')
+    const partialLabel = (i: number) => t('chart.partial', { n: fill!.covered[i], total: fill!.expected[i] })
+    const emptyBars = model.times.map((_, i) => i).filter(isEmpty)
+    // « Non attribué » : hachures, pour ne jamais passer pour un équipement.
+    const patterns = new Map(model.layers.filter((l) => l.unattributed).map((l) => [l.key, hatchPattern(l.color, window.devicePixelRatio || 1)]))
     const fmtTip = (raw: unknown): string => {
-      const params = raw as (TipParam & { dataIndex: number })[]
+      const params = (raw as (TipParam & { dataIndex: number; seriesType?: string })[]).filter((p) => p.seriesType !== 'custom')
       if (!params.length) return ''
-      const rows = params.filter((p) => p.value !== 0).sort((a, b) => Math.abs(b.value) - Math.abs(a.value))
+      const rows = params.filter((p) => typeof p.value === 'number' && p.value !== 0).sort((a, b) => Math.abs(b.value) - Math.abs(a.value))
       const line = (p: TipParam) =>
         `<div class="tt-row"><span class="tt-sw" style="background:${p.color}"></span><span class="tt-name">${esc(p.seriesName)}</span><b>${fmtNumber(Math.abs(p.value))} ${unit}</b></div>`
       const group = (title: string, items: TipParam[]) => {
@@ -59,7 +75,10 @@ export function LayersChart({ model, granularity, timezone, style, mode, theme }
         const total = items.reduce((a, p) => a + Math.abs(p.value), 0)
         return `<div class="tt-group"><span>${title}</span><b>${fmtNumber(total)} ${unit}</b></div>${items.map(line).join('')}`
       }
-      let html = `<div class="tt"><div class="tt-head">${esc(labels[params[0].dataIndex] ?? '')}</div>`
+      const at = params[0].dataIndex
+      const state = isEmpty(at) ? emptyLabel(at).replace('\n', ' ') : isPartial(at) ? partialLabel(at) : ''
+      let html = `<div class="tt"><div class="tt-head">${esc(labels[at] ?? '')}${state ? ` · ${esc(state)}` : ''}</div>`
+      if (isEmpty(at)) return `${html}</div>`
       if (mode === 'balance') {
         html += group(t('io.output'), rows.filter((p) => p.value > 0)) + group(t('io.input'), rows.filter((p) => p.value < 0))
       } else {
@@ -77,6 +96,7 @@ export function LayersChart({ model, granularity, timezone, style, mode, theme }
       aria: { enabled: false },
       grid: { left: 4, right: 18, top: 44, bottom: zoom ? 62 : 14, containLabel: true },
       legend: {
+        data: model.layers.map((l) => l.name),
         type: 'scroll', top: 0, left: 0, right: 0, itemWidth: 12, itemHeight: 12, itemGap: 16, icon: 'roundRect',
         textStyle: { color: k.ink, fontSize: 13 }, pageIconColor: k.ink2, pageIconInactiveColor: k.muted, pageTextStyle: { color: k.ink2 },
       },
@@ -87,9 +107,17 @@ export function LayersChart({ model, granularity, timezone, style, mode, theme }
         formatter: fmtTip,
       },
       xAxis: {
-        type: 'category', data: labels, boundaryGap: style === 'bar',
+        // Les catégories sont les clés (uniques) des barres : avec le zoom, l'index reçu par le formateur repart du début de la fenêtre.
+        type: 'category', data: model.times, boundaryGap: style === 'bar',
         axisLine: { lineStyle: { color: mode === 'balance' ? k.muted : k.line } }, axisTick: { show: false },
-        axisLabel: { color: k.ink2, hideOverlap: true, margin: 10 },
+        axisLabel: {
+          color: k.ink2, hideOverlap: true, margin: 10,
+          // Une barre incomplète le dit sous sa date (« 5 h/24 »).
+          formatter: (time: string) => {
+            const i = position.get(time)!
+            return granularity !== 'hour' && isPartial(i) ? `${labels[i]}\n${partialLabel(i)}` : labels[i]
+          },
+        },
         position: mode === 'balance' ? 'bottom' : 'bottom',
       },
       yAxis: {
@@ -103,25 +131,48 @@ export function LayersChart({ model, granularity, timezone, style, mode, theme }
             { type: 'inside', zoomOnMouseWheel: 'ctrl', moveOnMouseMove: true },
             { type: 'slider', height: 22, bottom: 8, borderColor: k.line, backgroundColor: 'transparent', fillerColor: 'rgba(29,78,137,.14)',
               dataBackground: { lineStyle: { color: k.line }, areaStyle: { color: k.line } }, handleStyle: { color: k.accent, borderColor: k.accent },
-              textStyle: { color: k.ink2 }, brushSelect: false },
+              textStyle: { color: k.ink2 }, brushSelect: false, labelFormatter: (i: number) => labels[i] ?? '' },
           ]
         : [],
-      series: model.layers.map((l) => ({
-        name: l.name,
-        type: style === 'bar' ? 'bar' : 'line',
-        stack: 'layers',
-        data: l.values,
-        symbol: 'none',
-        smooth: false,
-        color: l.color,
-        itemStyle: { color: l.color, borderColor: k.surface, borderWidth: style === 'bar' ? 1.5 : 0 },
-        lineStyle: { width: 1.5, color: l.color },
-        areaStyle: style === 'area' ? { color: l.color, opacity: 0.86 } : undefined,
-        barCategoryGap: '18%',
-        emphasis: { focus: 'series', lineStyle: { width: 2 } },
-      })),
+      series: [
+        ...model.layers.map((l) => {
+          const pattern = patterns.get(l.key)
+          const paint = pattern ?? l.color
+          return {
+            name: l.name,
+            type: style === 'bar' ? 'bar' : 'line',
+            stack: 'layers',
+            // Sans mesure il n'y a pas de valeur (ni 0 ni trait qui descend à 0) ; une barre incomplète est atténuée.
+            data: l.values.map((v, i) => (isEmpty(i) ? null : style === 'bar' && granularity !== 'hour' && isPartial(i) ? { value: v, itemStyle: { opacity: 0.55 } } : v)),
+            symbol: 'none',
+            smooth: false,
+            color: l.color,
+            // Des barres fines n'ont pas de bordure : elle les effacerait.
+            itemStyle: { color: paint, borderColor: k.surface, borderWidth: style === 'bar' && model.times.length <= 36 ? 1.5 : 0 },
+            lineStyle: { width: 1.5, color: l.color },
+            areaStyle: style === 'area' ? { color: paint, opacity: 0.86 } : undefined,
+            barCategoryGap: '18%',
+            emphasis: { focus: 'series', lineStyle: { width: 2 } },
+          }
+        }),
+        ...(emptyBars.length > 0
+          ? [{
+              type: 'custom', silent: true, z: 0, animation: false,
+              data: emptyBars.map((i) => [i, 0]),
+              encode: { x: 0, y: 1 },
+              renderItem: (params: { coordSys: unknown }, api: { value: (d: number) => number; coord: (v: number[]) => number[]; size: (v: number[]) => number[] }) => {
+                const grid = params.coordSys as { y: number; height: number }
+                const x = api.coord([api.value(0), 0])[0]
+                const width = api.size([1, 0])[0]
+                const rect = { type: 'rect', shape: { x: x - width / 2 + 0.5, y: grid.y, width: Math.max(width - 1, 1), height: grid.height }, style: { fill: k.muted, opacity: 0.13 } }
+                const text = { type: 'text', style: { text: emptyLabel(api.value(0)), x, y: grid.y + grid.height / 2, fill: k.muted, align: 'center', verticalAlign: 'middle', fontSize: 11 } }
+                return { type: 'group', children: width >= 56 ? [rect, text] : [rect] }
+              },
+            }]
+          : []),
+      ],
     }
-  }, [model, granularity, timezone, style, mode, theme, t])
+  }, [model, granularity, timezone, style, mode, theme, fill, t])
 
   useEffect(() => {
     chart.current?.setOption(option, { notMerge: true })

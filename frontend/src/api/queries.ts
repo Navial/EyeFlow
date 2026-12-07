@@ -1,4 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMemo } from 'react'
+import { externalEntities, type EntityRef, type ZoneRef } from '../features/layers/unattributed'
 import { useLocalizer } from '../i18n'
 import { getJson, patchJson, postJson, putJson } from './client'
 import type { CostBillResponse, CostEntityResponse, EditableModel, Project, ProjectCreateBody, SaveResult } from './types'
@@ -40,6 +42,14 @@ export function useTree() {
     select: localize,
     staleTime: 10 * MINUTE,
   })
+}
+
+/** `external` : équipements de l'extérieur de l'usine (zones frontière), null tant qu'ils ne sont pas connus ; `failed` : ils ne le seront pas. */
+export function useZoneMembership(enabled = true) {
+  const zones = useQuery({ queryKey: ['zones'], queryFn: ({ signal }) => getJson<ZoneRef[]>('/zones', undefined, signal), enabled, staleTime: 10 * MINUTE })
+  const entities = useQuery({ queryKey: ['entities'], queryFn: ({ signal }) => getJson<EntityRef[]>('/entities', undefined, signal), enabled, staleTime: 10 * MINUTE })
+  const external = useMemo(() => (zones.data && entities.data ? externalEntities(zones.data, entities.data) : null), [zones.data, entities.data])
+  return { external, failed: external === null && (zones.isError || entities.isError) }
 }
 
 /**

@@ -357,6 +357,12 @@ th { font-size: 12px; font-weight: 500; color: var(--muted); }
 .num { text-align: right; }
 tfoot td { font-weight: 600; border-bottom: 0; }
 .sw { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 8px; vertical-align: -1px; }
+.sw.is-hatched { background: repeating-linear-gradient(135deg, var(--muted) 0 2px, transparent 2px 4px); border: 1px solid var(--muted); box-sizing: border-box; }
+.period-note { display: flex; gap: 8px; align-items: flex-start; padding: 8px 12px; border: 1px solid var(--warn-edge); border-radius: 8px; background: var(--warn-soft); font-size: 13px; }
+.period-note svg { flex: none; margin-top: 2px; color: var(--warn); }
+.period-note p { margin: 0; }
+.gap-help { margin: 6px 0 0; font-size: 12px; }
+.chart-card.is-stale .chart-wrap { opacity: 0.5; transition: opacity 0.15s; }
 
 /* Écran Coûts */
 .costs .chart { height: 340px; min-height: 0; }

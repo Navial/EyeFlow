@@ -2,18 +2,21 @@ import { useEffect, useMemo, useState } from 'react'
 import { apiUrl } from '../../api/client'
 import { useAuth } from '../../auth/AuthContext'
 import { canSeeCosts } from '../../auth/model'
-import { useResources, useSeries } from '../../api/queries'
+import { useResources, useSeries, useZoneMembership } from '../../api/queries'
 import type { Resource, SiteInfo, TreeNodeDto } from '../../api/types'
 import { useT, type TKey } from '../../i18n'
-import { currencySymbol, fmtMoney, fmtNumber, fmtPercent, prettyUnit } from '../../lib/format'
+import { currencySymbol, fmtMoney, fmtNumber, fmtPercent, fmtQty, prettyUnit } from '../../lib/format'
 import { HOUR, addDays, daysBetween, localDate, toApiTime } from '../../lib/time'
 import { useFilters } from '../../state/filters'
 import { useTheme } from '../../state/theme'
-import { buildLayers, type EntityInfo, type Mode } from './buildLayers'
+import { MAX_PERIOD_DAYS, buildAxis, isDrawableRange, measuredCoverage, priceCoverage, rebucket } from './buckets'
+import { buildLayers, shownFlows, type EntityInfo, type Mode } from './buildLayers'
 import { resolveEntity, selectableGroups } from './entityOptions'
 import { LayersChart, type ChartStyle } from './LayersChart'
 import { MachineView } from './MachineView'
 import { CATEGORICAL, OTHERS_COLOR } from './palette'
+import { PeriodNote } from './PeriodNote'
+import { computeGap, findRelays, mergeGaps, type Gap } from './unattributed'
 
 type Preset = '24h' | '7d' | '30d' | '90d' | 'custom'
 type Gran = 'auto' | 'hour' | 'day' | 'week' | 'month'
@@ -90,12 +93,14 @@ export function LayersView({ site, tree, initialResource, initialEntity }: Props
     if (endExclusive === null || lastDate === null) return null
     if (preset === 'custom') {
       const c = custom ?? { from: addDays(lastDate, -13), to: lastDate }
+      if (!isDrawableRange(c.from, c.to)) return null
       return { from: c.from, to: addDays(c.to, 1), days: daysBetween(c.from, c.to) + 1 }
     }
     if (preset === '24h') return { from: toApiTime(endExclusive - 24 * HOUR), to: toApiTime(endExclusive), days: 1 }
     const n = PRESET_DAYS[preset]
     return { from: addDays(lastDate, -(n - 1)), to: addDays(lastDate, 1), days: n }
   }, [preset, custom, endExclusive, lastDate])
+  const invalidPeriod = period === null && preset === 'custom' && lastDate !== null
 
   const granularity = gran === 'auto' ? autoGranularity(period?.days ?? 7) : gran
   // Des totaux par jour, semaine ou mois sont des quantités par période : des barres, pas une courbe qui relie des points.
@@ -110,22 +115,72 @@ export function LayersView({ site, tree, initialResource, initialEntity }: Props
   const priceAvailable = costsAllowed && (!byResource || current?.valuation === 'tariff')
   const money = value === 'cost' && priceAvailable
   const symbol = currencySymbol(site.currency)
-  const seriesQ = useSeries({ resource, from: period?.from ?? '', to: period?.to, granularity, value: money ? 'cost' : 'quantity', enabled: byResource })
+  // Les séries sont toujours demandées heure par heure : c'est ce qui permet de dire quelles barres sont complètes (`buckets.ts`).
+  const hourly = { resource, from: period?.from ?? '', to: period?.to, granularity: 'hour' }
+  const quantityQ = useSeries({ ...hourly, value: 'quantity', enabled: byResource && period !== null })
+  const costQ = useSeries({ ...hourly, value: 'cost', enabled: byResource && money && period !== null })
+  const seriesQ = money ? costQ : quantityQ
+  const { external, failed: zonesFailed } = useZoneMembership(byResource)
+  // Pendant un changement de ressource ou de période, les séries affichées sont encore les anciennes : on n'en tire ni bandeau ni écart.
+  const stale = quantityQ.isPlaceholderData || (money && costQ.isPlaceholderData)
+  const failure = quantityQ.error ?? (money ? costQ.error : null)
+
+  const axis = useMemo(() => buildAxis(period ?? { from: '', to: '' }, granularity, tz), [period, granularity, tz])
+  const coverage = useMemo(() => measuredCoverage(quantityQ.data?.series ?? [], axis), [quantityQ.data, axis])
+  // En euros : seuls les flux affichés comptent, rapportés à leurs propres heures mesurées.
+  const price = useMemo(() => {
+    if (!money || !costQ.data) return null
+    const shown = shownFlows(costQ.data.series, { mode, hiddenEntities, showLosses, info })
+    const codes = new Set(shown.map((f) => f.flow_code))
+    return { ...priceCoverage(shown, axis), measured: measuredCoverage((quantityQ.data?.series ?? []).filter((f) => codes.has(f.flow_code)), axis) }
+  }, [money, costQ.data, quantityQ.data, axis, mode, hiddenEntities, showLosses, info])
+  const unattributed = useMemo(() => {
+    const flows = quantityQ.data?.series ?? []
+    if (external === null || stale) return null
+    const gaps = findRelays(flows, external)
+      .filter((r) => !hiddenEntities.has(r.entity))
+      .map((r) => computeGap(flows, r, axis))
+      .filter((g): g is Gap => g !== null)
+    return mergeGaps(gaps, axis.times.length)
+  }, [quantityQ.data, external, stale, hiddenEntities, axis])
 
   const model = useMemo(
-    () => buildLayers(seriesQ.data?.series ?? [], {
+    () => buildLayers(rebucket(seriesQ.data?.series ?? [], axis), {
       mode, hiddenEntities, showLosses, info, palette: CATEGORICAL[resolved], othersColor: OTHERS_COLOR[resolved],
-      money, unit: money ? symbol : undefined,
+      money, unit: money ? symbol : undefined, times: axis.times, unattributed,
     }),
-    [seriesQ.data, mode, hiddenEntities, showLosses, info, resolved, money, symbol, t],
+    [seriesQ.data, axis, mode, hiddenEntities, showLosses, info, resolved, money, symbol, unattributed, t],
   )
+  const loaded = seriesQ.data !== undefined && quantityQ.data !== undefined && !stale
+  const fill = useMemo(() => {
+    if (!loaded) return undefined
+    const measured = coverage.perBucket
+    return price
+      ? { present: price.some.perBucket, covered: price.full.perBucket, expected: axis.expected, measured }
+      : { present: measured, covered: measured, expected: axis.expected, measured }
+  }, [loaded, price, coverage, axis])
+  const hasGapLayer = model.layers.some((l) => l.unattributed)
+  const names = (codes: string[]) => codes.map((c) => info.get(c)?.name ?? c).join(', ')
+  // Remarques sur l'écart : seulement là où il compte (jamais en lecture « Production »).
+  const mayHaveRelay = (quantityQ.data?.series ?? []).some((f) => f.usage === 'transit')
+  const gapNotes = mode === 'production' ? [] : [
+    zonesFailed && mayHaveRelay && <p key="unavailable">{t('layers.gap.unavailable')}</p>,
+    ...(unattributed
+      ? [
+          money && unattributed.total > 0 && <p key="money">{t('layers.gap.money', { q: fmtQty(unattributed.total, current?.unit ?? '') })}</p>,
+          unattributed.silentFrom.length > 0 && <p key="silent">{t('layers.gap.silent', { names: names(unattributed.silentFrom) })}</p>,
+          unattributed.skippedHours > 0 && <p key="skipped">{t('layers.gap.skipped', { n: unattributed.skippedHours })}</p>,
+          !money && unattributed.negativeBars > 0 && <p key="negative">{t('layers.gap.negative', { n: unattributed.negativeBars })}</p>,
+        ]
+      : []),
+  ]
 
   const csv = period ? apiUrl('/series', { resource, from: period.from, to: period.to, granularity, include_losses: true, format: 'csv', ...(money ? { value: 'cost' } : {}) }) : '#'
   const unit = money ? symbol : current ? prettyUnit(current.unit) : ''
   const amount = (v: number) => (money ? fmtMoney(v, site.currency) : `${fmtNumber(v)} ${unit}`)
   // Les jours par jour d'une machine : une barre par jour (par heure sur 24 h), jamais plus fin que ce que la période permet.
   const days = period?.days ?? 7
-  const dailyGranularity = days <= 1 ? 'hour' : days <= 100 ? 'day' : autoGranularity(days)
+  const dailyGranularity: Exclude<Gran, 'auto'> = days <= 1 ? 'hour' : days <= 100 ? 'day' : autoGranularity(days)
   const sideTotal = (side: 'prod' | 'cons') => model.totals[side]
   const modeHelp = t(MODES.find((m) => m.id === mode)!.help)
   const presetLabel = (p: Preset) => (p === '24h' ? t('layers.range.24h') : p === 'custom' ? t('layers.range.custom') : t('layers.range.days', { n: PRESET_DAYS[p] }))
@@ -213,18 +268,23 @@ export function LayersView({ site, tree, initialResource, initialEntity }: Props
         )}
       </div>
 
-      {byResource ? (
+      {invalidPeriod ? (
+        <p className="period-note" role="alert">{t('layers.period.invalid', { n: MAX_PERIOD_DAYS })}</p>
+      ) : byResource ? (
         <>
           <p className="muted layers-help">
             {modeHelp} {t(PER_KEY[granularity])} {t('layers.filterNote')}{money && ` ${t('layers.moneyNote')}`}
           </p>
 
-          <section className="chart-card">
-            {seriesQ.isError && <div className="overlay-msg is-error">{(seriesQ.error as Error).message}</div>}
-            {!seriesQ.isError && !seriesQ.isPending && model.layers.length === 0 && (
+          {loaded && <PeriodNote coverage={coverage} price={price} timezone={tz}>{gapNotes}</PeriodNote>}
+
+          <section className={`chart-card${stale ? ' is-stale' : ''}`} aria-busy={seriesQ.isFetching}>
+            {failure && <div className="overlay-msg is-error">{(failure as Error).message}</div>}
+            {!failure && (loaded || period === null) && model.layers.length === 0 && (
               <div className="overlay-msg">{t('layers.empty')}</div>
             )}
-            <LayersChart model={model} granularity={granularity} timezone={tz} style={style} mode={mode} theme={resolved} />
+            <LayersChart model={model} granularity={granularity} timezone={tz} style={style} mode={mode} theme={resolved} fill={fill} />
+            {hasGapLayer && unattributed && <p className="muted gap-help">{t('layers.gap.help', { names: names(unattributed.entities) })}</p>}
           </section>
 
           {model.layers.length > 0 && (
@@ -240,7 +300,7 @@ export function LayersView({ site, tree, initialResource, initialEntity }: Props
                 <tbody>
                   {model.layers.map((l) => (
                     <tr key={l.key}>
-                      <td><span className="sw" style={{ background: l.color }} />{l.name}</td>
+                      <td><span className={`sw${l.unattributed ? ' is-hatched' : ''}`} style={l.unattributed ? undefined : { background: l.color }} />{l.name}</td>
                       <td>{t(l.side === 'prod' ? 'io.output' : 'io.input')}</td>
                       <td className="num">{amount(l.total)}</td>
                       <td className="num">{sideTotal(l.side) > 0 ? fmtPercent(l.total / sideTotal(l.side)) : '—'}</td>

@@ -21,6 +21,8 @@ export interface DailyOptions {
   /** Montants en euros : valeur absolue (un revenu compte comme un montant). */
   money?: boolean
   unit?: string
+  /** Axe complet de la période ; par défaut, les seuls instants présents dans les séries. */
+  times?: string[]
 }
 
 /** Les ressources présentes dans les séries de la machine, dans l'ordre de première apparition. */
@@ -31,7 +33,8 @@ export function resourcesOf(flows: SeriesFlow[]): string[] {
 export function buildMachineDaily(flows: SeriesFlow[], o: DailyOptions): LayerModel {
   const unit = o.unit ?? flows[0]?.unit ?? ''
   const stamps = new Map<number, string>()
-  for (const f of flows) for (const p of f.points) stamps.set(Date.parse(p.t), p.t)
+  if (o.times) for (const t of o.times) stamps.set(Date.parse(t), t)
+  else for (const f of flows) for (const p of f.points) stamps.set(Date.parse(p.t), p.t)
   const order = [...stamps.keys()].sort((a, b) => a - b)
   const times = order.map((k) => stamps.get(k)!)
   const index = new Map(order.map((k, i) => [k, i]))
