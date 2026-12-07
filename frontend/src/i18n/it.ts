@@ -14,7 +14,7 @@ export const it: Dict = {
   'app.loading.text': "Connessione all'API.",
   'app.error.title': "L'API non risponde",
   'app.error.hint': "Avviala con {command} (nella cartella del progetto, con l'ambiente Python attivo), poi ricarica la pagina.",
-  'app.noData.banner': "Nessuna misura nel database per ora. Puoi descrivere lo stabilimento (zone, apparecchiature, flussi, sorgenti) e inserire un valore ora per ora in Amministrazione > Dati.",
+  'app.noData.banner': "Nessuna misura ricevuta per ora. Descrivi lo stabilimento (apparecchiature, flussi), poi assegna a ogni flusso la sua sorgente: un sensore che invia le sue letture (vedi la documentazione), una stima o una lettura manuale.",
 
   // --- navigazione, tema, lingua
   'nav.screens': 'Schermate',

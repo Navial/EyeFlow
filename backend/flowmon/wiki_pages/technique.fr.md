@@ -57,13 +57,14 @@ docker compose up -d
 | `flowmon serve` | démarre l'API (authentification active) ; la simulation est éteinte par défaut (`--simulate` pour la lancer) |
 | `flowmon purge-simulated [--project CODE] [--yes]` | supprime les données simulées d'une usine ; sans `--yes` : à blanc (affiche ce qui serait supprimé, ne modifie rien) |
 | `flowmon ingest-token create --name N \| list \| revoke ID [--project CODE]` | jetons d'envoi des lectures des capteurs réels (voir [Brancher un capteur](wiki:capteurs)) ; le secret n'est affiché qu'à la création |
+| `flowmon evaluate [--project CODE] [--hours N]` | passe d'évaluation à la main : recalcule les sources et évalue les alertes sur les dernières heures (le serveur le fait seul chaque heure) |
 | `flowmon create-user --email E --role R` | crée un compte actif ; le mot de passe est demandé sans écho |
 | `flowmon reset-password --email E` | génère un mot de passe temporaire |
 | `flowmon list-users` | liste les comptes |
 | `flowmon load-docs` | charge les pages de documentation livrées (ne remplace jamais un texte modifié) |
 | `flowmon deepl-check` | vérifie la clé DeepL : consommation et traduction d'essai |
 
-Options utiles de `serve` : `--port N`, `--simulate` (lance aussi la simulation en continu ; équivalent : variable `FLOWMON_SIMULATION=on`), `--simulate-parts LISTE` (parties facultatives de la simulation, voir la section 4), `--no-auth` (développement). L'API documente ses routes sur `http://127.0.0.1:8000/docs`.
+Options utiles de `serve` : `--port N`, `--simulate` (lance aussi la simulation en continu ; équivalent : variable `FLOWMON_SIMULATION=on`), `--simulate-parts LISTE` (parties facultatives de la simulation, voir la section 4), `--no-scheduler` (pas d'évaluation horaire ; variable `FLOWMON_SCHEDULER=off`), `--no-auth` (développement). L'API documente ses routes sur `http://127.0.0.1:8000/docs`.
 
 ## 4. La simulation de l'usine de démonstration
 

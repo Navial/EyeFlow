@@ -1,4 +1,4 @@
-"""Ligne de commande : flowmon check-config | load-config | simulate [--live] | purge-simulated | alerts evaluate|list | ingest-token create|list|revoke | status | serve | create-user | reset-password | list-users | load-docs | deepl-check."""
+"""Ligne de commande : flowmon check-config | load-config | simulate [--live] | purge-simulated | evaluate | alerts evaluate|list | ingest-token create|list|revoke | status | serve | create-user | reset-password | list-users | load-docs | deepl-check."""
 from __future__ import annotations
 
 import argparse
@@ -22,6 +22,7 @@ from .live import (DEFAULT_DAYS, DEFAULT_MARGIN, LiveSimulator, LiveUnavailable,
                    PARTS_IGNORED_MESSAGE, SIMULATION_OFF_MESSAGE, SimulationSettingError, describe_parts, parts_requested, prepare_settings,
                    refresh_value_sources, replay_drift_history, simulation_parts, simulation_requested)
 from . import alerts, projects
+from . import scheduler as periodic
 from .loader import LoaderError, apply_config, apply_migrations
 from .simulator import (SimulationError, apply_data_gaps, drift_checkpoints, generate, generate_prices, generate_sensor_values, load_sim_config, purge_direct_measurements,
                         refresh_daily_aggregate, split_series, unsourced_measured_flows, write_manual_readings, write_measurements, write_prices,
@@ -274,6 +275,38 @@ def cmd_alerts_evaluate(args):
     return 0
 
 
+def cmd_evaluate(args):
+    """`flowmon evaluate [--project CODE] [--hours N] [--no-notify]` : la passe de l'évaluation périodique (scheduler.py), à la main.
+
+    Pour chaque projet (ou le seul --project) : sources de valeur recalculées sur les N dernières heures terminées (bascule d'un capteur muet), puis
+    alertes (`alerts.evaluate`, idempotent). Le projet par défaut est laissé de côté si la simulation en continu tourne (elle le fait déjà).
+    Pour rejouer les seules alertes sur une période choisie : `flowmon alerts evaluate --since ... --as-of ...`."""
+    if args.hours < 1:
+        raise CliError("--hours doit être >= 1")
+    with _connect(args.database_url) as conn:
+        try:
+            results = periodic.run_pass(conn, now=periodic.utc_now(), hours=args.hours, project=args.project,
+                                        notify="none" if args.no_notify else "send")
+        except ValueError as exc:
+            raise CliError(str(exc)) from None
+    failed = 0
+    for r in results:
+        if r["status"] == "error":
+            failed += 1
+            print(f"Projet '{r['project']}' : ERREUR : {r['reason']}")
+        elif r["status"] == "skipped":
+            reason = {"simulation": "la simulation en continu tourne et l'évalue déjà", "no_site": "aucune usine chargée"}.get(r["reason"], r["reason"])
+            print(f"Projet '{r['project']}' : ignoré ({reason}).")
+        else:
+            refresh, summary = r["refresh"], r["alerts"] or {}
+            text = ("aucune source à recalculer" if refresh is None else
+                    f"{refresh['written']} valeur(s) de référence, {refresh['events_opened']} bascule(s) ouverte(s), {refresh['events_closed']} fermée(s)")
+            alert_text = (f"non évaluées ({summary['skipped']})" if summary.get("skipped") else
+                          f"{summary.get('created', 0)} créée(s), {summary.get('resolved', 0)} résolue(s)")
+            print(f"Projet '{r['project']}' ({args.hours} h) : sources : {text} ; alertes : {alert_text}.")
+    return 1 if failed else 0
+
+
 def cmd_alerts_list(args):
     """`flowmon alerts list [--all]` : alertes en cours (ou toutes avec --all)."""
     with _connect(args.database_url) as conn:
@@ -430,6 +463,7 @@ def cmd_serve(args):
                        "Pour la lancer : flowmon serve --simulate (ou FLOWMON_SIMULATION=on).")
     simulate = simulation_requested(flag=args.simulate)
     parts = simulation_parts(option=args.simulate_parts)             # SimulationSettingError si un nom est inconnu (même simulation éteinte : jamais ignoré en silence)
+    evaluation = periodic.settings_from_env(disabled=args.no_scheduler)      # SchedulerSettingError si FLOWMON_SCHEDULER(_HOURS) est illisible
 
     from .api.app import AUTH_OFF_WARNING, create_app
     auth = AuthSettings.from_env()                       # SettingsError si une variable FLOWMON_* est illisible
@@ -472,8 +506,14 @@ def cmd_serve(args):
     except (ConfigError, OSError) as exc:
         config_path = None
         print(f"Avertissement : édition depuis l'interface désactivée ({str(exc).splitlines()[0]}).")
+    if evaluation is None:
+        print("Évaluation périodique coupée (--no-scheduler ou FLOWMON_SCHEDULER=off) : sans simulation, ni bascule des capteurs muets ni alerte "
+              "tant qu'aucune donnée n'arrive (passe à la main : flowmon evaluate).")
+    else:
+        print(f"Évaluation périodique activée : sources et alertes de chaque projet au démarrage puis à chaque heure pleine "
+              f"(fenêtre de {evaluation.hours} h ; FLOWMON_SCHEDULER=off ou --no-scheduler pour la couper).")
     print(f"API sur http://{args.host}:{args.port}  (documentation interactive : /docs)")
-    uvicorn.run(create_app(args.database_url, live=live, auth=auth, config_path=config_path),
+    uvicorn.run(create_app(args.database_url, live=live, auth=auth, config_path=config_path, scheduler=evaluation),
                 host=args.host, port=args.port, log_level="info")
 
 
@@ -648,6 +688,13 @@ def build_parser():
     p.add_argument("--end", help="jour local AAAA-MM-JJ exclu (défaut : maintenant)")
     p.set_defaults(func=cmd_simulate)
 
+    p = sub.add_parser("evaluate", help="passe d'évaluation à la main : sources de valeur (bascule des capteurs muets) puis alertes, pour chaque projet")
+    p.add_argument("--project", help="code du projet (défaut : tous les projets)")
+    p.add_argument("--hours", type=int, default=periodic.DEFAULT_HOURS,
+                   help=f"dernières heures terminées recalculées (défaut : {periodic.DEFAULT_HOURS})")
+    p.add_argument("--no-notify", action="store_true", help="ne traite pas les notifications par e-mail")
+    p.set_defaults(func=cmd_evaluate)
+
     p = sub.add_parser("alerts", help="alertes : évaluer les règles, lister")
     alerts_sub = p.add_subparsers(dest="alerts_command", required=True)
     q = alerts_sub.add_parser("evaluate", help="évalue les règles d'alerte sur les dernières heures de données (idempotent) et notifie les nouvelles alertes")
@@ -692,6 +739,8 @@ def build_parser():
                    help="historique créé par la simulation si la base n'a aucune mesure (défaut : 60)")
     p.add_argument("--no-auth", action="store_true",
                    help="DÉVELOPPEMENT SEULEMENT : désactive l'authentification (équivaut à FLOWMON_AUTH=off)")
+    p.add_argument("--no-scheduler", action="store_true",
+                   help="coupe l'évaluation périodique (sources et alertes de chaque projet, toutes les heures ; allumée par défaut ; équivalent : FLOWMON_SCHEDULER=off)")
     p.set_defaults(func=cmd_serve)
 
     p = sub.add_parser("create-user", help="crée un compte ACTIF (c'est ainsi qu'on crée le premier admin)")
@@ -772,7 +821,7 @@ def main(argv=None):
     args = build_parser().parse_args(argv)
     try:
         return args.func(args) or 0
-    except (ConfigError, LoaderError, SimulationError, CliError, SettingsError, SimulationSettingError) as exc:
+    except (ConfigError, LoaderError, SimulationError, CliError, SettingsError, SimulationSettingError, periodic.SchedulerSettingError) as exc:
         print(f"Erreur : {exc}", file=sys.stderr)
         return 1
     except psycopg.OperationalError as exc:

@@ -1,0 +1,621 @@
+# =====================================================================
+# KIT DE TEST « données réelles » : copie de config/usine_demo.yaml
+#
+# Même usine (même `site.code` : usine_demo), mais une sélection de capteurs devient RÉELLE (`protocol: other`, `status: installed`,
+# modèle marqué « (test) ») : ils ne reçoivent leurs lectures QUE par POST /api/v1/ingest/readings, envoyées par
+# tools/test_kit/envoyer_lectures.py. Tous les autres capteurs restent simulés : sans simulation (`flowmon serve` sans --simulate),
+# ils restent silencieux. Mode d'emploi et résultats attendus : tools/test_kit/SCENARIOS.md.
+#
+# Lancer l'API AVEC ce fichier (`flowmon serve --config ..\tools\test_kit\usine_test.yaml`) : les modifications faites dans
+# l'interface (fuseau, horaires...) s'écrivent alors ici et pas dans config/usine_demo.yaml.
+#
+# Scénarios (S1 à S15, mêmes numéros dans le script et dans SCENARIOS.md) ; H = début de l'heure en cours (UTC) au moment de l'envoi :
+#   S1  index normal (+ une heure au-dessus du max 37 kWh vers H-30)  tableau_elec>compresseur:elec       cpt_compresseur_elec   index, facteur 1
+#   S2  principal muet -> capteur de secours (depuis H-8)              reseau_elec>tableau_elec:elec        cpt_reseau (délai 1 h) puis cpt_reseau_secours (index en impulsions, facteur 0,1)
+#   S3  capteur muet -> estimation (depuis H-6)                        tableau_elec>chaudiere:elec          cpt_chaudiere_elec (délai 1 h) puis est_chaudiere_nominale (lit le débit de mazout)
+#   S4  rebouclage connu (vers H-40)                                   eau_pluie>adoucisseur:eau_brute      cpt_eau_pluie          index en litres, facteur 0,001, rollover 100000
+#   S5  remise à zéro sans rebouclage (vers H-15)                      adoucisseur>egout:eau_sale           cpt_rejet_regeneration index, écart max 20 min
+#   S6  débit normal                                                   citerne_mazout>chaudiere:mazout      debitmetre_mazout      rate, L/h
+#   S7  débit avec un trou de 40 min > max_gap (heure H-20)            chaudiere>formeuse:vapeur            cpt_vapeur_formeuse    rate, écart max 10 min
+#   S8  lecture fausse puis corrigée (heures H-12 et H-11)             tableau_elec>premousseur:elec        cpt_premousseur_elec   index
+#   S9  lectures en retard qui complètent deux heures (H-6 et H-5)     tableau_elec>formeuse:elec           cpt_formeuse_elec      index
+#   S10 niveau de la citerne : baisse, stock bas (< 20 %), PLEIN vers H-10   citerne_mazout (level_sensor)  niv_citerne_mazout     % de la capacité, facteur 100 -> L
+#   S11 capteur jamais reçu (état never)                               tableau_elec>osmoseur:elec           cpt_osmoseur_elec
+#   S12 capteur muet SANS relais (depuis H-5) : alerte « pas de données »   chaudiere>premousseur:vapeur    cpt_vapeur_premousseur rate
+#   S13 quantité saisie par jour (source manuelle `entry: day`)        formeuse>expedition:produit_fini     saisie_expedition_jour (ajoutée ici, avant le capteur simulé)
+#   S14 relevés d'index saisis (source manuelle existante)             eau_ville>adoucisseur:eau_brute      rel_eau_ville_index puis est_eau_ville_fixe
+#   S15 envois refusés (capteur inconnu, simulé, prévu, valeur négative, instant futur...) et renvoi identique (doublons)
+#
+# Autres différences avec la démo : `site.name` (pour voir quel fichier est chargé) et la source `saisie_expedition_jour` (S13).
+# Les commentaires plus bas qui parlent de capteurs « simulés » décrivent la démo : pour ces 13 capteurs, ils ne valent plus ici.
+# Jamais avec la simulation (`--simulate`) : elle écrirait des valeurs simulées à côté des vraies.
+# =====================================================================
+
+version: 1
+
+site:
+  code: usine_demo
+  name: "Usine démo (test capteurs réels)"   # UN texte unique, non traduit et unique entre les projets (NOTES_N.md §6)
+  timezone: Europe/Brussels
+  currency: EUR
+  sampling_interval_minutes: 60      # 1 mesure par heure
+  # Horaires d'ouverture de l'usine (heures LOCALES du site, fin exclue ; un jour sans intervalle = fermé ; un poste de nuit s'écrit en deux intervalles :
+  # "22:00-24:00" un jour, "00:00-06:00" le lendemain). Ils servent à l'alerte « consommation hors ouverture » (NOTES_M.md §5). Sans `hours` : horaires non déclarés,
+  # aucune alerte de ce type. Cohérents avec les plannings de la démo (usine_demo.simulation.yaml) : prémousseur dès 4 h, formeuses jusqu'à 22 h.
+  # Une fois modifiés depuis l'application (onglet « Horaires de l'usine » des Alertes), ils ne sont plus écrasés par ce fichier.
+  hours:
+    mon: ["04:00-22:00"]
+    tue: ["04:00-22:00"]
+    wed: ["04:00-22:00"]
+    thu: ["04:00-22:00"]
+    fri: ["04:00-22:00"]
+    sat: ["04:00-14:00"]
+    sun: []
+  # Fermetures (dates incluses) : `kind: closed` (défaut) = arrêt planifié, `kind: open` = ouverture exceptionnelle. Jours fériés de la démo = `closed_dates` du simulateur.
+  closures:
+    - { from: 2026-11-11, to: 2026-11-11, label: "Armistice" }
+    - { from: 2026-12-25, to: 2026-12-25, label: "Noël" }
+    - { from: 2027-01-01, to: 2027-01-01, label: "Nouvel an" }
+
+# ---------------------------------------------------------------------
+# Ressources : unité = celle des mesures ET des tarifs. Couleur = flèches.
+#   category  : energy | water | utility | material. C'est aussi le GROUPE de la case à cocher
+#               « Ressources » de l'application (cocher un groupe coche toutes ses ressources).
+#   icon      : pictogramme (optionnel ; noms dans frontend/src/lib/icons.ts, sinon choisi d'après la catégorie).
+#   valuation : tariff = valeur en euros affichée en temps réel au tarif en vigueur (absent = pas d'euros).
+#               L'électricité (tarifs du contrat), le mazout et le polystyrène brut (prix saisi à chaque plein du stock, voir NOTES_F.md) l'ont ;
+#               les autres ressources suivront (prix saisis par commande).
+# ---------------------------------------------------------------------
+resources:
+  - { code: elec,        name: { en: "Electricity", fr: "Électricité", it: "Elettricità" },         unit: kWh, category: energy,  color: "#F5A623", icon: zap, valuation: tariff }
+  - { code: mazout,      name: { en: "Heating oil", fr: "Mazout", it: "Olio combustibile" },              unit: L,   category: energy,  color: "#6D4C41", icon: fuel, valuation: tariff }
+  - { code: vapeur,      name: { en: "Steam", fr: "Vapeur", it: "Vapore" },              unit: kg,  category: energy,  color: "#8E44AD", icon: cloud-fog }
+  - { code: chaleur,     name: { en: "Waste heat", fr: "Chaleur perdue", it: "Calore di scarto" },      unit: kWh, category: energy,  color: "#E74C3C", icon: thermometer-sun }
+  - { code: air,         name: { en: "Compressed air", fr: "Air comprimé", it: "Aria compressa" },        unit: m3,  category: utility, color: "#27AE60", icon: wind }
+  - { code: eau_brute,   name: { en: "Raw water (mains or rain)", fr: "Eau brute (ville ou pluie)", it: "Acqua grezza (rete idrica o piovana)" }, unit: m3, category: water, color: "#1F618D", icon: droplet }
+  - { code: eau_douce,   name: { en: "Softened water", fr: "Eau adoucie", it: "Acqua addolcita" },         unit: m3,  category: water,   color: "#3498DB", icon: droplets }
+  - { code: eau_osmosee, name: { en: "Reverse-osmosis water", fr: "Eau osmosée", it: "Acqua osmotizzata" },         unit: m3,  category: water,   color: "#00BCD4", icon: glass-water }
+  - { code: eau_sale,    name: { en: "Wastewater (discharge)", fr: "Eau sale (rejets)", it: "Acque reflue (scarichi)" },   unit: m3,  category: water,   color: "#7D6608", icon: droplet-off }
+  - { code: polystyrene, name: { en: "Polystyrene (raw beads)", fr: "Polystyrène (billes brutes)", it: "Polistirene (perle grezze)" }, unit: kg, category: material, color: "#90A4AE", icon: grip, valuation: tariff }
+  - { code: polystyrene_preexpanse, name: { en: "Pre-expanded polystyrene", fr: "Polystyrène pré-expansé", it: "Polistirene preespanso" }, unit: kg, category: material, color: "#F06292", icon: popcorn }
+  - { code: produit_fini, name: { en: "Moulded parts (finished product)", fr: "Pièces moulées (produit fini)", it: "Pezzi stampati (prodotto finito)" }, unit: kg, category: material, color: "#C0CA33", icon: package }
+  # Sel de régénération de l'adoucisseur : livré par palettes de 500 kg dans un petit stock SANS capteur de niveau (livraisons et relevés de jauge saisis, niveau déduit : NOTES_L.md §B).
+  - { code: sel,         name: { en: "Regeneration salt", fr: "Sel de régénération", it: "Sale di rigenerazione" },    unit: kg,  category: material, color: "#00897B", icon: box, valuation: tariff }
+# ---------------------------------------------------------------------
+# Séries de prix horaires (prix du marché). Les tarifs « indexés » (`series`) les lisent.
+# Prix en devise du site PAR UNITÉ de la ressource (ici €/kWh). Les valeurs sont écrites en
+# base par le simulateur (POC) puis par un connecteur de prix (ENTSO-E, plus tard).
+# ---------------------------------------------------------------------
+price_series:
+  - { code: spot_be, name: "Prix day-ahead Belgique (€/kWh)", resource: elec,
+      description: "Prix horaire du marché de l'électricité pour la veille du jour de livraison" }
+
+# ---------------------------------------------------------------------
+# Zones : hiérarchie utilisée pour les niveaux de zoom
+# (usine > zone > machine). `exterieur_in` / `exterieur_out` = hors du périmètre de l'usine (voir `boundary`).
+# ---------------------------------------------------------------------
+zones:
+  # Frontière de l'usine : `boundary: in` = extérieur d'où l'on reçoit (réseau, fournisseurs ; reçoit aussi l'injection du surplus solaire) ;
+  # `boundary: out` = extérieur où l'on envoie (pertes, rejets, expédition). Sans `boundary` : zone intérieure.
+  - { code: exterieur_in,  boundary: in,  name: { en: "Outside: Input", fr: "Extérieur : Input", it: "Esterno: Input" } }
+  - { code: exterieur_out, boundary: out, name: { en: "Outside: Output", fr: "Extérieur : Output", it: "Esterno: Output" } }
+  - { code: usine,      name: { en: "Demo plant", fr: "Usine démo", it: "Stabilimento demo" } }
+  - { code: energie,    name: { en: "Energy", fr: "Énergie", it: "Energia" },    parent: usine }
+  - { code: utilites,   name: { en: "Utilities", fr: "Utilités", it: "Servizi ausiliari" },   parent: usine }
+  - { code: production, name: { en: "Production", fr: "Production", it: "Produzione" }, parent: usine }
+
+# ---------------------------------------------------------------------
+# Équipements (nœuds du diagramme) : réseau, machine, cuve, sortie... Il n'y a pas de « rôle » (source, machine...) :
+# la nature d'un équipement se lit dans ses flux. Pas de type ni de caractéristiques libres : ce qui compte est dans
+# `description` et dans `usage` / `max` des flux.
+#   display : aide optionnelle au dessin : icon (pictogramme, ex. { icon: flame }) ; le diagramme se place automatiquement.
+# ---------------------------------------------------------------------
+entities:
+  # --- Sources (producteurs / fournisseurs) ---
+  - { code: reseau_elec,     name: { en: "Electrical grid", fr: "Réseau électrique", it: "Rete elettrica" }, zone: exterieur_in, display: { icon: plug-zap },
+      description: "Soutirage ET injection du surplus solaire" }
+  - { code: eau_ville,       name: { en: "Mains water", fr: "Eau de ville", it: "Acqua di rete" },      zone: exterieur_in, display: { icon: building-2 } }
+  - { code: eau_pluie,       name: { en: "Rainwater", fr: "Eau de pluie", it: "Acqua piovana" },      zone: exterieur_in, display: { icon: cloud-rain } }
+  # Citerne : un capteur de niveau (relevés) ET un débitmètre de sortie, dont on recoupe les valeurs. Un plein est
+  # détecté quand le niveau monte ; son prix est alors demandé (écran Administration et fenêtre orange de la vue Usine).
+  # Un plein est une hausse de niveau d'au moins 3 % de la capacité en une heure (valeur fixe).
+  - { code: citerne_mazout,  name: { en: "Heating oil tank", fr: "Citerne mazout", it: "Cisterna olio combustibile" },    zone: energie, display: { icon: barrel },
+      description: "Capacité 10 000 L (voir l'entrée « stockage » ci-dessous). Capteur de niveau intégré + débitmètre de sortie (recoupés pour vérifier la cohérence)",
+      # Capteur de niveau DÉCLARÉ comme un vrai matériel (rattaché à l'équipement ; ses relevés sont `storage_reading`). Simulé dans la démo : avec le vrai capteur,
+      # `protocol: modbus`, `status: installed` et `connection`.
+      level_sensor: { code: niv_citerne_mazout, protocol: other, model: "Sonde de niveau (test) : envoie le % de la capacité", status: installed,
+                      factor: 100, max_gap_minutes: 30 } }
+  - { code: fournisseur_mazout, name: { en: "Heating oil supplier", fr: "Fournisseur de mazout", it: "Fornitore di olio combustibile" }, zone: exterieur_in, display: { icon: truck } }
+  - { code: fournisseur_pse, name: { en: "Polystyrene supplier", fr: "Fournisseur de polystyrène", it: "Fornitore di polistirene" }, zone: exterieur_in, display: { icon: truck },
+      description: "Billes de polystyrène expansible (matière première), livrées par camion dans le silo de billes brutes" }
+  - { code: fournisseur_sel, name: { en: "Salt supplier", fr: "Fournisseur de sel", it: "Fornitore di sale" }, zone: exterieur_in, display: { icon: truck },
+      description: "Sel en sacs de 25 kg, livré par palettes de 500 kg (20 sacs)" }
+  - { code: panneau_solaire, name: { en: "Solar panels", fr: "Panneaux solaires", it: "Pannelli solari" }, zone: energie, display: { icon: sun },
+      description: "Puissance crête : 99 kWc" }
+
+  # --- Distribution ---
+  - { code: tableau_elec,    name: { en: "Main switchboard", fr: "Tableau électrique général", it: "Quadro elettrico generale" }, zone: energie, display: { icon: circuit-board } }
+
+  # --- Machines : utilités ---
+  - { code: chaudiere,   name: { en: "Boiler", fr: "Chaudière", it: "Caldaia" },   zone: utilites, display: { icon: flame },
+      description: "Puissance : 400 kW, combustible : mazout" }
+  - { code: compresseur, name: { en: "Compressor", fr: "Compresseur", it: "Compressore" }, zone: utilites, display: { icon: gauge },
+      description: "Puissance : 37 kW" }
+  - { code: adoucisseur, name: { en: "Water softener", fr: "Adoucisseur", it: "Addolcitore" }, zone: utilites, display: { icon: flask-conical } }
+  # Stock livré SANS capteur de niveau : les livraisons sont saisies dans l'application, un relevé de jauge mensuel recale le niveau déduit (dernier relevé + livraisons - sorties).
+  - { code: stock_sel,   name: { en: "Salt store", fr: "Stock de sel", it: "Deposito di sale" }, zone: utilites, display: { icon: container },
+      description: "Sel de régénération de l'adoucisseur. Capacité 800 kg. Pas de capteur de niveau : livraisons saisies, niveau déduit et recalé par un relevé de jauge mensuel" }
+  - { code: osmoseur,    name: { en: "Reverse-osmosis unit", fr: "Osmoseur", it: "Unità a osmosi inversa" },    zone: utilites, display: { icon: filter } }
+
+  # --- Machines : production ---
+  - { code: premousseur, name: { en: "Pre-expander", fr: "Prémousseur", it: "Preespansore" }, zone: production, display: { icon: expand },
+      description: "Pré-expansion des billes (vapeur, électricité, air comprimé) avant stockage en silos" }
+  - { code: formeuse,    name: { en: "Moulding machine", fr: "Formeuse", it: "Stampatrice" },    zone: production, display: { icon: stamp } }
+  - { code: radiateur,   name: { en: "Radiator", fr: "Radiateur", it: "Radiatore" },   zone: production, display: { icon: heater },
+      description: "Circuit d'eau douce en échange avec la formeuse" }
+  # Second stock livré (après la citerne de mazout) : un camion le remplit, la hausse de niveau est un plein à chiffrer. Il reçoit de l'EXTÉRIEUR
+  # (fournisseur_pse, zone « in »), contrairement à silo_pse ci-dessous, rempli par le prémousseur : celui-là n'a jamais de plein.
+  - { code: silo_pse_brut, name: { en: "Raw bead silo", fr: "Silo de billes brutes", it: "Silo di perle grezze" }, zone: production, display: { icon: cylinder },
+      description: "Billes brutes livrées par camion, en attente du prémousseur. Capacité 12 000 kg. Capteur de niveau intégré",
+      level_sensor: { code: niv_silo_pse_brut, protocol: simulated, model: "Pesons de silo (exemple, simulés)", status: simulated } }
+  - { code: silo_pse,    name: { en: "Storage silos", fr: "Silos de stockage", it: "Silos di stoccaggio" }, zone: production, display: { icon: cylinder },
+      description: "Billes pré-expansées en attente des formeuses (pas de flux tendu). Capacité 8 000 kg." }
+
+  # --- Sorties du système (pertes) ---
+  - { code: egout,          name: { en: "Sewer (wastewater)", fr: "Égout (eau sale)", it: "Fognatura (acque reflue)" },     zone: exterieur_out, display: { icon: waves } }
+  - { code: pertes_chaleur, name: { en: "Heat losses", fr: "Pertes de chaleur", it: "Perdite di calore" },    zone: exterieur_out, display: { icon: thermometer-sun } }
+  - { code: fuites_air,     name: { en: "Compressed-air leaks", fr: "Fuites d'air comprimé", it: "Perdite di aria compressa" }, zone: exterieur_out, display: { icon: wind } }
+  - { code: dechets_matiere, name: { en: "Material waste", fr: "Déchets de matière", it: "Scarti di materiale" },  zone: exterieur_out, display: { icon: trash-2 },
+      description: "Rebuts et chutes de polystyrène" }
+  - { code: expedition,     name: { en: "Shipping", fr: "Expédition", it: "Spedizione" },           zone: exterieur_out, display: { icon: package-check },
+      description: "Pièces moulées livrées : sortie utile, pas une perte" }
+
+# ---------------------------------------------------------------------
+# Flux (flèches). Un flux = une direction + une ressource.
+#   loss: true            -> perte (Output (perte) : le flux sort du système)
+#   usage: consumption (défaut) | transit | storage : comment l'équipement de DESTINATION utilise ce flux (son Input) :
+#                           consommé / traverse sans être consommé (tableau, circuit d'eau) / alimente un stock
+#   max:                  consommation maximale par heure (consumption) ou capacité du stock (storage), dans l'unité de la ressource
+#                           (une seule capacité par stock, même si plusieurs entrées sont en `storage`). Pour une consommation, dépasser ce maximum lève une alerte « maximum dépassé ».
+#   low_pct:              (entrée `storage` seulement) seuil de stock bas, en % de la capacité : en dessous, alerte « stock bas » (absent = défaut de la règle, 15 %)
+#   mode: measured (défaut) | estimated | computed (déduit d'un bilan)
+#   code: optionnel ; par défaut  <from>><to>:<resource>
+#         (à renseigner quand un tarif ou un capteur doit le référencer)
+#   sources: les sources de la valeur du flux (capteur simulé, estimation, relevé manuel : voir les exemples ci-dessous et NOTES_H.md). Un flux `measured`
+#         sans source n'a AUCUNE valeur : le simulateur n'écrit plus de mesure « directe » (NOTES_L.md §A). Un flux `computed` n'a jamais de source.
+# ---------------------------------------------------------------------
+flows:
+  # --- Électricité ---
+  # RÈGLE DE LA DÉMO (NOTES_L.md §A) : tout flux `measured` a au moins une source ; dans la démo, tout capteur est SIMULÉ (`protocol: simulated`, `status: simulated`) :
+  # le simulateur écrit sa série (vérité x (1 + biais + bruit), réglages dans le bloc `sensors:` de usine_demo.simulation.yaml) et la valeur de référence en vient.
+  # Un flux `computed` (pertes, livraisons) n'a pas de source : sa valeur se déduit d'un bilan. Avec du vrai matériel : `protocol: modbus`, `status: installed`, `connection: {...}`.
+  - from: panneau_solaire
+    to: tableau_elec
+    resource: elec
+    usage: transit
+    description: { en: "Solar self-consumption", fr: "Autoconsommation solaire", it: "Autoconsumo solare" }
+    sources:
+      - { code: cpt_pv_production, kind: sensor, protocol: simulated, model: "Compteur d'énergie Modbus (exemple, simulé)", status: simulated,
+          name: { en: "Solar production meter", fr: "Compteur de production solaire", it: "Contatore di produzione fotovoltaica" } }
+  - from: panneau_solaire
+    to: reseau_elec
+    resource: elec
+    code: injection_pv
+    usage: transit                   # le surplus traverse l'usine vers le réseau : il n'est pas CONSOMMÉ (pas d'alerte de consommation anormale)
+    description: { en: "Solar surplus fed into the grid", fr: "Injection du surplus solaire sur le réseau", it: "Immissione del surplus solare in rete" }
+    sources:
+      - { code: cpt_pv_injection, kind: sensor, protocol: simulated, model: "Compteur bidirectionnel Modbus (exemple, simulé)", status: simulated,
+          name: { en: "Grid injection meter", fr: "Compteur d'injection sur le réseau", it: "Contatore di immissione in rete" } }
+  # (a) DEUX capteurs sur le même flux : le principal sert de référence ; s'il ne donne plus de valeur, le capteur de secours prend le relais
+  # (bascule automatique + événement, voir NOTES_H.md). Les deux sont SIMULÉS (`protocol: simulated`) : leurs écarts et leurs pannes sont réglés dans
+  # usine_demo.simulation.yaml (section `sensors`). Délais de grâce courts (1 h) : l'heure qui vient de finir reste « en attente » d'un capteur muet 1 h de plus. Avec le vrai matériel : `protocol: modbus`, `status: installed` et `connection: { host: ..., port: 502, unit_id: 1 }`.
+  - from: reseau_elec
+    to: tableau_elec
+    resource: elec
+    usage: transit
+    description: { en: "Draw from the grid", fr: "Soutirage sur le réseau", it: "Prelievo dalla rete" }
+    sources:
+      - { code: cpt_reseau, kind: sensor, protocol: other, model: "Compteur réseau principal (test) : index en kWh", status: installed, nature: index, factor: 1, stale_after_hours: 1,
+          name: { en: "Grid meter (main)", fr: "Compteur réseau (principal)", it: "Contatore di rete (principale)" } }
+      - { code: cpt_reseau_secours, kind: sensor, protocol: other, model: "Compteur réseau de secours (test) : index en impulsions de 0,1 kWh", status: installed, nature: index, factor: 0.1,
+          name: { en: "Grid meter (backup)", fr: "Compteur réseau (secours)", it: "Contatore di rete (riserva)" } }
+  - from: tableau_elec
+    to: compresseur
+    resource: elec
+    max: 37
+    sources:
+      - { code: cpt_compresseur_elec, kind: sensor, protocol: other, model: "Compteur d'énergie (test) : index en kWh", status: installed, nature: index, factor: 1,
+          name: { en: "Compressor energy meter", fr: "Compteur d'énergie du compresseur", it: "Contatore di energia del compressore" } }
+  # (b) UN capteur + DEUX estimations calculées différemment (toutes actives en parallèle ; seule la première utilisable sert de référence, ici le capteur) :
+  #   - puissance nominale x marche : la chaudière « marche » quand elle brûle plus de 2 L/h de mazout (en veille : 1,5 L/h) ; elle absorbe alors ~4,5 kW
+  #     (mesuré dans la simulation : 4,4 kWh/h en marche, 3,0 en veille) ;
+  #   - profil horaire : 115 kWh par jour, plus forte pendant les horaires de production (valeurs d'EXEMPLE FICTIVES ; le même total vaut pour le week-end,
+  #     d'où un écart plus grand le dimanche). Volontairement trop haut (la consommation réelle est d'environ 97 kWh par jour : profil calé sur une ancienne
+  #     chaudière) : la DÉRIVE de la démo. Écart d'environ 19 % avec le capteur sur 24 h, au-delà des 15 % tolérés par défaut : alerte « écart entre sources ».
+  # Quand le capteur se tait, l'estimation « puissance nominale » prend le relais (bascule + événement) ; pas de contrôle de dérive pendant une bascule.
+  - from: tableau_elec
+    to: chaudiere
+    resource: elec
+    description: { en: "Burner, pumps", fr: "Brûleur, pompes", it: "Bruciatore, pompe" }       # HYPOTHÈSE
+    sources:
+      - { code: cpt_chaudiere_elec, kind: sensor, protocol: other, model: "Compteur d'énergie (test) : index en kWh, se tait", status: installed, nature: index, factor: 1, stale_after_hours: 1,
+          name: { en: "Boiler energy meter", fr: "Compteur d'énergie chaudière", it: "Contatore di energia caldaia" } }
+      - { code: est_chaudiere_nominale, kind: estimate, method: nominal_power,
+          name: { en: "Nominal power x running time", fr: "Puissance nominale x marche", it: "Potenza nominale x funzionamento" },
+          params: { power_per_hour: 4.5, running_flow: "citerne_mazout>chaudiere:mazout", running_threshold: 2, idle_per_hour: 3.0 } }
+      - { code: est_chaudiere_profil, kind: estimate, method: hourly_profile,
+          name: { en: "Typical daily profile", fr: "Profil journalier type", it: "Profilo giornaliero tipo" },
+          params: { weekday: [3, 3, 3, 3, 3.3, 3.3, 4.7, 4.7, 4.7, 4.7, 4.7, 4.7, 4.7, 4.7, 4.7, 4.7, 4.4, 4.4, 4.4, 4.4, 4.4, 4.4, 3, 3],
+                    weekend: [3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3],
+                    total_per_day: 115 } }
+  - from: tableau_elec
+    to: osmoseur
+    resource: elec
+    description: { en: "High-pressure pump", fr: "Pompe haute pression", it: "Pompa ad alta pressione" }       # HYPOTHÈSE
+    sources:
+      - { code: cpt_osmoseur_elec, kind: sensor, protocol: other, model: "Compteur d'énergie (test) : n'envoie jamais rien", status: installed, nature: index,
+          name: { en: "Reverse-osmosis energy meter", fr: "Compteur d'énergie de l'osmoseur", it: "Contatore di energia dell'unità a osmosi" } }
+  - from: tableau_elec
+    to: premousseur
+    resource: elec
+    max: 17                          # kWh/h : le prémousseur ne dépasse jamais ~16,5 kWh/h en marche normale (alerte « maximum dépassé » au-delà)
+    sources:
+      - { code: cpt_premousseur_elec, kind: sensor, protocol: other, model: "Compteur d'énergie (test) : une lecture fausse puis corrigée", status: installed, nature: index, factor: 1,
+          name: { en: "Pre-expander energy meter", fr: "Compteur d'énergie du prémousseur", it: "Contatore di energia del preespansore" } }
+  - from: tableau_elec
+    to: formeuse
+    resource: elec
+    sources:
+      - { code: cpt_formeuse_elec, kind: sensor, protocol: other, model: "Compteur d'énergie (test) : lectures en retard", status: installed, nature: index, factor: 1,
+          name: { en: "Moulding-machine energy meter", fr: "Compteur d'énergie de la formeuse", it: "Contatore di energia della stampatrice" } }
+
+  # --- Mazout et vapeur ---
+  # Livraison de mazout : pas de capteur, déduite du niveau (hausse de niveau + sortie de l'heure), donc `computed`.
+  - from: fournisseur_mazout
+    to: citerne_mazout
+    resource: mazout
+    mode: computed
+    usage: storage
+    max: 10000
+    low_pct: 20                      # alerte « stock bas » sous 20 % de la capacité (défaut de la règle : 15 %)
+    description: { en: "Fuel deliveries (deduced from the tank level)", fr: "Livraisons de mazout (déduites du niveau de la citerne)", it: "Consegne di olio combustibile (dedotte dal livello della cisterna)" }
+  - from: citerne_mazout
+    to: chaudiere
+    resource: mazout
+    max: 60                          # capacité du brûleur (L/h) : seul le pic du lundi matin (remise en température) la dépasse parfois (alerte « maximum dépassé »)
+    sources:
+      - { code: debitmetre_mazout, kind: sensor, protocol: other, model: "Débitmètre mazout (test) : débit en L/h", status: installed, nature: rate, factor: 1, max_gap_minutes: 15,
+          name: { en: "Fuel flow meter (pulses)", fr: "Débitmètre de mazout (impulsions)", it: "Misuratore di portata dell'olio combustibile (impulsi)" } }
+  - from: chaudiere
+    to: formeuse
+    resource: vapeur
+    sources:
+      - { code: cpt_vapeur_formeuse, kind: sensor, protocol: other, model: "Débitmètre de vapeur (test) : débit en kg/h, un trou de 40 min", status: installed, nature: rate, factor: 1, max_gap_minutes: 10,
+          name: { en: "Steam flow meter (moulding machine)", fr: "Débitmètre de vapeur (formeuse)", it: "Misuratore di vapore (stampatrice)" } }
+  - from: chaudiere
+    to: premousseur
+    resource: vapeur
+    sources:
+      - { code: cpt_vapeur_premousseur, kind: sensor, protocol: other, model: "Débitmètre de vapeur (test) : débit en kg/h, se tait sans relais", status: installed, nature: rate, factor: 1,
+          name: { en: "Steam flow meter (pre-expander)", fr: "Débitmètre de vapeur (prémousseur)", it: "Misuratore di vapore (preespansore)" } }
+
+  # --- Air comprimé ---
+  # (c) « Flux non équipé » : AUCUN capteur, uniquement des estimations (la première, ici, sert de référence ; l'autre se compare). Valeurs d'EXEMPLE FICTIVES :
+  #   - ratio : ~3,6 m3 d'air par kWh de la formeuse (rapport mesuré dans la simulation : 3,63 ; il varie avec la charge) ;
+  #   - débit fixe : ~145 m3/h pendant les horaires de la formeuse (lundi-vendredi 6-22 h, samedi 6-14 h ; mesuré : 144 m3/h en marche), sans connaître les jours fériés.
+  - from: compresseur
+    to: formeuse
+    resource: air
+    sources:
+      - { code: est_air_formeuse_ratio, kind: estimate, method: flow_ratio,
+          name: { en: "Ratio to moulding-machine electricity", fr: "Ratio de l'électricité de la formeuse", it: "Rapporto con l'elettricità della stampatrice" },
+          params: { flow: "tableau_elec>formeuse:elec", ratio: 3.6 } }
+      - { code: est_air_formeuse_fixe, kind: estimate, method: fixed_rate,
+          name: { en: "Fixed rate during working hours", fr: "Débit fixe pendant les horaires", it: "Portata fissa negli orari di lavoro" },
+          params: { quantity_per_hour: 145, schedule: [ { days: [1, 2, 3, 4, 5], from: 6, to: 22 }, { days: [6], from: 6, to: 14 } ] } }
+  # (f) Capteur POSÉ TARDIVEMENT (`valid_from` : 28/10/2026) + estimation à ratio PÉRIMÉ : avant la pose, l'estimation est la seule référence (100 % estimé) ; après,
+  #   le capteur prend la tête et l'estimation, calée sur un ancien réglage (0,36 m3 d'air par kg de billes brutes au lieu de ~0,30 mesuré, buses remplacées), DÉRIVE
+  #   d'environ +21 % : alerte « écart entre sources » en cours. Valeurs d'EXEMPLE FICTIVES.
+  - from: compresseur
+    to: premousseur
+    resource: air
+    sources:
+      - { code: cpt_air_premousseur, kind: sensor, protocol: simulated, model: "Débitmètre d'air massique (exemple, simulé)", status: simulated,
+          valid_from: 2026-10-28,
+          name: { en: "Air flow meter (fitted 28 Oct)", fr: "Débitmètre d'air (posé le 28/10)", it: "Misuratore d'aria (installato il 28/10)" } }
+      - { code: est_air_premousseur_ratio, kind: estimate, method: flow_ratio,
+          name: { en: "Ratio to raw beads (old setting)", fr: "Ratio des billes brutes (ancien réglage)", it: "Rapporto con le perle grezze (vecchia taratura)" },
+          params: { flow: "silo_pse_brut>premousseur:polystyrene", ratio: 0.36 } }
+
+  # --- Polystyrène : matière première -> pré-expansion -> silos -> expansion finale (formeuses) ---
+  # Livraison de billes : pas de capteur, déduite du niveau du silo, donc `computed` (comme le mazout).
+  - from: fournisseur_pse
+    to: silo_pse_brut
+    resource: polystyrene
+    mode: computed
+    usage: storage
+    max: 12000
+    description: { en: "Raw bead deliveries (deduced from the silo level)", fr: "Livraisons de billes brutes (déduites du niveau du silo)", it: "Consegne di perle grezze (dedotte dal livello del silo)" }
+  - from: silo_pse_brut
+    to: premousseur
+    resource: polystyrene
+    description: { en: "Raw beads", fr: "Billes brutes", it: "Perle grezze" }
+    sources:
+      - { code: cpt_billes_brutes_sortie, kind: sensor, protocol: simulated, model: "Doseur pondéral (exemple, simulé)", status: simulated,
+          name: { en: "Raw bead weigh feeder", fr: "Doseur pondéral des billes brutes", it: "Dosatore ponderale delle perle grezze" } }
+  - from: premousseur
+    to: silo_pse
+    resource: polystyrene_preexpanse
+    usage: storage
+    max: 8000
+    description: { en: "Pre-expanded beads sent to storage", fr: "Billes pré-expansées stockées", it: "Perle preespanse inviate allo stoccaggio" }
+    sources:
+      - { code: cpt_billes_preexpansees_entree, kind: sensor, protocol: simulated, model: "Débitmètre massique (exemple, simulé)", status: simulated,
+          name: { en: "Pre-expanded beads mass meter (silo inlet)", fr: "Débitmètre massique de billes pré-expansées (entrée des silos)", it: "Misuratore di massa delle perle preespanse (ingresso silos)" } }
+  - from: silo_pse
+    to: formeuse
+    resource: polystyrene_preexpanse
+    description: { en: "Feeding the moulding machines (the stock decouples the two machines)", fr: "Alimentation des formeuses (le stock découple les deux machines)", it: "Alimentazione delle stampatrici (lo stock rende indipendenti le due macchine)" }
+    sources:
+      - { code: cpt_billes_preexpansees_sortie, kind: sensor, protocol: simulated, model: "Débitmètre massique (exemple, simulé)", status: simulated,
+          name: { en: "Pre-expanded beads mass meter (silo outlet)", fr: "Débitmètre massique de billes pré-expansées (sortie des silos)", it: "Misuratore di massa delle perle preespanse (uscita silos)" } }
+  - from: formeuse
+    to: expedition
+    resource: produit_fini
+    description: { en: "Moulded parts", fr: "Pièces moulées", it: "Pezzi stampati" }
+    sources:
+      # KIT DE TEST : quantité expédiée saisie PAR JOUR (source manuelle `entry: day`), répartie sur les heures de la formeuse. Délai de 24 h :
+      # la saisie d'un jour arrive le lendemain, ses heures restent « en attente » sans alerte « pas de données ».
+      - { code: saisie_expedition_jour, kind: manual, stale_after_hours: 24,
+          name: { en: "Shipped weight per day (entered)", fr: "Poids expédié par jour (saisi)", it: "Peso spedito al giorno (inserito)" },
+          params: { entry: day, distribute: profile,
+                    weekday: [0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0],
+                    weekend: [0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] } }
+      - { code: cpt_pesage_expedition, kind: sensor, protocol: simulated, model: "Pont-bascule / pesage (exemple, simulé)", status: simulated,
+          name: { en: "Shipping weighing scale", fr: "Pesage à l'expédition", it: "Pesatura alla spedizione" } }
+
+  # --- Eau : ville / pluie -> adoucisseur -> osmoseur -> chaudière ---
+  # (d) Source MANUELLE : le compteur d'eau de ville est relevé à la main chaque lundi à 8 h (index cumulé, en m3). La consommation entre deux relevés est répartie
+  #   sur les heures de la semaine selon le profil. Après le dernier relevé, une estimation à débit fixe prend le relais jusqu'au relevé suivant (bascule + événement) ;
+  #   une seconde estimation (profil dont le total journalier est tiré des relevés) est calculée en parallèle, pour comparer. Les relevés de la démo sont GÉNÉRÉS
+  #   par le simulateur (section `manual_readings` de usine_demo.simulation.yaml) ; ~0,5 m3/h en marche, valeurs d'EXEMPLE FICTIVES.
+  - from: eau_ville
+    to: adoucisseur
+    resource: eau_brute
+    sources:
+      - { code: rel_eau_ville_index, kind: manual, stale_after_hours: 1,
+          name: { en: "Weekly meter reading", fr: "Relevé hebdomadaire du compteur", it: "Lettura settimanale del contatore" },
+          params: { distribute: profile,
+                    weekday: [0, 0, 0, 0, 1, 1, 4.7, 4.7, 4.7, 4.7, 4.7, 4.7, 4.7, 4.7, 4.7, 4.7, 3.7, 3.7, 3.7, 3.7, 3.7, 3.7, 0, 0],
+                    weekend: [0, 0, 0, 0, 0.5, 0.5, 2.3, 2.3, 2.3, 2.3, 1.8, 1.8, 1.8, 1.8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] } }
+      - { code: est_eau_ville_fixe, kind: estimate, method: fixed_rate,
+          name: { en: "Fixed rate during working hours", fr: "Débit fixe pendant les horaires", it: "Portata fissa negli orari di lavoro" },
+          params: { quantity_per_hour: 0.5, schedule: [ { days: [1, 2, 3, 4, 5], from: 6, to: 22 }, { days: [6], from: 6, to: 14 } ] } }
+      - { code: est_eau_ville_profil, kind: estimate, method: hourly_profile,
+          name: { en: "Profile scaled to the meter readings", fr: "Profil calé sur les relevés", it: "Profilo basato sulle letture" },
+          params: { weekday: [0, 0, 0, 0, 1, 1, 4.7, 4.7, 4.7, 4.7, 4.7, 4.7, 4.7, 4.7, 4.7, 4.7, 3.7, 3.7, 3.7, 3.7, 3.7, 3.7, 0, 0],
+                    weekend: [0, 0, 0, 0, 0.5, 0.5, 2.3, 2.3, 2.3, 2.3, 1.8, 1.8, 1.8, 1.8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                    anchor: rel_eau_ville_index } }
+  - from: eau_pluie
+    to: adoucisseur
+    resource: eau_brute
+    sources:
+      - { code: cpt_eau_pluie, kind: sensor, protocol: other, model: "Compteur d'eau (test) : index en litres, 5 chiffres", status: installed, nature: index, factor: 0.001, rollover: 100000,
+          name: { en: "Rainwater meter", fr: "Compteur d'eau de pluie", it: "Contatore d'acqua piovana" } }
+  # (g) Dérive qui se FERME : le débitmètre est encrassé du 4/11 au 13/11 (il lit ~30 % de trop, voir `sensors.cpt_eau_douce_osmoseur.bias_changes` du fichier de simulation),
+  #   puis RECALIBRÉ le 13/11 à 8 h : l'estimation (ratio de l'eau osmosée) s'écarte du capteur d'environ -20 % pendant cette période (alerte « écart entre sources »),
+  #   puis redevient cohérente (écart d'environ +5 %) : l'événement se termine le 14/11 à 9 h (dans les 7 jours que la page Flux affiche).
+  - from: adoucisseur
+    to: osmoseur
+    resource: eau_douce
+    sources:
+      - { code: cpt_eau_douce_osmoseur, kind: sensor, protocol: simulated, model: "Débitmètre électromagnétique (exemple, simulé)", status: simulated,
+          name: { en: "Softened-water flow meter", fr: "Débitmètre d'eau adoucie", it: "Misuratore d'acqua addolcita" } }
+      - { code: est_eau_douce_ratio, kind: estimate, method: flow_ratio,
+          name: { en: "Ratio to the osmosis water (1 / 0.73)", fr: "Ratio de l'eau osmosée (1 / 0,73)", it: "Rapporto con l'acqua osmotizzata (1 / 0,73)" },
+          params: { flow: "osmoseur>chaudiere:eau_osmosee", ratio: 1.37 } }
+  - from: adoucisseur
+    to: radiateur
+    resource: eau_douce
+    sources:
+      - { code: cpt_appoint_circuit, kind: sensor, protocol: simulated, model: "Compteur d'eau électromagnétique (exemple, simulé)", status: simulated,
+          name: { en: "Circuit make-up water meter", fr: "Compteur d'appoint du circuit", it: "Contatore di reintegro del circuito" } }
+  # (e) Capteur PLANIFIÉ (pas encore posé : il ne fournit jamais de valeur) + estimation, qui sert donc de référence en attendant la pose.
+  #   Estimation : ~0,0115 m3 d'eau osmosée par litre de mazout brûlé (rapport mesuré dans la simulation : 0,0109 ; valeur d'EXEMPLE FICTIVE).
+  - from: osmoseur
+    to: chaudiere
+    resource: eau_osmosee
+    sources:
+      - { code: cpt_eau_osmosee, kind: sensor, protocol: mbus, model: "Compteur d'eau M-Bus (exemple)", status: planned,
+          name: { en: "M-Bus water meter (to be installed)", fr: "Compteur d'eau M-Bus (à poser)", it: "Contatore d'acqua M-Bus (da installare)" } }
+      - { code: est_osmosee_mazout, kind: estimate, method: flow_ratio,
+          name: { en: "Ratio to fuel burnt", fr: "Ratio du mazout brûlé", it: "Rapporto con l'olio bruciato" },
+          params: { flow: "citerne_mazout>chaudiere:mazout", ratio: 0.0115 } }
+
+  # --- Sel de régénération : fournisseur -> stock de sel (SANS capteur de niveau) -> adoucisseur (NOTES_L.md §B) ---
+  # Livraison : pas de capteur, c'est la livraison SAISIE dans l'application (« Saisir une livraison ») qui fixe cette entrée (`computed`) ; le prix saisi la chiffre.
+  # Consommation : mesurée par un doseur de saumure (capteur simulé). Le niveau du stock n'est pas mesuré : il est DÉDUIT (dernier relevé de jauge + livraisons - sorties)
+  # et recalé par chaque relevé de jauge (un par mois dans la démo, saisi par un « opérateur » simulé : section `tanks.stock_sel` du fichier de simulation).
+  - from: fournisseur_sel
+    to: stock_sel
+    resource: sel
+    mode: computed
+    usage: storage
+    max: 800
+    description: { en: "Salt deliveries (entered by hand: no level sensor)", fr: "Livraisons de sel (saisies à la main : pas de capteur de niveau)", it: "Consegne di sale (inserite a mano: nessun sensore di livello)" }
+  - from: stock_sel
+    to: adoucisseur
+    resource: sel
+    description: { en: "Salt for the resin regeneration", fr: "Sel pour la régénération des résines", it: "Sale per la rigenerazione delle resine" }
+    sources:
+      - { code: cpt_sel_adoucisseur, kind: sensor, protocol: simulated, model: "Doseur de saumure (exemple, simulé)", status: simulated,
+          name: { en: "Brine dosing meter", fr: "Doseur de saumure", it: "Dosatore di salamoia" } }
+
+  # --- Circuit quasi fermé radiateur <-> formeuse : DEUX flux, un par sens ---
+  # (h) Capteur en DÉFAUT (`status: faulty`) : il ne fournit jamais de valeur (pas d'événement de bascule : il n'est plus candidat), l'estimation sert de référence en
+  #   attendant le remplacement. Estimation : ~0,0167 m3 d'eau du circuit par kg de billes pré-expansées moulées (3 m3/h à pleine charge pour 180 kg/h ; valeur d'EXEMPLE FICTIVE).
+  - from: radiateur
+    to: formeuse
+    resource: eau_douce
+    usage: transit
+    description: { en: "Supply", fr: "Aller", it: "Mandata" }
+    sources:
+      - { code: cpt_circuit_aller, kind: sensor, protocol: modbus, model: "Débitmètre à ultrasons (exemple, en défaut)", status: faulty,
+          name: { en: "Ultrasonic flow meter (faulty)", fr: "Débitmètre à ultrasons (en défaut)", it: "Misuratore a ultrasuoni (guasto)" } }
+      - { code: est_circuit_aller_ratio, kind: estimate, method: flow_ratio,
+          name: { en: "Ratio to the beads moulded", fr: "Ratio des billes moulées", it: "Rapporto con le perle stampate" },
+          params: { flow: "silo_pse>formeuse:polystyrene_preexpanse", ratio: 0.0167 } }
+  - from: formeuse
+    to: radiateur
+    resource: eau_douce
+    usage: transit
+    description: { en: "Return", fr: "Retour", it: "Ritorno" }
+    sources:
+      - { code: cpt_circuit_retour, kind: sensor, protocol: simulated, model: "Débitmètre à ultrasons (exemple, simulé)", status: simulated,
+          name: { en: "Circuit return flow meter", fr: "Débitmètre du retour de circuit", it: "Misuratore di portata del ritorno del circuito" } }
+
+  # --- Pertes ---
+  - from: adoucisseur
+    to: egout
+    resource: eau_sale
+    loss: true
+    description: { en: "Regeneration", fr: "Régénération", it: "Rigenerazione" }
+    sources:
+      - { code: cpt_rejet_regeneration, kind: sensor, protocol: other, model: "Compteur d'eau (test) : index en m3, remis à zéro", status: installed, nature: index, factor: 1, max_gap_minutes: 20,
+          name: { en: "Regeneration discharge meter", fr: "Compteur du rejet de régénération", it: "Contatore dello scarico di rigenerazione" } }
+  - from: osmoseur
+    to: egout
+    resource: eau_sale
+    loss: true
+    description: { en: "Concentrate discharge", fr: "Rejet du concentrat", it: "Scarico del concentrato" }
+    sources:
+      - { code: cpt_rejet_concentrat, kind: sensor, protocol: simulated, model: "Compteur d'eau électromagnétique (exemple, simulé)", status: simulated,
+          name: { en: "Concentrate discharge meter", fr: "Compteur du rejet de concentrat", it: "Contatore dello scarico del concentrato" } }
+  - { from: compresseur, to: fuites_air,     resource: air,     loss: true, mode: computed,
+      description: { en: "Leaky network (normal operation)", fr: "Réseau non étanche (fonctionnement normal)", it: "Rete non a tenuta (funzionamento normale)" } }
+  - { from: compresseur, to: pertes_chaleur, resource: chaleur, loss: true, mode: computed }
+  - { from: chaudiere,   to: pertes_chaleur, resource: chaleur, loss: true, mode: computed }
+  - { from: formeuse,    to: pertes_chaleur, resource: chaleur, loss: true, mode: computed }
+  - { from: premousseur, to: pertes_chaleur, resource: chaleur, loss: true, mode: computed }
+  - { from: premousseur, to: dechets_matiere, resource: polystyrene, loss: true, mode: computed,
+      description: { en: "Dust and discarded beads", fr: "Poussières et billes écartées", it: "Polveri e perle scartate" } }
+  - { from: formeuse,    to: dechets_matiere, resource: polystyrene_preexpanse, loss: true, mode: computed,
+      description: { en: "Moulding rejects", fr: "Rebuts de moulage", it: "Scarti di stampaggio" } }
+
+# ---------------------------------------------------------------------
+# Rendements nominaux : unités de sortie par unité d'entrée.
+# L'écart avec le rendement mesuré révèle les pertes cachées.
+# ---------------------------------------------------------------------
+conversions:
+  - { entity: compresseur, input: elec,      output: air,         nominal_ratio: 9.0,  note: "≈ 0,11 kWh par m³ d'air (exemple)" }
+  - { entity: chaudiere,   input: mazout,    output: vapeur,      nominal_ratio: 12.0, note: "kg de vapeur par litre de mazout (exemple)" }
+  - { entity: osmoseur,    input: eau_douce, output: eau_osmosee, nominal_ratio: 0.75, note: "75 % de récupération (exemple)" }
+  - { entity: premousseur, input: polystyrene, output: polystyrene_preexpanse, nominal_ratio: 0.99,
+      note: "1 % de perte de matière (exemple)" }
+  - { entity: formeuse,    input: polystyrene_preexpanse, output: produit_fini, nominal_ratio: 0.97,
+      note: "3 % de rebuts (exemple)" }
+
+# ---------------------------------------------------------------------
+# Tarifs (prix hors TVA, valeurs FICTIVES)
+#   Portée : resource seule = prix par défaut ; + entity = flux sortant de
+#   cette source ; + flow = ce flux précis (le plus précis l'emporte).
+#   Plages horaires en heures LOCALES (fin exclue), jours ISO 1 = lundi.
+#   Tarif INDEXÉ : `series` au lieu de `periods` ; prix = prix de la série x multiplier + adder
+#   (l'ajout couvre marge du fournisseur, réseau, taxes).
+#   Les prix peuvent aussi être créés et modifiés dans l'application (écran Prix, responsables) : ils ne sont jamais écrits dans ce fichier.
+#   Pour changer un prix du fichier, ajouter un tarif avec une nouvelle `valid_from` (l'historique reste valorisé à l'ancien prix).
+#   valid_from / valid_to : minuit dans le fuseau du site.
+# ---------------------------------------------------------------------
+tariffs:
+  # Électricité du réseau : heures pleines / creuses (nuits + week-ends en creuses), jusqu'au 31 octobre 2026.
+  # CHANGEMENT DE CONTRAT DATÉ (cas d'usage UC-09, NOTES_K.md) : au 1er novembre 2026 l'usine passe à un contrat DYNAMIQUE (elec_dynamique_2026, ci-dessous) ;
+  # l'historique d'octobre reste valorisé au tarif HP/HC (on n'a modifié que la date de fin de ce tarif, jamais ses prix).
+  - code: elec_2026
+    resource: elec
+    valid_from: 2026-01-01
+    valid_to: 2026-11-01
+    periods:
+      - { name: HP, days: [1, 2, 3, 4, 5], hours: [7, 22],  unit_price: 0.2800 }
+      - { name: HC, days: [1, 2, 3, 4, 5], hours: [22, 24], unit_price: 0.1900 }
+      - { name: HC, days: [1, 2, 3, 4, 5], hours: [0, 7],   unit_price: 0.1900 }
+      - { name: HC, days: [6, 7],          hours: [0, 24],  unit_price: 0.1900 }
+
+  # Contrat DYNAMIQUE du 1er novembre au 31 décembre 2026 : prix horaire du marché (série spot_be, €/kWh) x 1 + 0,02 €/kWh (marge du fournisseur et
+  # certificats verts ; réseau et taxes sont facturés à part et ne sont pas modélisés ici). Le prix du marché peut être NÉGATIF (surplus d'énergie
+  # renouvelable : dimanche ensoleillé) ; une heure SANS valeur dans la série n'a pas de prix (coût inconnu, jamais 0). Valeurs FICTIVES.
+  - code: elec_dynamique_2026
+    resource: elec
+    series: spot_be
+    multiplier: 1.0
+    adder: 0.02
+    valid_from: 2026-11-01
+    valid_to: 2027-01-01
+    description: "Contrat dynamique (indexé sur le prix day-ahead), en vigueur du 1er novembre au 31 décembre 2026"
+
+  # Nouvelle grille au 1er janvier 2027 : l'historique de 2026 reste valorisé au prix de 2026
+  - code: elec_2027
+    resource: elec
+    valid_from: 2027-01-01
+    periods:
+      - { name: HP, days: [1, 2, 3, 4, 5], hours: [7, 22],  unit_price: 0.2900 }
+      - { name: HC, days: [1, 2, 3, 4, 5], hours: [22, 24], unit_price: 0.2000 }
+      - { name: HC, days: [1, 2, 3, 4, 5], hours: [0, 7],   unit_price: 0.2000 }
+      - { name: HC, days: [6, 7],          hours: [0, 24],  unit_price: 0.2000 }
+
+  # Électricité solaire : coût marginal nul (amortissement à ajouter plus tard)
+  - code: elec_solaire
+    resource: elec
+    entity: panneau_solaire
+    valid_from: 2026-01-01
+    periods:
+      - { name: unique, hours: [0, 24], unit_price: 0.0 }
+
+  # Injection du surplus : REVENU (prix fixe, exemple)
+  - code: injection_pv_2026
+    resource: elec
+    flow: injection_pv
+    is_revenue: true
+    valid_from: 2026-01-01
+    periods:
+      - { name: unique, hours: [0, 24], unit_price: 0.0600 }
+
+  # Mazout : prix du stock de départ. Chaque plein chiffré dans l'application crée ensuite ses propres tarifs
+  # (plein_<n> = prix moyen du stock, achat_<n> = prix payé) : ils n'ont pas à figurer dans ce fichier.
+  - code: mazout_2026
+    resource: mazout
+    entity: citerne_mazout
+    valid_from: 2026-01-01
+    periods:
+      - { name: unique, hours: [0, 24], unit_price: 0.9500 }
+
+  # Eau brute : le prix dépend de la SOURCE (tarif par entité)
+  - code: eau_ville_2026
+    resource: eau_brute
+    entity: eau_ville
+    valid_from: 2026-01-01
+    periods:
+      - { name: unique, hours: [0, 24], unit_price: 4.5000 }
+
+  - code: eau_pluie_2026
+    resource: eau_brute
+    entity: eau_pluie
+    valid_from: 2026-01-01
+    periods:
+      - { name: unique, hours: [0, 24], unit_price: 0.0 }
+
+  # Sel de régénération : prix du stock de départ (fictif). Chaque livraison saisie dans l'application (avec son prix) crée ensuite ses propres tarifs
+  # (plein_d<n> = prix moyen du stock, achat_d<n> = prix payé) ; une livraison saisie sans prix reste « à chiffrer ».
+  - code: sel_2026
+    resource: sel
+    entity: stock_sel
+    valid_from: 2026-01-01
+    periods:
+      - { name: unique, hours: [0, 24], unit_price: 0.3000 }     # €/kg, valeur fictive
+
+  # Polystyrène brut : prix du contrat, valable pour tout le site. Il sert de prix de départ au silo de billes brutes ; chaque plein chiffré
+  # dans l'application crée ensuite ses propres tarifs (plein_<n>, achat_<n>) qui passent avant lui.
+  - code: polystyrene_2026
+    resource: polystyrene
+    valid_from: 2026-01-01
+    periods:
+      - { name: unique, hours: [0, 24], unit_price: 1.6500 }     # €/kg, valeur fictive

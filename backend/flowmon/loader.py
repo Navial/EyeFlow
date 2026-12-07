@@ -320,13 +320,19 @@ def apply_config(conn, cfg: dict, *, allow_site_change: bool = False, now: dt.da
             if not s or resource is None:
                 continue
             level_codes.append(s["code"])
+            # réception (NOTES_O.md §17.1) : seuls `factor` et `max_gap_minutes` ; `nature` garde son défaut en base, `rollover` reste NULL (sans objet)
+            reception = (DEFAULT_SENSOR_NATURE, s.get("factor") if s.get("factor") is not None else DEFAULT_SENSOR_FACTOR, None,
+                         s.get("max_gap_minutes") or DEFAULT_SENSOR_MAX_GAP_MINUTES)
+            _note_reception_change(cur, s["code"], reception, reception_changed)
             (inserted,) = _upsert(cur, """
-                INSERT INTO sensor (code, flow_id, entity_code, resource_code, model, protocol, connection, status)
-                VALUES (%s, NULL, %s, %s, %s, %s, %s, %s)
+                INSERT INTO sensor (code, flow_id, entity_code, resource_code, model, protocol, connection, status, nature, factor, rollover, max_gap_minutes)
+                VALUES (%s, NULL, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 ON CONFLICT (code) DO UPDATE SET flow_id = NULL, entity_code = EXCLUDED.entity_code, resource_code = EXCLUDED.resource_code,
-                    model = EXCLUDED.model, protocol = EXCLUDED.protocol, connection = EXCLUDED.connection, status = EXCLUDED.status
+                    model = EXCLUDED.model, protocol = EXCLUDED.protocol, connection = EXCLUDED.connection, status = EXCLUDED.status,
+                    nature = EXCLUDED.nature, factor = EXCLUDED.factor, rollover = EXCLUDED.rollover, max_gap_minutes = EXCLUDED.max_gap_minutes
                 RETURNING (xmax = 0)""",
-                (s["code"], e["code"], resource, s.get("model"), s["protocol"], Jsonb(s.get("connection", {})), s.get("status", "installed")))
+                (s["code"], e["code"], resource, s.get("model"), s["protocol"], Jsonb(s.get("connection", {})), s.get("status", "installed"),
+                 *reception))
             _count(summary["sensors"], inserted)
         # un capteur de niveau qui n'est plus dans le fichier est retiré (statut `removed`) : le stock repasse en niveau déduit
         cur.execute("""UPDATE sensor SET status = 'removed' WHERE entity_code IS NOT NULL AND code <> ALL(%s::text[]) AND status <> 'removed'""", (level_codes,))

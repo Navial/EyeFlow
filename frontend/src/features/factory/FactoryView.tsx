@@ -260,7 +260,9 @@ function Canvas({ site, onOpenLayers }: { site: SiteInfo; onOpenLayers: (target:
   const nothing = graph && graph.edges.length === 0
   // Hors des heures de production (dimanche, nuit) presque tous les flux sont à zéro : on le dit, pour que ça ne ressemble pas à une panne.
   const activeShare = allEdges.length === 0 ? 1 : allEdges.filter((e) => (e.quantity ?? 0) > 0).length / allEdges.length
-  const quiet = !!graph && graph.at !== null && !nothing && activeShare < 0.4 && span === 'hour'   // sans mesure (projet neuf) : pas d'heure à changer ; une journée entière n'est jamais « à l'arrêt » faute d'heure choisie
+  // Aucune valeur du tout à cette heure (usine sans mesure, heure non encore reçue) : ce n'est pas « l'arrêt », c'est l'absence de données.
+  const anyValue = allEdges.some((e) => e.quantity !== null && e.quantity !== undefined)
+  const quiet = !!graph && graph.at !== null && !nothing && anyValue && activeShare < 0.4 && span === 'hour'   // sans mesure (projet neuf) : pas d'heure à changer ; une journée entière n'est jamais « à l'arrêt » faute d'heure choisie
 
   return (
     <div className={`factory lod-${lod}${schematic ? ' is-schematic' : ''}${hasStrip ? ' has-strip' : ''}`}>

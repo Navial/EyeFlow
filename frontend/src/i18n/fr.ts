@@ -19,7 +19,7 @@ const text: Dict = {
   'app.loading.text': "Connexion à l'API.",
   'app.error.title': "L'API ne répond pas",
   'app.error.hint': "Démarrez-la avec {command} (dans le dossier du projet, environnement Python activé), puis rechargez la page.",
-  'app.noData.banner': "Aucune mesure en base pour l'instant. Vous pouvez décrire l'usine (zones, équipements, flux, sources) et saisir une valeur heure par heure dans Administration > Données.",
+  'app.noData.banner': "Aucune mesure reçue pour l'instant. Décrivez l'usine (équipements, flux), puis donnez à chaque flux sa source : un capteur qui envoie ses lectures (voir la documentation « Brancher un capteur »), une estimation ou un relevé manuel.",
 
   // --- navigation, thème, langue
   'nav.screens': 'Écrans',

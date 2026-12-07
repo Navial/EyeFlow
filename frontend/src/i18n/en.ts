@@ -20,7 +20,7 @@ export const en = {
   'app.loading.text': 'Connecting to the API.',
   'app.error.title': 'The API is not responding',
   'app.error.hint': 'Start it with {command} (in the project folder, Python environment activated), then reload the page.',
-  'app.noData.banner': "No measurements in the database yet. You can describe the factory (zones, equipment, flows, sources) and enter a value hour by hour in Administration > Data.",
+  'app.noData.banner': "No measurements received yet. Describe the factory (equipment, flows), then give each flow its source: a sensor that sends its readings (see the documentation), an estimate or a manual reading.",
 
   // --- navigation, thème, langue
   'nav.screens': 'Screens',

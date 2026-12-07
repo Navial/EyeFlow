@@ -14,6 +14,7 @@ dependencies = [
     "uvicorn>=0.30",
     "psycopg_pool>=3.2,<4",
     "tzdata; sys_platform == 'win32'",   # base des fuseaux horaires, absente de Windows
+    "opentelemetry-api<1.46",
 ]
 
 [project.optional-dependencies]

@@ -12,17 +12,37 @@ from .util import HOUR, data_end, get_conn, get_site, local_iso
 router = APIRouter(tags=["Socle"])
 
 
-def latest_complete_hour(conn):
-    """Dernière heure où TOUS les flux actifs mesurés ont une mesure ; à défaut, la dernière heure mesurée.
+RECENT = 24 * HOUR      # données « actuelles » : la dernière mesure réelle a moins d'un jour de retard sur l'horloge
 
-    Un flux encore sans aucune mesure récente (équipement ajouté depuis l'interface, capteur pas encore posé) ne compte pas.
-    Les mesures déduites d'un niveau (origin 'computed' sur un flux `mode: computed` : livraison de la citerne, qui n'existe qu'aux heures
-    de plein) ne comptent pas non plus : sinon « l'instant présent » resterait bloqué sur le dernier plein. Une ESTIMATION (origin 'computed'
-    sur un flux mesuré, valeur de repli d'une source) compte comme n'importe quelle mesure : sinon l'instant présent resterait bloqué sur la
-    dernière heure du capteur muet."""
-    last = conn.execute("SELECT max(ts) AS ts FROM measurement WHERE origin <> 'computed'").fetchone()["ts"]
+
+def clock_hour():
+    """Dernière heure terminée de l'horloge (début de l'heure, UTC)."""
+    return utc_now().replace(minute=0, second=0, microsecond=0) - HOUR
+
+
+def last_real_ts(conn):
+    """Début de la dernière heure qui a une mesure réelle (capteur, saisie, simulation ; pas une valeur calculée)."""
+    return conn.execute("SELECT max(ts) AS ts FROM measurement WHERE origin <> 'computed'").fetchone()["ts"]
+
+
+def latest_complete_hour(conn):
+    """L'« instant présent » des écrans.
+
+    - Données actuelles (dernière mesure réelle à moins de 24 h de l'horloge) : la dernière heure terminée de l'HORLOGE. Les flux sans
+      valeur à cette heure (capteur muet, saisie par jour pas encore faite, lecture en retard) y sont simplement sans valeur : on ne
+      recule pas toute l'usine pour eux.
+    - Sans AUCUNE mesure (usine neuve, données simulées purgées) : idem, l'écran garde une heure à montrer, rien n'est inventé.
+    - Données anciennes (historique importé, simulation arrêtée depuis longtemps) : la dernière heure où TOUS les flux actifs mesurés ont
+      une mesure ; à défaut, la dernière heure mesurée. Les mesures déduites d'un niveau (origin 'computed' sur un flux `mode: computed`)
+      ne comptent pas ; une estimation (origin 'computed' sur un flux mesuré) compte comme une mesure."""
+    clock = clock_hour()
+    last = last_real_ts(conn)
     if last is None:
-        return None
+        if conn.execute("SELECT 1 FROM measurement LIMIT 1").fetchone() is not None:
+            return None
+        return clock
+    if last >= clock - RECENT:
+        return clock
     row = conn.execute(
         """SELECT m.ts FROM measurement m JOIN flow f USING (flow_id)
            WHERE f.active AND NOT (m.origin = 'computed' AND f.measurement_mode = 'computed') AND m.ts >= %s
@@ -54,7 +74,9 @@ def site(request: Request, conn=Depends(get_conn), site=Depends(get_site), names
         "measurements": {"first": local_iso(cov["first"], tz), "last": local_iso(cov["last"], tz),
                          "end_exclusive": local_iso(data_end(conn), tz), "rows": cov["n"],
                          "simulated": cov["simulated"],      # au moins une mesure simulée : l'écran affiche « Données simulées » (NOTES_L.md §A)
-                         "current_hour": local_iso(current, tz)},
+                         "current_hour": local_iso(current, tz),
+                         # Données qui arrivent : la dernière heure terminée de l'horloge a au moins une mesure réelle (barre de temps : « En direct »).
+                         "fresh": (lambda lr: lr is not None and lr >= clock_hour())(last_real_ts(conn))},
         "prices": [{"series": p["series_code"], "first": local_iso(p["first"], tz), "last": local_iso(p["last"], tz)} for p in prices] if costs else [],
         "config_load": None if load is None else {"id": load["id"], "loaded_at": local_iso(load["loaded_at"], tz), "sha": load["sha"]},
         # État de la simulation en continu, lu en base : tous les workers répondent la même chose (voir live.live_status).

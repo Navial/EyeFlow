@@ -151,6 +151,27 @@ def test_live_hour_is_not_stuck_on_the_last_refill_when_the_tank_delivery_has_a_
                 conn.execute("DELETE FROM measurement WHERE flow_id = %s AND ts = %s", (flow, early))
 
 
+def test_present_hour_follows_the_clock_when_data_is_current(client, monkeypatch):
+    """Données actuelles : « l'instant présent » est la dernière heure terminée de l'horloge, même si des flux n'y ont pas de valeur
+    (capteur muet, saisie par jour pas encore faite) ; données anciennes : on garde la dernière heure complète."""
+    from psycopg.rows import dict_row
+    from flowmon.api import routes_core
+    with psycopg.connect(URL, autocommit=True, row_factory=dict_row) as conn:
+        end = conn.execute("SELECT max(ts) AS ts FROM measurement WHERE origin <> 'computed'").fetchone()["ts"]
+        old = routes_core.latest_complete_hour(conn)
+        for delay, expected in ((dt.timedelta(hours=3, minutes=10), end + dt.timedelta(hours=2)),    # 2 h sans données : l'horloge
+                                (dt.timedelta(hours=1, minutes=5), end)):                            # à jour
+            monkeypatch.setattr(routes_core, "utc_now", lambda d=delay: end + d)
+            assert routes_core.latest_complete_hour(conn) == expected
+        monkeypatch.setattr(routes_core, "utc_now", lambda: end + dt.timedelta(days=3))              # données anciennes
+        assert routes_core.latest_complete_hour(conn) == old
+    monkeypatch.setattr(routes_core, "utc_now", lambda: end + dt.timedelta(hours=1, minutes=5))
+    m = j(client, "/site")["measurements"]
+    assert m["fresh"] is True
+    monkeypatch.setattr(routes_core, "utc_now", lambda: end + dt.timedelta(hours=3, minutes=10))
+    assert j(client, "/site")["measurements"]["fresh"] is False
+
+
 def test_graph_values_only_the_resources_marked_for_euros(client):
     g = j(client, "/graph?at=2026-10-21T10:00")          # mardi 10 h : heures pleines
     assert g["currency"] == "EUR"

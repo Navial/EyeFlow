@@ -78,6 +78,10 @@ du volume : ne jamais faire `down -v` sur un serveur qui contient des données �
 Le nginx doit laisser passer les requêtes POST de cette route et l'en-tête `Authorization`. La limite de débit (60 appels / minute / jeton) est propre à chaque processus de l'API.
 Sous TimescaleDB, la table `sensor_reading` devient une hypertable : à vérifier au premier déploiement (non testé hors PostgreSQL simple).
 
+## Évaluation horaire (sources et alertes)
+
+L'API recalcule chaque heure, pour chaque usine, les sources des dernières 48 h (bascule d'un capteur muet vers la source suivante) puis évalue les alertes. Allumée par défaut (`SCHEDULER=on`), `SCHEDULER=off` dans `.env` pour l'éteindre ; `SCHEDULER_HOURS` change la fenêtre. Un seul processus de l'API fait le travail (verrou en base). L'usine simulée est sautée tant que la simulation tourne (elle s'évalue elle-même).
+
 ## Sauvegarde (à programmer dès que les données comptent)
 
 ```bash

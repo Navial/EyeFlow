@@ -42,6 +42,8 @@ export interface SiteInfo {
     end_exclusive: string | null
     rows: number
     current_hour: string | null
+    /** La dernière heure terminée de l'horloge a au moins une mesure réelle : les données arrivent. */
+    fresh?: boolean
     /** Au moins une mesure simulée en base (démo) : l'écran le dit (absent d'une ancienne API). */
     simulated?: boolean
   } | null

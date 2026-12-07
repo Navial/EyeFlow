@@ -19,6 +19,7 @@ from ..auth import store
 from ..auth.ratelimit import MAX_PENDING_ACCOUNTS, LoginRateLimiter, RegistrationLimiter
 from ..auth.settings import AuthSettings
 from ..live import DEFAULT_MARGIN, LiveSettings, LiveSimulator, configure_logging, settings_from_env, utc_now
+from .. import scheduler as periodic
 
 DEFAULT_URL = "postgresql://flowmon:flowmon@127.0.0.1:5432/flowmon"
 log = logging.getLogger("flowmon.auth")
@@ -30,9 +31,11 @@ AUTH_OFF_WARNING = ("AUTHENTIFICATION DÉSACTIVÉE (FLOWMON_AUTH=off) : toutes l
 def create_app(database_url: str | None = None, live: LiveSettings | None = None, *, auth: AuthSettings | None = None,
                limiter: LoginRateLimiter | None = None,
                registration_limiter: RegistrationLimiter | None = None, max_pending: int | None = None, config_path=None,
-               projects_dir=None) -> FastAPI:
+               projects_dir=None, scheduler: "periodic.SchedulerSettings | None" = None) -> FastAPI:
     """`auth` : réglages d'authentification (défaut : variables FLOWMON_AUTH, FLOWMON_SESSION_HOURS, FLOWMON_COOKIE_SECURE).
     `live` : réglages du simulateur en continu (live.py). None = pas de simulation (cas des tests de l'API).
+    `scheduler` : réglages de l'évaluation périodique (scheduler.py : sources et alertes de chaque projet, toutes les heures). None = pas de boucle
+    (cas des tests de l'API ; `flowmon serve` et `app_factory` la lancent sauf FLOWMON_SCHEDULER=off / --no-scheduler).
     `config_path` : fichier d'usine modifiable depuis l'interface (routes_edit.py, permission config.edit). None = lecture seule.
     `projects_dir` : dossier des fichiers de projets (autres usines, voir projects.py) ; défaut : FLOWMON_PROJECTS_DIR, sinon `projects/`
     à côté du fichier d'usine, sinon (ni fichier ni variable) la création de projets est désactivée."""
@@ -63,11 +66,20 @@ def create_app(database_url: str | None = None, live: LiveSettings | None = None
             simulator = LiveSimulator(url, live)
             simulator.start_background()
         app.state.live = simulator
+        # Évaluation périodique : fil démon avec sa propre connexion ; laisse le projet par défaut à la simulation si elle tourne ici.
+        evaluator = None
+        if scheduler is not None:
+            configure_logging()
+            evaluator = periodic.Scheduler(url, scheduler, simulation_active=lambda: simulator is not None)
+            evaluator.start_background()
+        app.state.scheduler = evaluator
         app.state.live_margin = live.margin if live is not None else DEFAULT_MARGIN
         app.state.clock = live.clock if live is not None else utc_now       # horloge unique (injectable dans les tests)
         try:
             yield
         finally:
+            if evaluator is not None:
+                evaluator.stop()
             if simulator is not None:
                 simulator.stop()
             pool.close()
@@ -141,6 +153,8 @@ def app_factory() -> FastAPI:
 
     Simulation en continu ÉTEINTE par défaut ; FLOWMON_SIMULATION=on la lance (valeur inconnue, ou ancienne FLOWMON_LIVE présente :
     erreur au démarrage). Autres réglages : FLOWMON_CONFIG, FLOWMON_SIM_CONFIG, FLOWMON_LIVE_DAYS, FLOWMON_LIVE_MARGIN. Avec plusieurs
-    workers, un verrou consultatif PostgreSQL désigne l'unique worker qui écrit.
+    workers, un verrou consultatif PostgreSQL désigne l'unique worker qui écrit. Évaluation périodique (scheduler.py) ALLUMÉE par défaut :
+    FLOWMON_SCHEDULER=off la coupe (valeur inconnue : erreur au démarrage), FLOWMON_SCHEDULER_HOURS règle sa fenêtre ; un verrou consultatif désigne
+    l'unique worker qui fait les passes.
     """
-    return create_app(live=settings_from_env(), config_path=os.environ.get("FLOWMON_CONFIG") or None)
+    return create_app(live=settings_from_env(), config_path=os.environ.get("FLOWMON_CONFIG") or None, scheduler=periodic.settings_from_env())

@@ -21,6 +21,15 @@ RECALCUL : après un lot, on recalcule pour chaque capteur touché (1) les heure
 `max_gap`, contient la lecture), (2) les heures terminées depuis sa lecture précédente (rattrapage : une heure ne se termine que lorsque l'horloge passe l'heure,
 la lecture suivante la complète). Les lignes qui ne changent pas ne sont pas réécrites ; une heure qui devient incomplète perd sa ligne (correction).
 Limite connue : un capteur qui se tait pour toujours laisse sa dernière heure en suspens jusqu'à sa prochaine lecture (jamais une valeur fausse).
+
+CAPTEUR DE NIVEAU D'UN STOCK (NOTES_O.md §17.1) : ligne `sensor` rattachée à un stock (`entity_code` + `resource_code`, `level_sensor:` du fichier d'usine).
+* Réglages : `factor` (> 0 : unité du capteur -> unité de la ressource, conversion LINÉAIRE seulement : aucune conversion hauteur -> volume n'est faite) et
+  `max_gap_minutes` ; `nature` et `rollover` ne s'appliquent pas (refusés dans le fichier d'usine, ignorés ici : nature interne `level`).
+* Valeur de l'heure H (`storage_reading.level`, ts = H) = niveau À LA FIN de l'heure = DERNIÈRE lecture dans ]H + 1 h - max_gap, H + 1 h] x `factor` ; aucune lecture
+  assez proche : PAS de ligne. Lecture négative refusée (`bad_value`). Écrit avec `origin = 'sensor'` : remplace une ligne `simulated` de la même heure, jamais une
+  ligne `manual` ; une heure devenue sans lecture perd sa ligne `sensor` (jamais celle d'une autre origine).
+* Après écriture : `storage.detect_refills` (depuis la première heure modifiée) puis `storage.rebuild_fill_tariffs`, comme la simulation des citernes. Limite
+  héritée de `storage.py` : un plein déjà détecté n'est jamais modifié ni supprimé si une correction ultérieure fait disparaître la hausse.
 """
 from __future__ import annotations
 
@@ -54,7 +63,9 @@ RATE_LIMIT_CALLS = 60                               # appels par jeton et par fe
 RATE_LIMIT_WINDOW = 60.0                            # secondes
 ORIGIN = "sensor"                                   # `flow_source_value.origin` des valeurs tirées de lectures réelles (qualité 0)
 
-REJECT_REASONS = ("unknown_sensor", "not_a_flow_sensor", "not_ingestable", "bad_ts", "future_ts", "too_old", "bad_value")
+REJECT_REASONS = ("unknown_sensor", "not_ingestable", "bad_ts", "future_ts", "too_old", "bad_value")
+LEVEL = "level"                                     # nature interne d'un capteur de niveau (jamais en base : la colonne `nature` n'y a pas de sens)
+LEVEL_INGESTABLE_STATUSES = ("installed", "faulty")  # un capteur de niveau prévu (`planned`), retiré ou au statut `simulated` ne reçoit rien
 
 TOKEN_PREFIX = "fmi_"
 TOKEN_BYTES = 32
@@ -215,6 +226,14 @@ def _index_value(times: list, values: list, hour: dt.datetime, s: Settings) -> f
     return (values[i1] - values[i0] + wraps * (s.rollover or 0.0)) * s.factor
 
 
+def _level_value(times: list, values: list, hour: dt.datetime, s: Settings) -> float | None:
+    end = hour + HOUR
+    i = bisect.bisect_right(times, end) - 1                                              # dernière lecture <= fin de l'heure
+    if i < 0 or end - times[i] >= s.gap:                                                 # elle doit être dans ]fin - max_gap, fin]
+        return None
+    return values[i] * s.factor
+
+
 def _rate_value(times: list, values: list, hour: dt.datetime, s: Settings) -> float | None:
     b0, b1 = hour, hour + HOUR
     i0 = bisect.bisect_right(times, b0) - 1
@@ -235,7 +254,10 @@ def _rate_value(times: list, values: list, hour: dt.datetime, s: Settings) -> fl
 def hour_value(times: list, values: list, hour: dt.datetime, s: Settings) -> float | None:
     """Valeur de l'heure UTC `hour` (début, alignée) d'après les lectures triées (`times` en UTC, `values` parallèle), ou None : heure incomplète, remise à
     zéro, résultat négatif ou non fini. Voir l'en-tête du module pour les règles."""
-    value = _index_value(times, values, hour, s) if s.nature == "index" else _rate_value(times, values, hour, s)
+    if s.nature == LEVEL:
+        value = _level_value(times, values, hour, s)
+    else:
+        value = _index_value(times, values, hour, s) if s.nature == "index" else _rate_value(times, values, hour, s)
     if value is None or not math.isfinite(value) or value < 0:
         return None
     return value + 0.0                                                                   # -0.0 -> 0.0
@@ -276,33 +298,46 @@ class SensorInfo:
     settings: Settings
     source_ids: list[int]
     reason: str | None            # None = ingérable ; sinon le motif de refus des lectures (`REJECT_REASONS`)
+    entity_code: str | None = None      # capteur de niveau : le stock et sa ressource
+    resource_code: str | None = None
+
+    @property
+    def kind(self) -> str:
+        return "flow" if self.flow_id is not None else "level"
 
 
 def settings_of(row: dict) -> Settings:
+    if row.get("flow_id") is None:                                                       # capteur de niveau : seuls `factor` et `max_gap_minutes` comptent
+        return Settings(nature=LEVEL, factor=float(row["factor"]) if row.get("factor") is not None else DEFAULT_SENSOR_FACTOR, rollover=None,
+                        max_gap_minutes=row.get("max_gap_minutes") or DEFAULT_SENSOR_MAX_GAP_MINUTES)
     return Settings(nature=row.get("nature") or DEFAULT_SENSOR_NATURE, factor=float(row["factor"]) if row.get("factor") is not None else DEFAULT_SENSOR_FACTOR,
                     rollover=None if row.get("rollover") is None else float(row["rollover"]),
                     max_gap_minutes=row.get("max_gap_minutes") or DEFAULT_SENSOR_MAX_GAP_MINUTES)
 
 
 def unusable_reason(row: dict) -> str | None:
-    """Pourquoi un capteur ne reçoit pas de lectures : rattaché à un stock (`not_a_flow_sensor`) ; simulé, retiré, sans source capteur en service ou
-    sur un flux retiré (`not_ingestable`) ; None s'il est ingérable."""
-    if row["flow_id"] is None:
-        return "not_a_flow_sensor"
+    """Pourquoi un capteur ne reçoit pas de lectures (`not_ingestable`) : simulé ; capteur de flux retiré, sans source capteur en service ou sur un flux
+    retiré ; capteur de niveau dont le statut n'est pas `installed` / `faulty` ou dont le stock est retiré. None s'il est ingérable."""
+    if row["flow_id"] is None:                                                           # capteur de niveau d'un stock (NOTES_O.md §17.1)
+        if row["protocol"] == "simulated" or row["status"] not in LEVEL_INGESTABLE_STATUSES or not row.get("entity_code") \
+                or not row.get("entity_active"):
+            return "not_ingestable"
+        return None
     if row["protocol"] == "simulated" or row["status"] == "removed" or not row["source_ids"] or not row["flow_active"]:
         return "not_ingestable"
     return None
 
 
 _SENSOR_SQL = """SELECT s.sensor_id, s.code, s.flow_id, f.code AS flow_code, COALESCE(f.active, FALSE) AS flow_active, s.protocol, s.status,
-                        s.nature, s.factor, s.rollover, s.max_gap_minutes,
+                        s.nature, s.factor, s.rollover, s.max_gap_minutes, s.entity_code, s.resource_code, COALESCE(e.active, FALSE) AS entity_active,
                         COALESCE((SELECT array_agg(fs.source_id ORDER BY fs.priority, fs.source_id) FROM flow_source fs
                                   WHERE fs.sensor_id = s.sensor_id AND fs.kind = 'sensor' AND fs.status <> 'retired'), '{}') AS source_ids
-                 FROM sensor s LEFT JOIN flow f ON f.flow_id = s.flow_id"""
+                 FROM sensor s LEFT JOIN flow f ON f.flow_id = s.flow_id LEFT JOIN entity e ON e.code = s.entity_code"""
 
 
 def _info(row: dict) -> SensorInfo:
-    return SensorInfo(row["sensor_id"], row["code"], row["flow_id"], row["flow_code"], settings_of(row), list(row["source_ids"] or []), unusable_reason(row))
+    return SensorInfo(row["sensor_id"], row["code"], row["flow_id"], row["flow_code"], settings_of(row), list(row["source_ids"] or []), unusable_reason(row),
+                      row["entity_code"], row["resource_code"])
 
 
 def load_sensors(conn, codes=None, ids=None) -> dict:
@@ -329,7 +364,8 @@ def parse_ts(text) -> dt.datetime | None:
 
 
 def _value_of(raw, info: SensorInfo) -> float | None:
-    """Valeur numérique reçue : un nombre JSON fini (ni booléen ni texte) ; un index n'est jamais négatif et reste sous son rebouclage."""
+    """Valeur numérique reçue : un nombre JSON fini (ni booléen ni texte) ; un index n'est jamais négatif et reste sous son rebouclage ; un niveau n'est
+    jamais négatif."""
     if isinstance(raw, bool) or not isinstance(raw, (int, float)):
         return None
     try:
@@ -337,6 +373,8 @@ def _value_of(raw, info: SensorInfo) -> float | None:
     except OverflowError:
         return None
     if not math.isfinite(value):
+        return None
+    if info.settings.nature == LEVEL and value < 0:
         return None
     if info.settings.nature == "index":
         if value < 0 or (info.settings.rollover is not None and value >= info.settings.rollover):
@@ -424,13 +462,12 @@ def ingest_batch(conn, readings: list, now: dt.datetime) -> dict:
 
 
 # ============================================================================ écriture des valeurs horaires
-def _settle_sensor(conn, info: SensorInfo, ranges, now: dt.datetime) -> tuple[list[dt.datetime], tuple[dt.datetime, dt.datetime] | None]:
-    """Recalcule les heures `ranges` (rangs [début, fin[, bornées aux heures TERMINÉES) d'un capteur et écrit les lignes qui changent dans `flow_source_value`
-    de ses sources ; retourne (heures dont la ligne a changé, étendue [début, fin[ des heures recalculées ou None))."""
+def _compute_hours(conn, info: SensorInfo, ranges, now: dt.datetime) -> tuple[dict, tuple[dt.datetime, dt.datetime] | None]:
+    """Valeurs recalculées des heures `ranges` (rangs [début, fin[, bornées aux heures TERMINÉES) : ({heure: valeur ou None}, [début, fin[ ou None)."""
     limit = _rank(now)                                                # heures terminées : rang < rang de l'heure courante
     merged = merge_ranges((a, min(b, limit)) for a, b in ranges)
     if not merged:
-        return [], None
+        return {}, None
     s = info.settings
     low, high = _hour_of(merged[0][0]), _hour_of(merged[-1][1])       # [low, high[ : heures à recalculer
     rows = _q(conn, "SELECT ts, value FROM sensor_reading WHERE sensor_id = %s AND ts >= %s AND ts <= %s ORDER BY ts",
@@ -440,6 +477,42 @@ def _settle_sensor(conn, info: SensorInfo, ranges, now: dt.datetime) -> tuple[li
     for a, b in merged:
         for rank in range(a, b):
             computed[_hour_of(rank)] = hour_value(times, values, _hour_of(rank), s)
+    return computed, (low, high)
+
+
+def _settle_level(conn, info: SensorInfo, computed: dict) -> list[dt.datetime]:
+    """Écrit les niveaux de fin d'heure d'un capteur de niveau dans `storage_reading` (origin `sensor`) ; retourne les heures dont la ligne a changé.
+    Une ligne `manual` n'est jamais touchée ; une ligne `simulated` est remplacée par la mesure réelle ; une heure sans valeur perd sa ligne `sensor`."""
+    if not computed:
+        return []
+    hours = sorted(computed)
+    existing = {_utc(r["ts"]): (r["level"], r["origin"]) for r in _q(
+        conn, """SELECT ts, level, origin FROM storage_reading WHERE entity_code = %s AND resource_code = %s AND ts >= %s AND ts <= %s""",
+        (info.entity_code, info.resource_code, hours[0], hours[-1]))}
+    upsert = [h for h in hours if computed[h] is not None and existing.get(h, (None, None))[1] != "manual"
+              and existing.get(h) != (computed[h], ORIGIN)]
+    delete = [h for h in hours if computed[h] is None and existing.get(h, (None, None))[1] == ORIGIN]
+    if delete:
+        _x(conn, "DELETE FROM storage_reading WHERE entity_code = %s AND resource_code = %s AND origin = %s AND ts = ANY(%s::timestamptz[])",
+           (info.entity_code, info.resource_code, ORIGIN, delete))
+    if upsert:
+        _x(conn, """INSERT INTO storage_reading AS r (entity_code, resource_code, ts, level, origin)
+                    SELECT %s, %s, k.ts, k.level, %s FROM unnest(%s::timestamptz[], %s::float8[]) AS k(ts, level)
+                    ON CONFLICT (entity_code, resource_code, ts) DO UPDATE SET level = EXCLUDED.level, origin = EXCLUDED.origin
+                    WHERE r.origin <> 'manual'""",
+           (info.entity_code, info.resource_code, ORIGIN, upsert, [computed[h] for h in upsert]))
+    return sorted(set(upsert) | set(delete))
+
+
+def _settle_sensor(conn, info: SensorInfo, ranges, now: dt.datetime) -> tuple[list[dt.datetime], tuple[dt.datetime, dt.datetime] | None]:
+    """Recalcule les heures `ranges` (rangs [début, fin[, bornées aux heures TERMINÉES) d'un capteur et écrit les lignes qui changent dans `flow_source_value`
+    de ses sources ; retourne (heures dont la ligne a changé, étendue [début, fin[ des heures recalculées ou None))."""
+    computed, span = _compute_hours(conn, info, ranges, now)
+    if span is None:
+        return [], None
+    low, high = span
+    if info.kind == LEVEL:
+        return _settle_level(conn, info, computed), span
     changed: set[dt.datetime] = set()
     for source_id in info.source_ids:
         existing = {_utc(r["ts"]): r["quantity"] for r in _q(
@@ -461,25 +534,37 @@ def _settle_sensor(conn, info: SensorInfo, ranges, now: dt.datetime) -> tuple[li
 
 
 def aggregate(conn, infos: dict, ranges_by_sensor: dict, now: dt.datetime) -> dict:
-    """Agrège les heures demandées de chaque capteur puis rejoue la valeur de référence des flux touchés (`sources.refresh_all`, sur la fenêtre modifiée).
-    `infos` : {sensor_id: SensorInfo} ; `ranges_by_sensor` : {sensor_id: [(rang_début, rang_fin), ...]}. Retourne {"hours": heures modifiées, "flows": flux rafraîchis}."""
-    from . import sources
+    """Agrège les heures demandées de chaque capteur puis rejoue la valeur de référence des flux touchés (`sources.refresh_all`, sur la fenêtre modifiée) ;
+    pour un capteur de niveau : détection des pleins et tarifs dérivés du stock (`storage.detect_refills` / `rebuild_fill_tariffs`).
+    `infos` : {sensor_id: SensorInfo} ; `ranges_by_sensor` : {sensor_id: [(rang_début, rang_fin), ...]}.
+    Retourne {"hours": heures modifiées, "flows": flux rafraîchis, "refills": pleins nouvellement détectés}."""
+    from . import sources, storage
     touched: dict[str, list[tuple[dt.datetime, dt.datetime]]] = defaultdict(list)
+    stocks: dict[tuple[str, str], dt.datetime] = {}
     total = 0
     for sensor_id, ranges in sorted(ranges_by_sensor.items()):
         info = infos[sensor_id]
         hours, span = _settle_sensor(conn, info, ranges, now)
         total += len(hours)
-        if hours and info.flow_code:
+        if hours and info.kind == LEVEL:
+            key = (info.entity_code, info.resource_code)
+            stocks[key] = min(hours[0], stocks.get(key, hours[0]))
+        elif hours and info.flow_code:
             touched[info.flow_code].append(span)
+    refills: list[int] = []
+    for (entity, resource), since in sorted(stocks.items()):
+        created = storage.detect_refills(conn, entity, resource, since=since)
+        storage.rebuild_fill_tariffs(conn, entity, resource)
+        refills.extend(created)
     if touched:                                    # toute l'étendue recalculée : les heures SANS valeur de capteur y basculent aussi sur la source suivante
         every = [edge for spans in touched.values() for span in spans for edge in span]
         sources.refresh_all(conn, min(every), max(every), now=now, flow_codes=sorted(touched))
-    return {"hours": total, "flows": sorted(touched)}
+    return {"hours": total, "flows": sorted(touched), "refills": refills}
 
 
 def recompute_sensors(conn, sensor_ids, now: dt.datetime) -> dict:
-    """Recalcule TOUTES les heures terminées d'un capteur d'après ses lectures (après un changement de `nature`, `factor`, `rollover` ou `max_gap_minutes`)."""
+    """Recalcule TOUTES les heures terminées d'un capteur d'après ses lectures (après un changement de `nature`, `factor`, `rollover` ou `max_gap_minutes`),
+    capteurs de niveau compris (`storage_reading`)."""
     infos = load_sensors(conn, ids=list(sensor_ids))
     ranges = {}
     for sensor_id, info in infos.items():

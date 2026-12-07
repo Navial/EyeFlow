@@ -260,14 +260,19 @@ def track_episodes(steps: Iterable[tuple], *, min_hours: int, clear_hours: int, 
 Series = dict            # {début d'heure UTC: quantité}
 
 
-def no_data_steps(series: Series, hours: list[dt.datetime], first_ts: dt.datetime | None) -> list[tuple]:
-    """Règle `no_data` : le flux n'a aucune valeur pour l'heure. Avant sa toute première valeur (flux pas encore branché) : `SKIP`."""
+def no_data_steps(series: Series, hours: list[dt.datetime], first_ts: dt.datetime | None, pending_from: dt.datetime | None = None) -> list[tuple]:
+    """Règle `no_data` : le flux n'a aucune valeur pour l'heure. Avant sa toute première valeur (flux pas encore branché) : `SKIP`.
+    `pending_from` : à partir de cette heure, une heure sans valeur est encore EN ATTENTE (délai de grâce `stale_after_hours` d'une source capteur ou
+    manuelle suivie d'une autre source qui prendra le relais, voir sources.py) : `SKIP`, pas une absence (sinon l'épisode glisserait d'heure en heure à
+    mesure que la source suivante comble les heures)."""
     out = []
     for h in hours:
         if first_ts is None or h < first_ts:
             out.append((h, SKIP, None))
         elif h in series:
             out.append((h, NORMAL, None))
+        elif pending_from is not None and h >= pending_from:
+            out.append((h, SKIP, None))
         else:
             out.append((h, BREACH, None))
     return out
@@ -637,8 +642,12 @@ def _reconcile_subject(conn, rule: str, subject: Subject, episodes: list[Episode
                        params: dict, override: str | None, summary: dict) -> None:
     """Met les alertes d'un sujet d'accord avec les épisodes calculés (voir l'en-tête du module)."""
     by_start = {_utc(a["started_at"]): a for a in existing}
-    matched: set[int] = set()
     params = {**params, **subject.params}
+    starts = {ep.started_at for ep in episodes}
+    for alert in existing:                                           # alerte non résolue dans la fenêtre que plus aucun épisode ne justifie (règle réglée autrement,
+        if alert["status"] != "resolved" and _utc(alert["started_at"]) not in starts and _utc(alert["started_at"]) >= window_start:    # données corrigées ou
+            _resolve(conn, alert["alert_id"], _utc(alert["last_seen_at"]), reason="reevaluated")   # arrivées en retard) : résolue AVANT d'ouvrir l'épisode
+            summary["resolved"] += 1                                 # qui la remplace (index unique : une seule alerte non résolue par sujet)
     for ep in episodes:                                              # ordre chronologique : on résout avant d'ouvrir la suivante (index unique)
         alert = by_start.get(ep.started_at)
         if alert is not None and alert["status"] == "resolved" and ep.ended_at is None:
@@ -659,17 +668,12 @@ def _reconcile_subject(conn, rule: str, subject: Subject, episodes: list[Episode
             summary["created"] += 1
             summary["resolved"] += ep.ended_at is not None
             continue
-        matched.add(alert["alert_id"])
         if alert["status"] == "resolved":
             continue                                                 # une alerte résolue est définitive (la même condition qui revient = nouvelle alerte)
         conn.execute("UPDATE alert SET severity = %s, last_seen_at = %s, detail = %s WHERE alert_id = %s",
                      (severity, max(ep.last_seen_at, _utc(alert["last_seen_at"])), Jsonb(detail), alert["alert_id"]))
         if ep.ended_at is not None:
             _resolve(conn, alert["alert_id"], ep.ended_at)
-            summary["resolved"] += 1
-    for alert in existing:                                           # alerte non résolue dans la fenêtre que plus aucun épisode ne justifie (règle réglée autrement, données corrigées)
-        if alert["status"] != "resolved" and alert["alert_id"] not in matched and _utc(alert["started_at"]) >= window_start:
-            _resolve(conn, alert["alert_id"], _utc(alert["last_seen_at"]), reason="reevaluated")
             summary["resolved"] += 1
 
 
@@ -703,7 +707,17 @@ def _subjects_no_data(conn, flows, hours, start, end, params) -> list[Subject]:
     measured = [f for f in flows if f.mode == "measured"]
     series = load_series(conn, [f.flow_id for f in measured], start, end)
     first = first_measurements(conn, [f.flow_id for f in measured])
-    return [Subject(f"no_data:{f.code}", no_data_steps(series[f.flow_id], hours, first.get(f.flow_id)), f.flow_id, f.entity, f.resource, f.unit)
+    # Flux dont une source capteur / manuelle a une source de relais (priorité suivante) : une heure sans valeur encore dans le délai de grâce sera comblée
+    # par le relais (sources._resolve_flow : en attente tant que end < h + 1 h + délai, soit h >= end - délai) ; elle n'est pas comptée comme absente.
+    # Sans relais, rien ne la comblera : l'absence compte dès la première heure, comme avant.
+    grace = {r["flow_id"]: r["stale"] for r in _q(conn, """SELECT w.flow_id, max(w.stale_after_hours) AS stale FROM flow_source w
+                                                          WHERE w.status = 'active' AND w.kind IN ('sensor', 'manual')
+                                                            AND EXISTS (SELECT 1 FROM flow_source o WHERE o.flow_id = w.flow_id AND o.status = 'active'
+                                                                        AND o.priority > w.priority)
+                                                          GROUP BY w.flow_id""")}
+    return [Subject(f"no_data:{f.code}", no_data_steps(series[f.flow_id], hours, first.get(f.flow_id),
+                                                       end - grace[f.flow_id] * HOUR if f.flow_id in grace else None),
+                    f.flow_id, f.entity, f.resource, f.unit)
             for f in measured]
 
 

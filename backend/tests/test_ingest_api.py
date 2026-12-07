@@ -293,7 +293,7 @@ def test_every_rejection_reason_and_a_partly_invalid_batch(admin, anon, token):
     batch = [
         {"sensor": "cpt_idx", "ts": at(28, 6).isoformat(), "value": 900.0},                         # 0 : valide
         {"sensor": "inconnu", "ts": at(28, 6).isoformat(), "value": 1},                              # 1
-        {"sensor": level, "ts": at(28, 6).isoformat(), "value": 1},                                  # 2 : capteur de niveau d'un stock
+        {"sensor": level, "ts": at(28, 6).isoformat(), "value": 1},                                  # 2 : capteur de niveau SIMULÉ d'un stock
         {"sensor": "cpt_sim", "ts": at(28, 6).isoformat(), "value": 1},                              # 3 : capteur simulé
         {"sensor": "cpt_idx", "ts": "2026-10-28T06:00:00", "value": 1},                              # 4 : sans fuseau
         {"sensor": "cpt_idx", "ts": "hier", "value": 1},                                             # 5
@@ -314,7 +314,7 @@ def test_every_rejection_reason_and_a_partly_invalid_batch(admin, anon, token):
     out = r.json()
     assert (out["accepted"], out["duplicates"], out["updated"]) == (2, 0, 0)
     reasons = {x["index"]: (x["sensor"], x["reason"]) for x in out["rejected"]}
-    assert reasons == {1: ("inconnu", "unknown_sensor"), 2: (level, "not_a_flow_sensor"), 3: ("cpt_sim", "not_ingestable"), 4: ("cpt_idx", "bad_ts"),
+    assert reasons == {1: ("inconnu", "unknown_sensor"), 2: (level, "not_ingestable"), 3: ("cpt_sim", "not_ingestable"), 4: ("cpt_idx", "bad_ts"),
                        5: ("cpt_idx", "bad_ts"), 6: ("cpt_idx", "bad_ts"), 7: ("cpt_idx", "future_ts"), 8: ("cpt_idx", "too_old"), 9: ("cpt_idx", "bad_value"),
                        10: ("cpt_idx", "bad_value"), 11: ("cpt_idx", "bad_value"), 12: ("cpt_idx", "bad_value"), 13: ("cpt_idx", "bad_value"),
                        14: (None, "unknown_sensor"), 15: (None, "unknown_sensor")}
@@ -381,7 +381,8 @@ def test_sensors_list_keeps_its_fields_and_adds_the_reception_state(admin, anon,
     rows = {r["code"]: r for r in call(roles["viewer"], "GET", "/sensors")}                         # data.read suffit
     old_keys = {"code", "model", "protocol", "status", "installed_at", "notes", "flow_code", "measurement_mode", "level_entity", "level_resource",
                 "last_ts", "last_origin", "hours_since_last"}
-    new_keys = {"unit", "nature", "factor", "rollover", "max_gap_minutes", "ingestable", "last_reading", "reading_count", "last_hour", "state", "source_code"}
+    new_keys = {"unit", "nature", "factor", "rollover", "max_gap_minutes", "ingestable", "last_reading", "reading_count", "last_hour", "state", "source_code",
+                "kind"}
     assert old_keys | new_keys == set(rows["cpt_idx"])
     idx = rows["cpt_idx"]
     assert idx["flow_code"] == F4 and idx["unit"] == "kWh" and idx["nature"] == "index" and idx["factor"] == 2 and idx["rollover"] is None
@@ -396,6 +397,7 @@ def test_sensors_list_keeps_its_fields_and_adds_the_reception_state(admin, anon,
     assert sim["ingestable"] is False and sim["state"] is None and sim["last_reading"] is None
     level = next(r for r in rows.values() if r["level_entity"])
     assert level["ingestable"] is False and level["state"] is None and level["nature"] is None and level["flow_code"] is None
+    assert level["kind"] == "level" and idx["kind"] == "flow" and level["factor"] is None                  # capteur de niveau simulé : rien à régler
     CLOCK[0] = NOW
 
 

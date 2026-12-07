@@ -32,6 +32,9 @@ export function CostStrip({ graph, site }: { graph: GraphResponse; site: SiteInf
   const isToday = day === localDate(Date.now(), tz)
   const byDay = graph.span === 'day'            // cumul de la journée : pas de « coût de l'heure », et le prix est le prix moyen du jour
   const billQ = useBill(day, addDays(day, 1), valued.length > 0, pinned === null)
+  // Une journée sans ligne de facture ne vaut 0 € que si l'usine a des mesures ce jour-là ; sinon le coût est inconnu (« — »), jamais 0.
+  const m = site.measurements
+  const dayMeasured = !!m?.first && !!m?.last && day >= localDate(Date.parse(m.first), tz) && day <= localDate(Date.parse(m.last), tz)
 
   const stats = useMemo(() => {
     const roles = nodeRoles(graph)
@@ -41,13 +44,13 @@ export function CostStrip({ graph, site }: { graph: GraphResponse; site: SiteInf
       const { price, period } = stripPrice(edges, roles)
       // Aucune ligne de facture ce jour-là (pas de livraison de mazout) : rien n'a été acheté, 0 € ; une ligne sans tarif reste « — ».
       const row = billQ.data?.rows.find((x) => x.resource === r.code)
-      const dayCost = billQ.data ? (row ? row.cost : 0) : null
+      const dayCost = billQ.data ? (row ? row.cost : dayMeasured ? 0 : null) : null
       // Part estimée de l'heure (flux de l'heure) et de la journée (ligne de facture, champ facultatif de l'API).
       const hourShare = hourBillShare(edges, roles)
       const dayShare = normShare((row as { estimated_share?: number } | undefined)?.estimated_share)
       return { r, hour, price, period, dayCost, hourShare, dayShare }
     })
-  }, [graph, valued, billQ.data])
+  }, [graph, valued, billQ.data, dayMeasured])
 
   const dayPeriod = useMemo(() => ({ from: day, to: addDays(day, 1) }), [day])
   if (valued.length === 0) return null

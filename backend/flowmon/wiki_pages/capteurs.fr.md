@@ -57,6 +57,13 @@ docker compose -f docker-compose.prod.yml exec api flowmon ingest-token create -
 - `flowmon ingest-token revoke <numéro>` coupe un jeton **immédiatement**. S'il est perdu ou a fuité : le révoquer, en créer un autre, mettre le nouveau dans le collecteur.
 - Prévoir un jeton par expéditeur (un collecteur, un script) : on peut en couper un sans toucher aux autres.
 
+## Cas d'un capteur de niveau (citerne, silo)
+
+Un capteur de niveau se déclare dans le fichier de l'usine, sur l'équipement qui stocke (`level_sensor:`), pas dans la fiche d'un flux. Il s'envoie avec le même jeton et le même format que les autres.
+- La valeur d'une heure est le **niveau à la fin de l'heure** : la dernière lecture reçue dans l'écart maximal avant la fin de l'heure, multipliée par le **facteur**. Pas de lecture assez proche : pas de niveau pour cette heure.
+- Seul le facteur convertit la lecture : si le capteur donne une hauteur (cm) ou un pourcentage, flowmon ne sait pas encore la transformer en volume selon la forme de la citerne.
+- Une montée du niveau est reconnue comme un **plein**, à chiffrer dans l'écran Stocks, comme avant.
+
 ## Étape 3 : retrouver le code du capteur
 
 Chaque lecture envoyée désigne son capteur par son **code**. Ce code n'est pas encore affiché dans l'écran des sources. Pour le lire : être connecté à flowmon et ouvrir dans le navigateur l'adresse `/api/v1/sensors` du site (par exemple `https://mon-site/api/v1/sensors`) ; la liste donne, pour chaque capteur, son `code`, son flux, sa nature, et la dernière lecture reçue (`never` : rien reçu encore).
@@ -102,7 +109,6 @@ Le plan :
 
 ## Limites actuelles
 
-- Les capteurs de **niveau** des stocks ne sont pas encore reçus.
 - Il n'y a pas encore d'écran pour créer les jetons ni pour suivre l'état des capteurs, et le code du capteur n'est pas affiché dans l'écran des sources (étapes 2 et 3).
-- Un capteur qui se tait ne fait basculer sur la source suivante qu'au prochain recalcul des sources.
-- Les alertes d'un capteur muet ne s'ouvrent pas toutes seules sans simulation.
+- Les sources et les alertes sont réévaluées **une fois par heure** : un capteur qui se tait bascule sur la source suivante, et l'alerte s'ouvre, à la passe suivante.
+- Un capteur de niveau ne se déclare que dans le fichier de l'usine (pas encore dans l'application), et la conversion hauteur → volume n'existe pas encore.

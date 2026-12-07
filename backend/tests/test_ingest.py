@@ -405,13 +405,13 @@ def test_changing_the_reception_settings_recomputes_the_hours_from_the_stored_re
 
 
 @needs_db
-def test_a_sensor_attached_to_a_stock_or_a_simulated_one_takes_no_reading(db):
+def test_a_simulated_sensor_takes_no_reading_even_a_level_sensor(db):
     add_sensor(db, "tableau_elec>osmoseur:elec", "cpt_sim", protocol="simulated", priority=9)
-    level = sql("SELECT code FROM sensor WHERE entity_code IS NOT NULL ORDER BY code")
-    assert level, "la démo déclare au moins un capteur de niveau"
+    level = sql("SELECT code FROM sensor WHERE entity_code IS NOT NULL AND protocol = 'simulated' ORDER BY code")
+    assert level, "la démo déclare au moins un capteur de niveau simulé"
     out = send(db, [("cpt_sim", at(19, 6), 1.0), (level[0]["code"], at(19, 6), 1.0), ("inconnu", at(19, 6), 1.0)], NOW)
     assert out["accepted"] == 0
-    assert [(r["sensor"], r["reason"]) for r in out["rejected"]] == [("cpt_sim", "not_ingestable"), (level[0]["code"], "not_a_flow_sensor"), ("inconnu", "unknown_sensor")]
+    assert [(r["sensor"], r["reason"]) for r in out["rejected"]] == [("cpt_sim", "not_ingestable"), (level[0]["code"], "not_ingestable"), ("inconnu", "unknown_sensor")]
     assert [r["index"] for r in out["rejected"]] == [0, 1, 2]
     assert sql("SELECT count(*) AS n FROM sensor_reading r JOIN sensor s USING (sensor_id) WHERE s.code = 'cpt_sim'")[0]["n"] == 0
 

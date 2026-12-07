@@ -37,6 +37,8 @@ services:
       FLOWMON_AUTH: "on"                              # JAMAIS off sur un serveur
       FLOWMON_SIMULATION: ${SIMULATION:-off}          # simulation en continu : off par défaut ; on = site de démonstration / d'essai seulement, jamais chez un client réel
       FLOWMON_SIMULATION_PARTS: ${SIMULATION_PARTS:-} # parties facultatives de la simulation (computed, stocks, prices ; none = aucune) : vide = toutes ; sans effet si SIMULATION=off
+      FLOWMON_SCHEDULER: ${SCHEDULER:-on}            # évaluation périodique (sources de valeur + alertes de chaque projet, toutes les heures) : on par défaut ; off = la couper
+      FLOWMON_SCHEDULER_HOURS: ${SCHEDULER_HOURS:-}  # heures terminées recalculées à chaque passe : vide = 48
       FLOWMON_PROJECTS_DIR: /app/projects             # fichiers YAML des autres usines (projets créés depuis l'interface) : volume ci-dessous
       FLOWMON_COOKIE_SECURE: ${COOKIE_SECURE:-1}      # 1 = cookie réservé au HTTPS (le site est servi en HTTPS par le nginx du serveur)
       FLOWMON_DEEPL_KEY: ${DEEPL_KEY:-}               # traduction automatique de la documentation (DeepL) ; vide = bouton absent. Le texte des pages part chez DeepL.

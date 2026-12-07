@@ -297,9 +297,12 @@ def level_sensor_target(cfg: dict, entity: dict) -> str | None:
 def level_sensor_config_errors(cfg: dict, flow_sensor_codes) -> list[str]:
     """Erreurs de `level_sensor:` des équipements (capteur de niveau d'un stock, NOTES_L.md §B).
 
-    `level_sensor: { code, protocol, model, status, connection, resource }` : le matériel qui relève le niveau d'un stock (citerne, silo).
+    `level_sensor: { code, protocol, model, status, connection, resource, factor, max_gap_minutes }` : le matériel qui relève le niveau d'un stock (citerne, silo).
     L'équipement doit être un stock (entrée d'usage `storage`) ; `resource` n'est nécessaire que s'il en stocke plusieurs. Le code est partagé avec
     les autres capteurs (table `sensor`) et avec les codes de sources : il doit être unique dans toute l'usine.
+    Réception des lectures (NOTES_O.md §17.1) : `factor` (> 0, défaut 1 : unité du capteur -> unité de la ressource, conversion linéaire) et `max_gap_minutes`
+    (entier >= 1, défaut 15 : la lecture qui donne le niveau de fin d'heure doit dater de moins de ce délai). `nature` et `rollover` ne s'appliquent pas à
+    un niveau : refusés.
     """
     errors: list[str] = []
     taken = set(flow_sensor_codes)
@@ -326,6 +329,10 @@ def level_sensor_config_errors(cfg: dict, flow_sensor_codes) -> list[str]:
             errors.append(f"{where} : `connection` doit être un dictionnaire")
         if s.get("model") is not None and not isinstance(s["model"], str):
             errors.append(f"{where} : `model` doit être un texte")
+        for key in ("nature", "rollover"):
+            if key in s:
+                errors.append(f"{where} : `{key}` ne s'applique pas à un capteur de niveau (seuls `factor` et `max_gap_minutes` règlent sa réception)")
+        errors.extend(sensor_settings_errors({k: s.get(k) for k in ("factor", "max_gap_minutes")}, where))
         stored = stock_resources(cfg, e.get("code"))
         if not stored and not cfg.get("flows"):
             continue  # squelette sans flux (équipements repris d'un autre projet) : le capteur attend les flux, le chargeur l'ignore

@@ -4,21 +4,24 @@ import { useT } from '../i18n'
 import { HOUR, addDays, floorHour, fmtClock, fmtDay, fmtHourRange, isMidnight, localDate, localHourStarts, zonedParts, zonedToEpoch, parseDate } from '../lib/time'
 import { useFilters } from '../state/filters'
 
-/** Choix de l'heure (ou de la journée) affichée : période, date, heure, pas à pas, lecture automatique, retour à la dernière heure (« direct » seulement si la simulation tourne et est à jour). */
+/** Choix de l'heure (ou de la journée) affichée : période, date, heure, pas à pas, lecture automatique, retour à la dernière heure (« direct » si des mesures arrivent ou si la simulation tourne et est à jour). */
 export function TimeBar({ site }: { site: SiteInfo }) {
   const { at, setAt, span, setSpan } = useFilters()
   const t = useT()
   const tz = site.timezone
   const m = site.measurements
-  const first = m?.first ? Date.parse(m.first) : null
   const last = m?.current_hour ? Date.parse(m.current_hour) : m?.last ? Date.parse(m.last) : null
+  // Sans aucune mesure, l'API donne quand même l'heure présente (dernière heure terminée) : la barre reste utilisable et permet de
+  // remonter jusqu'à un an en arrière (des lectures envoyées en retard peuvent y arriver) ; les écrans montrent alors des flux sans valeur.
+  const first = m?.first ? Date.parse(m.first) : last !== null ? last - 366 * 24 * HOUR : null
   const current = at ?? last
   const [playing, setPlaying] = useState(false)
   const currentRef = useRef(current)
   currentRef.current = current
   const byDay = span === 'day'
-  // « En direct » seulement si la simulation tourne ET est à jour (au plus une heure de retard) : sinon l'écran montre simplement les dernières données en base.
-  const live = site.live?.enabled === true && site.live.lag_hours !== null && site.live.lag_hours <= 1
+  // « En direct » : des mesures réelles arrivent (la dernière heure terminée en a), ou la simulation tourne et est à jour.
+  // Sinon l'écran montre simplement les dernières données en base.
+  const live = m?.fresh === true || (site.live?.enabled === true && site.live.lag_hours !== null && site.live.lag_hours <= 1)
 
   useEffect(() => {
     if (!playing || first === null || last === null) return
