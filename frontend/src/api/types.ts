@@ -751,3 +751,16 @@ export interface FlowOverview {
   /** Au moins une mesure en base pour ce flux. */
   has_data: boolean
 }
+
+/** GET /storage/{code}/level : niveau d'un stock dans le temps (une ligne par période ; `level` = niveau en fin de période). */
+export interface StockLevelRow {
+  t: string
+  resource: string
+  level: number | null
+  level_min: number | null
+  level_max: number | null
+  net_change: number | null
+  capacity: number | null
+  estimated: boolean
+}
+export interface StockLevelResponse { meta: { mode: string; estimated: boolean; resource: string; note: string }; rows: StockLevelRow[] }

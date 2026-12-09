@@ -16,6 +16,7 @@ import { buildAxis, measuredCoverage, rebucket, type Granularity } from './bucke
 import type { EntityInfo, LayerModel } from './buildLayers'
 import { buildMachineDaily } from './buildMachineDaily'
 import { closedBuckets, closedHours } from './figures'
+import { StockLevelCard } from '../refills/StockLevelChart'
 import { LayersChart } from './LayersChart'
 import { pickGranularity } from './Overview'
 import { KpiCards, type Kpi } from './OverviewParts'
@@ -334,6 +335,10 @@ export function EquipmentSheet({ site, entity, period, info, resources, costsAll
             )
           })}
           {isStock && <p className="muted">{t('fiche.stock')}</p>}
+          {isStock && period !== null && (
+            <StockLevelCard entity={entity} from={period.from} to={period.to} granularity={granularity === 'hour' || granularity === 'day' ? granularity : 'day'}
+                            timezone={tz} theme={resolved} unit={(r) => byCode.get(r)?.unit ?? ''} />
+          )}
 
           <div className="sheet-sides">
             <Inputs groups={inputs} costs={costs} pending={pending} periodHours={axis.slot.size} currency={site.currency} resources={byCode} nameOf={nameOf} />

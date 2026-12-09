@@ -4,6 +4,7 @@ import { externalEntities, type EntityRef, type ZoneRef } from '../features/laye
 import { useLocalizer } from '../i18n'
 import { getJson, patchJson, postJson, putJson } from './client'
 import type { CostBillResponse, EditableModel, Project, ProjectCreateBody, SaveResult } from './types'
+import type { StockLevelResponse } from './types'
 import type { BalanceResponse, BillResponse, EntityDetail, EntityFlowsResponse, GraphResponse, Resource, SeriesResponse, SiteInfo, TreeNodeDto } from './types'
 import { toApiTime } from '../lib/time'
 
@@ -227,5 +228,16 @@ export function useCreateProject() {
   return useMutation({
     mutationFn: (body: ProjectCreateBody) => postJson<Project>('/projects', body),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['projects'] }),
+  })
+}
+
+/** Niveau d'un stock dans le temps (capteur de niveau, niveau déduit ou calculé) : courbe de la fiche d'un stock. */
+export function useStockLevel(entity: string | null, from: string, to: string | undefined, granularity: string) {
+  return useQuery({
+    queryKey: ['stock-level', entity, from, to, granularity],
+    queryFn: ({ signal }) => getJson<StockLevelResponse>(`/storage/${entity}/level`, { from, to, granularity }, signal),
+    enabled: entity !== null && from !== '',
+    placeholderData: keepPreviousData,
+    staleTime: 30_000,
   })
 }

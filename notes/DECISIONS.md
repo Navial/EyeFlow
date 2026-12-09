@@ -8,6 +8,9 @@ Le détail des analyses reste dans `NOTES_*.md` ; le Kanban n'est qu'une vue et 
 
 ## 09/12/2026
 
+**Fiche d'un stock : courbe « Niveau du stock ».** Sur la page Consommations, la fiche d'un stock (citerne, silo) affiche l'évolution de son niveau sur la période choisie (heure ou jour), avec la capacité en pointillés. Source : `GET /storage/{code}/level` (déjà existant) : niveau du capteur, ou niveau déduit (« ≈ », trait pointillé), ou calculé. Un trou de relevé reste un trou (jamais 0).
+*Raison :* test de l'usine pilote — aucun écran ne montrait l'évolution du volume de mazout, seulement la valeur de l'heure sur le plan.
+
 **Capteur jamais entendu : pas de délai de grâce ; un niveau qui parle = « En direct ».** (1) Un capteur de flux installé qui n'a jamais donné AUCUNE valeur n'attend plus `stale_after_hours` : l'estimation prend le relais tout de suite (avant, la dernière heure affichée restait vide 1 à 3 h pour tous les flux concernés). Ses premières valeurs, si elles arrivent plus tard, redonnent la référence au capteur (les heures sont recalculées, la bascule disparaît). Un capteur qui a déjà parlé puis se tait garde son délai de grâce. (2) La donnée « réelle la plus récente » (`last_real_ts`) compte aussi les relevés de niveau des stocks : la barre de temps affiche « En direct » (point vert) quand le capteur de niveau envoie, même si aucun flux n'a de mesure réelle.
 *Raison :* test de l'usine pilote à 16 h 10 — dernière heure vide et barre « Dernières données » alors que le collecteur envoyait toutes les 5 min.
 
