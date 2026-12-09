@@ -1,7 +1,0 @@
-## Réalisé au lot 3 — édition
-- **Crayons** : un crayon (visible au survol, réservé aux comptes `config.edit`) sur chaque ligne des listes « Zones et machines » et « Ressources » ouvre le formulaire d'édition correspondant (#1, #2). Dans le formulaire d'un équipement, chaque ligne Input a un crayon qui déplie usage + maximum ; la ligne résume « Consommation, max 37 kWh / heure ».
-- **Maximum effaçable** : `FlowIn.no_max` (API `PATCH /entities/{code}`) retire le `max` d'une ligne existante.
-- **Ajout d'un flux isolé** : menu « Ajouter > Flux » (`POST /flows` : `from_entity`, `to_entity`, `resource`, `loss`, `usage`, `max`, `description` ; 409 si le flux existe, 422 si mêmes extrémités ou équipement inconnu). « Ajouter > Projet » viendra au lot 4.
-- **Documentation d'un équipement** (#15) : le champ `description` (jusqu'à 5000 caractères, une seule langue) est un mini-Markdown : titres `#`–`###`, paragraphes, listes `-` et `1.`, **gras**, *italique*, `code`, liens http/https/mailto. Aucun HTML accepté ; rendu par `lib/markdown.ts` + `components/Markdown.tsx` sans `dangerouslySetInnerHTML`. Éditeur `MarkdownEditor` (barre d'outils gras / italique / titre / liste / lien + aperçu), affichage dans la section « Documentation » du panneau de détail. `/graph` renvoie `description` pour chaque nœud.
-- **#7 sans objet** (plus de caractéristiques libres).
-- Tests : backend 312, frontend 213.
