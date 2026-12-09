@@ -336,8 +336,7 @@ export function EquipmentSheet({ site, entity, period, info, resources, costsAll
           })}
           {isStock && <p className="muted">{t('fiche.stock')}</p>}
           {isStock && period !== null && (
-            <StockLevelCard entity={entity} from={period.from} to={period.to} granularity={granularity === 'hour' || granularity === 'day' ? granularity : 'day'}
-                            timezone={tz} theme={resolved} unit={(r) => byCode.get(r)?.unit ?? ''} />
+            <StockLevelCard entity={entity} period={period} timezone={tz} theme={resolved} unit={(r) => byCode.get(r)?.unit ?? ''} />
           )}
 
           <div className="sheet-sides">
