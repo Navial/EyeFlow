@@ -178,6 +178,21 @@ def test_a_computed_flow_with_sources_is_refused_when_the_file_is_read():
 
 # =============================================================================== priorité, bascule, retour du capteur
 @needs_db
+def test_a_sensor_that_never_spoke_does_not_hold_the_last_hour_back(conn):
+    """Capteur installé mais jamais entendu : pas de délai de grâce, l'estimation prend le relais tout de suite ; ses premières valeurs, si elles
+    arrivent plus tard, redonnent la référence au capteur."""
+    load(conn, raw_config(fa=[sensor("s1", stale_after_hours=3), fixed("e1", 5)]))
+    start, end = window(conn, T0, 4)
+    result = sources.refresh_all(conn, start, end, now=T0 + 4 * H)                   # la dernière heure vient de finir : pas d'attente
+    assert result["written"] == 4
+    assert ref(conn, "fa")[T0 + 3 * H] == (5.0, 1, "computed", "e1")
+    put(conn, "s1", T0, [10, 11, 12, 13])
+    sources.refresh_all(conn, start, end, now=T0 + 4 * H)
+    assert ref(conn, "fa")[T0 + 3 * H] == (13.0, 0, "sensor", "s1")
+    assert events(conn) == []                                                          # la bascule a disparu avec les valeurs retardataires
+
+
+@needs_db
 def test_a_silent_sensor_is_replaced_by_the_estimate_only_after_its_grace_period(conn):
     load(conn, raw_config(fa=[sensor("s1", stale_after_hours=2), fixed("e1", 5)]))
     put(conn, "s1", T0, [10, 11, 12, 13, 14, 15])                                    # heures 0 à 5 ; rien ensuite

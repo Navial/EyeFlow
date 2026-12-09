@@ -258,3 +258,13 @@ def test_a_level_sensor_that_talks_is_real_data_of_the_factory(setup):
         first = sources.first_real_hour(conn)
     assert first is not None and first == min(levels())                          # la plus ancienne ligne de niveau (aucune mesure réelle ne la précède)
     assert sql("SELECT count(*) AS n FROM measurement WHERE origin <> 'computed'")[0]["n"] == 0
+
+
+@needs_db
+def test_a_level_sensor_that_talks_makes_the_data_fresh(setup):
+    """« En direct » : un niveau reçu pour la dernière heure terminée compte comme une donnée réelle, même sans aucune mesure de flux."""
+    from flowmon.api import routes_core
+    push(setup, [(SENSOR, at(16, 6, 59), 1500.0)])
+    with psycopg.connect(URL, autocommit=True, row_factory=dict_row) as conn:
+        assert sql("SELECT count(*) AS n FROM measurement WHERE origin <> 'computed'")[0]["n"] == 0
+        assert routes_core.last_real_ts(conn) == max(levels())

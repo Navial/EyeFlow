@@ -21,8 +21,10 @@ def clock_hour():
 
 
 def last_real_ts(conn):
-    """Début de la dernière heure qui a une mesure réelle (capteur, saisie, simulation ; pas une valeur calculée)."""
-    return conn.execute("SELECT max(ts) AS ts FROM measurement WHERE origin <> 'computed'").fetchone()["ts"]
+    """Début de la dernière heure qui a une donnée réelle : mesure (capteur, saisie, simulation ; pas une valeur calculée) ou relevé de niveau
+    d'un stock (un capteur de niveau qui parle est une donnée réelle de l'usine)."""
+    return conn.execute("""SELECT max(ts) AS ts FROM (SELECT max(ts) AS ts FROM measurement WHERE origin <> 'computed'
+                                                      UNION ALL SELECT max(ts) FROM storage_reading) t""").fetchone()["ts"]
 
 
 def latest_complete_hour(conn):

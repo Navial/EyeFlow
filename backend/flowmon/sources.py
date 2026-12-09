@@ -767,6 +767,15 @@ def refresh_manual(conn, source_code: str) -> int:
 
 
 # ============================================================================ valeur de référence
+def _never_spoke(conn, watched: list[_Source]) -> set[int]:
+    """Identifiants des sources CAPTEUR qui n'ont encore jamais donné de valeur (aucune ligne `flow_source_value`) : elles n'ont pas de délai de grâce."""
+    ids = [s.id for s in watched if s.kind == "sensor"]
+    if not ids:
+        return set()
+    spoke = {r[0] for r in _tuples(conn, "SELECT DISTINCT source_id FROM flow_source_value WHERE source_id = ANY(%s)", (ids,))}
+    return set(ids) - spoke
+
+
 def _resolve_flow(conn, ctx: _Context, flow_id: int, table: list[_Hour], now: dt.datetime) -> tuple[int, int, int]:
     """Écrit la valeur de référence de chaque heure du flux et met à jour ses événements ; retourne (écrites, ouverts, fermés).
 
@@ -774,6 +783,8 @@ def _resolve_flow(conn, ctx: _Context, flow_id: int, table: list[_Hour], now: dt
     elle a une valeur de qualité < 2. Référence = première candidate utilisable ; mais une candidate de type capteur / manuelle qui
     n'a pas de valeur ATTEND jusqu'à `ts + 1 h + stale_after_hours` (tant que `now` est avant, l'heure reste sans ligne) ; après,
     la suivante prend le relais. Les estimations n'attendent pas. Aucune utilisable : pas de ligne.
+    Un capteur qui n'a JAMAIS donné de valeur n'attend pas non plus : rien ne dit qu'il va répondre, et l'attendre laisserait vide la dernière
+    heure de l'usine. Si ses premières valeurs arrivent plus tard, la référence revient à lui (les heures sont recalculées).
     """
     ws, we = table[0].ts, table[-1].ts + HOUR
     sources = ctx.by_flow.get(flow_id, [])
@@ -786,6 +797,7 @@ def _resolve_flow(conn, ctx: _Context, flow_id: int, table: list[_Hour], now: dt
             values[sid][_utc(ts)] = (quantity, quality, origin)
     bounded = any(s.valid_from is not None or s.valid_to is not None for s in candidates)
     watched = [s for s in sources if s.watched]
+    mute = _never_spoke(conn, watched)                            # capteurs sans aucune valeur : pas de délai de grâce
     states: dict[int, list] = {s.id: [] for s in watched}         # par source surveillée : [(ts, état, remplaçante)]
     reference: dict = {}
     for h in table:
@@ -797,7 +809,7 @@ def _resolve_flow(conn, ctx: _Context, flow_id: int, table: list[_Hour], now: dt
             if v is not None and v[1] < 2:
                 ref = (s, v)
                 break
-            if s.watched and now < ts + HOUR + dt.timedelta(hours=s.stale):
+            if s.watched and s.id not in mute and now < ts + HOUR + dt.timedelta(hours=s.stale):
                 break                                             # elle peut encore répondre : l'heure reste en attente
         if ref is not None:
             reference[ts] = (ref[1][0], ref[1][1], ref[0].origin_of(ref[1][2]), ref[0].id)
@@ -807,7 +819,7 @@ def _resolve_flow(conn, ctx: _Context, flow_id: int, table: list[_Hour], now: dt
                 state = ("X", None)                               # pas (ou plus) la source de tête : plus sous surveillance
             elif ref is not None and ref[0] is w:
                 state = ("OK", None)
-            elif now < ts + HOUR + dt.timedelta(hours=w.stale):
+            elif w.id not in mute and now < ts + HOUR + dt.timedelta(hours=w.stale):
                 state = ("PEND", None)                            # en attente de sa valeur
             elif ref is not None:
                 state = ("FB", ref[0].code)                       # bascule : une autre la remplace
