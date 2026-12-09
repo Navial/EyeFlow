@@ -1066,11 +1066,13 @@ def refresh_all(conn, start, end, now=None, flow_codes=None) -> dict:
 
 
 def first_real_hour(conn) -> dt.datetime | None:
-    """Première heure (UTC) où l'usine a une donnée RÉELLE : mesure qui n'est pas une estimation, ou valeur d'un capteur / d'une saisie
-    (`flow_source_value` d'origine autre que `computed`). None : aucune. Avant cette heure, rien n'est calculé (on n'invente rien) :
+    """Première heure (UTC) où l'usine a une donnée RÉELLE : mesure qui n'est pas une estimation, valeur d'un capteur / d'une saisie
+    (`flow_source_value` d'origine autre que `computed`), ou niveau relevé d'un stock (`storage_reading` : un capteur de niveau qui parle suffit,
+    une usine dont seul le capteur de la citerne est branché a déjà des données). None : aucune. Avant cette heure, rien n'est calculé (on n'invente rien) :
     l'arrivée des premières lectures ne doit pas produire d'estimation ni de bascule sur les heures qui les précèdent."""
     row = _one(conn, """SELECT least((SELECT min(ts) FROM measurement WHERE origin <> 'computed'),
-                                     (SELECT min(ts) FROM flow_source_value WHERE origin <> 'computed')) AS first""")
+                                     (SELECT min(ts) FROM flow_source_value WHERE origin <> 'computed'),
+                                     (SELECT min(ts) FROM storage_reading)) AS first""")
     return _floor_hour(_utc(row["first"])) if row and row["first"] is not None else None
 
 

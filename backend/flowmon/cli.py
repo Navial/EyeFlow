@@ -1,4 +1,4 @@
-"""Ligne de commande : flowmon check-config | load-config | simulate [--live] | purge-simulated | evaluate | alerts evaluate|list | ingest-token create|list|revoke | status | serve | create-user | reset-password | list-users | load-docs | deepl-check."""
+"""Ligne de commande : flowmon check-config | load-config | load-project | simulate [--live] | purge-simulated | evaluate | alerts evaluate|list | ingest-token create|list|revoke | status | serve | create-user | reset-password | list-users | load-docs | deepl-check."""
 from __future__ import annotations
 
 import argparse
@@ -89,6 +89,55 @@ def cmd_load_config(args):
         print("  (fichier identique au dernier chargement)")
     for code, message in project_results:
         print(f"  projet '{code}' : {message}")
+
+
+# ----------------------------------------------------------------------------- load-project
+def cmd_load_project(args):
+    """`flowmon load-project FICHIER` : installe (ou recharge) une usine supplémentaire depuis son fichier YAML, comme la création d'un projet dans l'interface
+    mais à partir d'un fichier existant. Le fichier est copié dans le dossier des projets (FLOWMON_PROJECTS_DIR, ou --projects-dir) s'il n'y est pas déjà."""
+    import shutil
+    from psycopg.rows import tuple_row
+    cfg = read_config(args.config)
+    _print_warnings(cfg["_warnings"])
+    code = cfg["site"]["code"]
+    folder = projects.projects_dir(None, explicit=args.projects_dir)
+    if folder is None:
+        raise CliError("dossier des projets inconnu : définir FLOWMON_PROJECTS_DIR ou passer --projects-dir")
+    with _connect(args.database_url) as conn:
+        apply_migrations(conn)
+        projects.ensure_default_project(conn)
+        existing = projects.get_project(conn, code)
+        if existing is not None and existing["is_default"]:
+            raise CliError(f"'{code}' est le projet par défaut : le recharger avec `flowmon load-config`")
+        source = Path(args.config).resolve()
+        folder.mkdir(parents=True, exist_ok=True)
+        target = folder / f"{code}.yaml"
+        if source != target.resolve():
+            shutil.copyfile(source, target)
+        if existing is not None:
+            conn.row_factory = tuple_row
+            with conn.transaction():
+                with projects.use_schema(conn, existing["schema_name"]):
+                    summary = apply_config(conn, cfg)
+            print(f"Projet '{code}' rechargé" + ("" if summary["config_changed"] else " (fichier identique)") + ".")
+            _print_warnings(summary["warnings"])
+            return
+        name = _site_name(cfg)
+        if projects.name_taken(conn, name):
+            raise CliError(f"une usine s'appelle déjà '{name}' (les noms sont uniques)")
+        schema = projects.create_schema(conn, code, cfg["site"]["timezone"])
+        conn.row_factory = tuple_row
+        try:
+            with conn.transaction():
+                with projects.use_schema(conn, schema):
+                    summary = apply_config(conn, cfg)
+                conn.execute("INSERT INTO public.project (code, name, schema_name, config_file) VALUES (%s, %s, %s, %s)",
+                             (code, name, schema, target.name))
+        except BaseException:
+            projects.drop_schema(conn, schema)
+            raise
+    print(f"Projet '{code}' créé ({len(cfg['flows'])} flux, {len(cfg['entities'])} entités).")
+    _print_warnings(summary["warnings"])
 
 
 # ----------------------------------------------------------------------------- simulate
@@ -677,6 +726,11 @@ def build_parser():
     p.add_argument("--allow-site-change", action="store_true",
                    help="autorise à charger une usine différente de celle déjà présente en base")
     p.set_defaults(func=cmd_load_config)
+
+    p = sub.add_parser("load-project", help="installe (ou recharge) une usine supplémentaire depuis son fichier YAML (projet distinct, sa propre base de mesures)")
+    p.add_argument("config")
+    p.add_argument("--projects-dir", help="dossier des fichiers de projets (défaut : FLOWMON_PROJECTS_DIR)")
+    p.set_defaults(func=cmd_load_project)
 
     p = sub.add_parser("simulate", help="génère des mesures horaires fictives et les écrit en base")
     _add_live_options(p)

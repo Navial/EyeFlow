@@ -246,3 +246,15 @@ def test_the_level_sensor_settings_are_validated_in_the_factory_file():
                       ({"nature": "index"}, "nature"), ({"rollover": 1000}, "rollover")):
         with pytest.raises(ConfigError, match=word):
             check(**bad)
+
+
+@needs_db
+def test_a_level_sensor_that_talks_is_real_data_of_the_factory(setup):
+    """Une usine dont seul le capteur de niveau de la citerne est branché a déjà une donnée réelle : les estimations des autres flux
+    (profil, débit fixe) peuvent alors démarrer, mais jamais avant ce premier niveau."""
+    from flowmon import sources
+    push(setup, [(SENSOR, at(16, 6, 59), 1500.0)])
+    with psycopg.connect(URL, autocommit=True, row_factory=dict_row) as conn:
+        first = sources.first_real_hour(conn)
+    assert first is not None and first == min(levels())                          # la plus ancienne ligne de niveau (aucune mesure réelle ne la précède)
+    assert sql("SELECT count(*) AS n FROM measurement WHERE origin <> 'computed'")[0]["n"] == 0

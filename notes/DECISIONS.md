@@ -8,6 +8,15 @@ Le détail des analyses reste dans `NOTES_*.md` ; le Kanban n'est qu'une vue et 
 
 ## 09/12/2026
 
+**Usine pilote : l'usine démo branchée sur du matériel réel (Raspberry Pi + Home Assistant), sans simulation.** Projet séparé `usine_pilote` (`config/projects/usine_pilote.yaml`, installé par `flowmon load-project`). Mêmes équipements, flux et sources que la démo ; plus aucun capteur simulé : ils sont « installés » mais silencieux, sauf le niveau de la citerne de mazout, alimenté par une citerne SIMULÉE dans Home Assistant (`collector/ha-simulation/`). Prix : électricité (HP/HC), mazout, eau, polystyrène, sel ; pas de contrat dynamique (pas de série de prix du marché).
+*Raison :* tester toute la chaîne (HA → collecteur → flowmon) avant le vrai capteur, sans mélanger test et production. Une valeur simulée dans HA n'est PAS marquée « simulée » dans flowmon (choix de Victor pour ce test) ; elle reste dans l'usine pilote, jamais dans une usine cliente.
+*Kit de test :* `tools/test_kit/essai_pilote.py` (rejoue la citerne simulée et contrôle l'affichage), `SCENARIOS_PILOTE.md`.
+
+**Un capteur de niveau qui parle est une « donnée réelle » de l'usine.** Avant, seules les mesures de flux et les sources comptaient : une usine dont seule la citerne était branchée n'avait jamais d'estimation.
+
+**Home Assistant et collecteur (O9) faits.** Raspberry Pi 5 installé avec Home Assistant OS sur carte SD (SSD plus tard : `RASPBERRY_PI.md` §6) ; compte HA propriétaire « fixolite », utilisateur « flowmon » (local seulement). Collecteur = module complémentaire HA (`collector/`, dépôt GitHub public, `repository.yaml` à la racine). Jeton d'envoi : un par usine, saisi dans la configuration du module, jamais dans le dépôt.
+*Reporté :* panneau de connexion des capteurs dans l'application (O8), conversion hauteur → volume.
+
 **Capteurs : le local au maximum.** Home Assistant doit rester le plus indépendant possible des services en ligne ; pour un nouveau capteur, préférer une liaison locale.
 *Raison :* indépendance vis-à-vis d'Internet et des serveurs d'un fabricant.
 *Reporté :* choix des capteurs, et façon de relier les appareils Tuya existants du client (intégration officielle en ligne ou solution locale).
