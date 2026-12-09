@@ -32,7 +32,7 @@
 .refill-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .refill-actions .link-btn { color: var(--ink-2); font-size: 13px; }
 
-/* ---- liste (Administration, Coûts) */
+/* ---- liste (écran Prix, section Remplissages) */
 .refill-table td { vertical-align: middle; }
 .refill-row.is-dismissed td { color: var(--muted); }
 .refill-edit-tr td { background: var(--surface-2); padding: 10px 12px; }

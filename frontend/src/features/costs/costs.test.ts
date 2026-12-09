@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { CostBillRow, CostEntityRow } from '../../api/types'
-import { costGranularity, machineCosts, stackByResource, totalsByResource, uncostedHours } from './model'
+import type { CostBillRow } from '../../api/types'
+import { costGranularity, stackByResource, totalsByResource, uncostedHours } from './model'
 
 const bill: CostBillRow[] = [
   { t: '2026-10-26', resource: 'elec', quantity: 100, cost: 30, uncosted_hours: 0 },
@@ -56,20 +56,5 @@ describe('totalsByResource', () => {
   })
   it('compte les heures sans tarif', () => {
     expect(uncostedHours(bill)).toBe(26)
-  })
-})
-
-describe('machineCosts', () => {
-  const rows: CostEntityRow[] = [
-    { entity: 'a', entity_name: 'A', resource: 'elec', quantity: 1, cost: 10 },
-    { entity: 'a', entity_name: 'A', resource: 'mazout', quantity: 1, cost: 30 },
-    { entity: 'b', entity_name: 'B', resource: 'elec', quantity: 1, cost: 50 },
-    { entity: 'c', entity_name: 'C', resource: 'eau', quantity: 1, cost: null },
-  ]
-  const m = machineCosts(rows)
-  it('trie par coût, détail par ressource trié, ignore ce qui n\'a pas de tarif', () => {
-    expect(m.map((x) => x.entity)).toEqual(['b', 'a'])
-    expect(m[1].total).toBe(40)
-    expect(m[1].byResource.map((r) => r.resource)).toEqual(['mazout', 'elec'])
   })
 })

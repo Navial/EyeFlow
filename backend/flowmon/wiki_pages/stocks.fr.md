@@ -33,7 +33,7 @@ Trois réponses possibles dans la fenêtre : **Enregistrer le prix**, **Plus tar
 
 ## Où retrouver les pleins
 
-L'écran [Coûts](wiki:couts), bloc **Remplissages**, liste tous les pleins avec leur date, quantité, prix, total et leur état :
+L'écran [Prix](wiki:prix), section **Remplissages**, liste tous les pleins avec leur date, quantité, prix, total et leur état :
 
 | État | Sens |
 |---|---|
@@ -41,13 +41,13 @@ L'écran [Coûts](wiki:couts), bloc **Remplissages**, liste tous les pleins avec
 | **Chiffré** | prix saisi (**Corriger** pour le changer) |
 | **Pas une livraison** | écarté |
 
-Un prix marqué **fictif** a été inventé par le simulateur pour l'historique : saisissez le vrai pour le remplacer. Les pleins à chiffrer sont aussi rappelés sur l'écran [Usine](wiki:usine).
+Un prix marqué **fictif** a été inventé par le simulateur pour l'historique : saisissez le vrai pour le remplacer. Les pleins à chiffrer sont aussi rappelés sur l'écran [Usine](wiki:usine) et sur l'écran [Facture](wiki:couts).
 
 Qui peut chiffrer ? Les administrateurs et les responsables. Les lecteurs voient la liste sans pouvoir la modifier.
 
 ## Cas 2 : sans capteur, on saisit les livraisons
 
-Un stock sans capteur n'a **aucun moyen de voir une livraison arriver** : c'est à vous de la saisir. Sur l'écran [Coûts](wiki:couts), bloc **Remplissages**, ou dans le panneau de détail du stock sur l'écran [Usine](wiki:usine), cliquez **Saisir une livraison** et indiquez :
+Un stock sans capteur n'a **aucun moyen de voir une livraison arriver** : c'est à vous de la saisir. Sur l'écran [Prix](wiki:prix), section **Remplissages**, ou dans le panneau de détail du stock sur l'écran [Usine](wiki:usine), cliquez **Saisir une livraison** et indiquez :
 
 * la **date et l'heure** de la livraison (pas dans le futur) ;
 * la **quantité reçue** (strictement positive) ;

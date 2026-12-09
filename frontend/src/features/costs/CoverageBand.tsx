@@ -13,7 +13,7 @@ function Bar({ measured }: { measured: number }) {
 }
 
 /**
- * Bandeau « taux de couverture mesurée » (« 82 % mesuré · 18 % estimé ») en haut de l'écran Coûts, avec le détail par ressource en dépliant.
+ * Bandeau « taux de couverture mesurée » (« 82 % mesuré · 18 % estimé ») en haut de l'écran Facture, avec le détail par ressource en dépliant.
  * Rien ne s'affiche tant que la route /coverage manque, échoue, ou que tout est mesuré.
  */
 export function CoverageBand({ period, resourceName }: { period: Period | null; resourceName?: (code: string, fallback: string) => string }) {

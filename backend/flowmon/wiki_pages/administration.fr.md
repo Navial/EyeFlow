@@ -73,4 +73,4 @@ Limites à connaître :
 | Lecteur | consulter les données et les coûts |
 | Ouvrier | consulter les données (pas les montants en euros) et acquitter les alertes |
 
-> **Pleins de citerne.** Ils se chiffrent depuis l'écran [Coûts](wiki:couts) : les responsables peuvent ainsi saisir un prix sans avoir accès à la gestion des comptes.
+> **Pleins de citerne.** Ils se chiffrent depuis l'écran [Prix](wiki:prix), section **Remplissages** : les responsables peuvent ainsi saisir un prix sans avoir accès à la gestion des comptes.

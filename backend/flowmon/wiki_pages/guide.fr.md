@@ -2,7 +2,7 @@
 title: Guide de l'application
 order: 20
 ---
-Une page par écran. Le menu du haut donne accès à **Usine**, **Consommations**, **Flux**, **Alertes**, **Coûts**, **Prix**, **Documentation** et, pour les administrateurs et les responsables, **Administration**.
+Une page par écran. Le menu du haut donne accès à **Usine**, **Consommations**, **Flux**, **Alertes**, **Facture**, **Prix**, **Documentation** et, pour les administrateurs et les responsables, **Administration**.
 
 - [Usine](wiki:usine) : le diagramme de tout le site.
 - [Consommations](wiki:couches) : qui consomme une ressource, et la fiche de chaque équipement.
@@ -11,9 +11,9 @@ Une page par écran. Le menu du haut donne accès à **Usine**, **Consommations*
 - [Brancher un capteur](wiki:capteurs) : jeton d'envoi, lectures, Home Assistant.
 - [Alertes](wiki:alertes) : les règles, l'acquittement et les e-mails.
 - [Paramètres de l'usine](wiki:projet) : nom, description, région, horaires d'ouverture, suppression d'une usine.
-- [Coûts](wiki:couts) : la facture, les pleins des stocks livrés et le coût de chaque équipement.
+- [Facture](wiki:couts) : combien l'usine paie, pour quoi, et si ça monte.
 - [Stocks livrés et pleins](wiki:stocks) : citerne, silo, détection des livraisons.
-- [Prix](wiki:prix) : où chaque prix est défini, son historique, les rythmes (fixe, grille horaire, marché…).
+- [Prix](wiki:prix) : où chaque prix est défini, son historique, les rythmes (fixe, grille horaire, marché…), et le prix de chaque plein.
 - [Administration](wiki:administration) : comptes, journal d'audit, correction des données, rôles.
 - [Ajouter et modifier](wiki:ajouter) : faire évoluer l'usine depuis l'interface.
 - [Documentation](wiki:documentation) : cette mini-encyclopédie.

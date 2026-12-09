@@ -54,7 +54,7 @@ export function useSeriesValues(code: string | null, from: string, to: string) {
   })
 }
 
-/** Un prix qui change déplace les coûts de tout l'écran Usine et Coûts : on relit tout, comme pour le prix d'un plein. */
+/** Un prix qui change déplace les coûts de tout l'écran Usine et Facture : on relit tout, comme pour le prix d'un plein. */
 function useAfterChange() {
   const qc = useQueryClient()
   return () => qc.invalidateQueries()

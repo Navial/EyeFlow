@@ -1,0 +1,22 @@
+configuration:
+  flowmon_url:
+    name: Adresse de flowmon
+    description: "Adresse du site flowmon, sans chemin (exemple : https://bepos.be)."
+  flowmon_token:
+    name: Jeton d'envoi flowmon
+    description: "Jeton fmi_… créé sur le serveur par « flowmon ingest-token create » pour cette usine. Traité comme un mot de passe."
+  sensors:
+    name: Capteurs
+    description: "Une ligne par capteur : entity_id = entité Home Assistant (ex. sensor.niveau_citerne), sensor = code du capteur dans flowmon, unit = unité attendue (facultatif : si l'entité en annonce une autre, rien n'est envoyé)."
+  interval_minutes:
+    name: Intervalle (minutes)
+    description: "Temps entre deux envois (5 par défaut)."
+  catchup_days:
+    name: Rattrapage (jours)
+    description: "Au plus combien de jours d'historique renvoyer après une coupure (10 par défaut = durée de l'historique de Home Assistant)."
+  ha_token:
+    name: Jeton Home Assistant (facultatif)
+    description: "Vide = accès par le Supervisor (recommandé). Sinon : jeton longue durée d'un utilisateur Home Assistant non administrateur."
+  log_level:
+    name: Niveau du journal
+    description: "info par défaut ; debug pour le détail de chaque passage."

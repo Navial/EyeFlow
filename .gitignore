@@ -6,3 +6,6 @@ __pycache__/
 node_modules/
 .DS_Store
 _to_delete/
+# Collecteur Home Assistant : réglages locaux (contiennent des jetons) et curseurs
+collector/collector.json
+flowmon_collector_state.json

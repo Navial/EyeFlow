@@ -2,24 +2,26 @@ import { useCallback, useEffect, useState } from 'react'
 
 /**
  * Routage minimal par ancre : #/usine, #/consommations?resource=elec, #/flux?flow=<code>&step=valeur (ou ?new=1 : assistant de création),
- * #/alerts?tab=rules (onglets alerts|rules) ou ?status=open, #/couts, #/prix?resource=elec, #/docs?page=3&lang=fr, #/admin?section=accounts|audit|data (administration ; sans section : la première autorisée),
+ * #/alerts?tab=rules (onglets alerts|rules) ou ?status=open, #/facture, #/prix?resource=elec (?section=pleins : remplissages), #/docs?page=3&lang=fr, #/admin?section=accounts|audit|data (administration ; sans section : la première autorisée),
  * #/settings?section=hours (paramètres de l'usine : identity|region|hours|measures|danger). Pas de bibliothèque pour neuf écrans.
- * Anciennes adresses (`legacyRedirect`) : #/couches est devenu #/consommations (mêmes paramètres) ; #/alerts?tab=hours renvoie aux
- * horaires, dans les paramètres de l'usine.
+ * Anciennes adresses (`legacyRedirect`) : #/couches est devenu #/consommations, #/couts est devenu #/facture (mêmes paramètres) ;
+ * #/alerts?tab=hours renvoie aux horaires, dans les paramètres de l'usine.
  */
-export type RouteName = 'usine' | 'consommations' | 'flux' | 'alerts' | 'couts' | 'prix' | 'docs' | 'admin' | 'settings'
+export type RouteName = 'usine' | 'consommations' | 'flux' | 'alerts' | 'facture' | 'prix' | 'docs' | 'admin' | 'settings'
 
 export interface Route {
   name: RouteName
   params: URLSearchParams
 }
 
-/** Ancienne ancre qui a changé d'adresse (`#/couches`, `#/alerts?tab=hours`) : la nouvelle. Autre ancre : null. */
+/** Ancienne ancre qui a changé d'adresse (`#/couches`, `#/couts`, `#/alerts?tab=hours`) : la nouvelle. Autre ancre : null. */
 export function legacyRedirect(hash: string): string | null {
   const raw = hash.replace(/^#\/?/, '')
   const [path, query = ''] = raw.split('?')
   // L'écran « Couches » s'appelle « Consommations » : les liens et favoris existants gardent leurs paramètres.
   if (path === 'couches') return `#/consommations${query ? `?${query}` : ''}`
+  // L'écran « Coûts » s'appelle « Facture » (décision du 07/12/2026) : même règle.
+  if (path === 'couts') return `#/facture${query ? `?${query}` : ''}`
   return path === 'alerts' && new URLSearchParams(query).get('tab') === 'hours' ? '#/settings?section=hours' : null
 }
 
@@ -29,7 +31,7 @@ export function parseRoute(hash: string): Route {
   if (target) return parseRoute(target)
   const raw = hash.replace(/^#\/?/, '')
   const [path, query = ''] = raw.split('?')
-  const name: RouteName = path === 'consommations' ? 'consommations' : path === 'flux' ? 'flux' : path === 'alerts' ? 'alerts' : path === 'couts' ? 'couts' : path === 'prix' ? 'prix' : path === 'docs' ? 'docs' : path === 'admin' ? 'admin' : path === 'settings' ? 'settings' : 'usine'
+  const name: RouteName = path === 'consommations' ? 'consommations' : path === 'flux' ? 'flux' : path === 'alerts' ? 'alerts' : path === 'facture' ? 'facture' : path === 'prix' ? 'prix' : path === 'docs' ? 'docs' : path === 'admin' ? 'admin' : path === 'settings' ? 'settings' : 'usine'
   return { name, params: new URLSearchParams(query) }
 }
 
@@ -37,6 +39,12 @@ export function parseRoute(hash: string): Route {
 export function routeHref(name: RouteName, params?: Record<string, string>): string {
   const qs = params && Object.keys(params).length > 0 ? `?${new URLSearchParams(params).toString()}` : ''
   return `#/${name}${qs}`
+}
+
+/** Section « Remplissages » de l'écran Prix (pleins et livraisons à chiffrer) : `#/prix?section=pleins`, avec ou sans ressource choisie. */
+export const REFILLS_SECTION = 'pleins'
+export function refillsHref(resource?: string): string {
+  return routeHref('prix', resource ? { resource, section: REFILLS_SECTION } : { section: REFILLS_SECTION })
 }
 
 /** Route de l'ancre courante ; une ancienne adresse est réécrite sur place (sans entrée d'historique : le retour arrière ne reboucle pas). */

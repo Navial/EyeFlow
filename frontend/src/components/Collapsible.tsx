@@ -1,5 +1,5 @@
 import { ChevronDown } from 'lucide-react'
-import { useId, useState, type ReactNode } from 'react'
+import { useEffect, useId, useState, type ReactNode } from 'react'
 import { useT } from '../i18n'
 import { Icon } from './Icon'
 import { useSectionHandle } from './SortableSections'
@@ -30,15 +30,16 @@ function writeFolded(id: string, folded: boolean): void {
 /**
  * Rubrique que l'on peut réduire à son titre. Repliée, elle montre `summary` à droite du titre : l'essentiel de la rubrique sur une ligne
  * (un chiffre, un nom), à ne donner que s'il est pertinent. `actions` (export...) n'apparaît que rubrique ouverte.
- * `id` : identifiant stable, sert à retenir le choix de la personne.
+ * `id` : identifiant stable, sert à retenir le choix de la personne. `reveal` : ouvre la rubrique (lien qui y mène), sans changer ce qui est retenu.
  */
-export function Collapsible({ id, title, summary, actions, as: Heading = 'h2', className = '', children }: {
+export function Collapsible({ id, title, summary, actions, as: Heading = 'h2', className = '', reveal = false, children }: {
   id: string
   title: ReactNode
   summary?: ReactNode
   actions?: ReactNode
   as?: 'h2' | 'h3'
   className?: string
+  reveal?: boolean
   children: ReactNode
 }) {
   const t = useT()
@@ -46,6 +47,7 @@ export function Collapsible({ id, title, summary, actions, as: Heading = 'h2', c
   const bodyId = useId()
   const [open, setOpen] = useState(() => !readFolded().has(id))
   const toggle = () => { writeFolded(id, open); setOpen(!open) }
+  useEffect(() => { if (reveal) setOpen(true) }, [reveal])
   return (
     <section className={`fold ${className}${open ? '' : ' is-folded'}`}>
       <div className="fold-head" onClick={(e) => { if (!(e.target as HTMLElement).closest('.fold-toggle, .fold-actions, .fold-grip')) toggle() }}>

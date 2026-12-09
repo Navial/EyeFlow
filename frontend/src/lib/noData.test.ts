@@ -21,7 +21,7 @@ describe('hasNoMeasurements', () => {
 
 describe('showNoDataBanner', () => {
   it('seulement sur les écrans de données', () => {
-    for (const s of ['usine', 'consommations', 'flux', 'alerts', 'couts', 'prix']) expect(showNoDataBanner(empty, s)).toBe(true)
+    for (const s of ['usine', 'consommations', 'flux', 'alerts', 'facture', 'prix']) expect(showNoDataBanner(empty, s)).toBe(true)
     for (const s of ['docs', 'settings', 'admin']) expect(showNoDataBanner(empty, s)).toBe(false)
   })
   it('jamais quand il y a des mesures', () => {

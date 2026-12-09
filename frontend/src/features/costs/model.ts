@@ -1,7 +1,7 @@
-import type { CostBillRow, CostEntityRow, CoverageResponse } from '../../api/types'
+import type { CostBillRow, CoverageResponse } from '../../api/types'
 import { coverageShares, normShare, weightedShare } from '../../lib/provenance'
 
-/** Une ressource telle que l'écran Coûts en a besoin (nom et couleur viennent de GET /resources). */
+/** Une ressource telle que l'écran Facture en a besoin (nom et couleur viennent de GET /resources). */
 export interface ResourceLook { name: string; color: string }
 
 /** Pas des barres selon la durée : par jour jusqu'à ~3 mois, puis par semaine, puis par mois. */
@@ -83,31 +83,6 @@ export function billShare(rows: readonly CostBillRow[]): number {
 /** Part estimée de la facture : celle de l'API (`meta.estimated_share`), sinon calculée sur les lignes. */
 export function netEstimatedShare(meta: { estimated_share?: number } | undefined, rows: readonly CostBillRow[]): number {
   return meta?.estimated_share !== undefined ? normShare(meta.estimated_share) : billShare(rows)
-}
-
-export interface MachineCost {
-  entity: string; name: string; total: number
-  byResource: { resource: string; cost: number; estimatedShare: number }[]
-  /** Part (0..1) du coût de la machine calculée sur des quantités estimées (pondérée par le montant de chaque ressource). */
-  estimatedShare: number
-}
-
-/** Coût de la consommation de chaque machine (ressources valorisées seulement), de la plus chère à la moins chère. */
-export function machineCosts(rows: CostEntityRow[]): MachineCost[] {
-  const by = new Map<string, MachineCost>()
-  for (const r of rows) {
-    if (r.cost === null) continue
-    const cur = by.get(r.entity) ?? { entity: r.entity, name: r.entity_name, total: 0, byResource: [], estimatedShare: 0 }
-    cur.total += r.cost
-    cur.byResource.push({ resource: r.resource, cost: r.cost, estimatedShare: normShare(r.estimated_share) })
-    by.set(r.entity, cur)
-  }
-  const out = [...by.values()].filter((m) => m.total > 0.005)
-  for (const m of out) {
-    m.byResource.sort((a, b) => b.cost - a.cost)
-    m.estimatedShare = weightedShare(m.byResource.map((r) => ({ weight: r.cost, share: r.estimatedShare })))
-  }
-  return out.sort((a, b) => b.total - a.total)
 }
 
 /** Nombre d'heures sans tarif sur la période (coût inconnu) : à signaler plutôt que de les compter pour zéro. */

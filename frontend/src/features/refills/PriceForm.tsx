@@ -7,7 +7,7 @@ import { useDismissRefill, usePriceRefill } from './hooks'
 import { parsePrice, priceInputText, totalPrice } from './model'
 
 /**
- * Saisie du prix PAR UNITÉ (€/L) d'un plein. Sert à la fenêtre orange de la vue Usine et aux listes (Administration, Coûts).
+ * Saisie du prix PAR UNITÉ (€/L) d'un plein. Sert à la fenêtre orange de la vue Usine et à la liste des remplissages (écran Prix).
  * `lastPrice` : dernier prix connu, affiché en indication. `onDone` est appelé quand le serveur a enregistré le prix.
  */
 export function PriceForm({ refill, currency, lastPrice, onDone, onCancel, allowDismiss = true, compact = false, cancelLabel = 'cancel' }: {

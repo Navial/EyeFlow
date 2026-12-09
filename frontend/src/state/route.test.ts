@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { legacyRedirect, parseRoute, routeHref } from './route'
+import { legacyRedirect, parseRoute, refillsHref, routeHref } from './route'
 
 describe('routage par ancre', () => {
   it('les écrans existants ne changent pas', () => {
@@ -12,8 +12,20 @@ describe('routage par ancre', () => {
     expect(parseRoute('#/couches?resource=elec').name).toBe('consommations')
     expect(parseRoute('#/couches?resource=elec').params.get('resource')).toBe('elec')
   })
-  it('#/couts est reconnu', () => {
-    expect(parseRoute('#/couts').name).toBe('couts')
+  it('#/facture est reconnu ; l’ancienne adresse #/couts y mène, avec ses paramètres', () => {
+    expect(parseRoute('#/facture').name).toBe('facture')
+    expect(legacyRedirect('#/couts')).toBe('#/facture')
+    expect(legacyRedirect('#/couts?x=1')).toBe('#/facture?x=1')
+    expect(legacyRedirect('#/facture')).toBeNull()
+    expect(parseRoute('#/couts').name).toBe('facture')
+  })
+  it('#/prix est reconnu, avec la ressource et la section des remplissages', () => {
+    const r = parseRoute('#/prix?resource=mazout&section=pleins')
+    expect(r.name).toBe('prix')
+    expect(r.params.get('resource')).toBe('mazout')
+    expect(r.params.get('section')).toBe('pleins')
+    expect(refillsHref()).toBe('#/prix?section=pleins')
+    expect(refillsHref('mazout')).toBe('#/prix?resource=mazout&section=pleins')
   })
   it('#/docs est reconnu, avec ses paramètres', () => {
     const r = parseRoute('#/docs?page=3&lang=fr')

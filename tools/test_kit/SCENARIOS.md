@@ -14,7 +14,7 @@ flowmon purge-simulated --yes                              # retire les données
 flowmon load-config tools\test_kit\usine_test.yaml
 flowmon create-user --email admin@test.local --role admin  # seulement si vous n'avez pas de compte admin
 flowmon ingest-token create --name "kit de test"           # copier le jeton fmi_... affiché (une seule fois)
-$env:FLOWMON_INGEST_TOKEN = "fmi_62ba5tlugeFfvpI45V_U9pdB7ARGztGT5UWNS_3bbm0"
+$env:FLOWMON_INGEST_TOKEN = "fmi_..."
 ```
 
 Deuxième terminal (API, **avec le fichier de test** : les changements faits dans l'interface s'écrivent dans ce fichier, pas dans `config\usine_demo.yaml`) :

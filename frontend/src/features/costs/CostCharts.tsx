@@ -5,11 +5,11 @@ import { CanvasRenderer } from 'echarts/renderers'
 import { useEffect, useMemo, useRef } from 'react'
 import { useT } from '../../i18n'
 import { fmtMoney } from '../../lib/format'
-import { APPROX, fmtEstMoney, hasEstimate, isMixed, shareNote, weightedShare } from '../../lib/provenance'
+import { fmtEstMoney, isMixed, shareNote, weightedShare } from '../../lib/provenance'
 import { fmtBucket } from '../../lib/time'
 import type { ResolvedTheme } from '../../state/theme'
 import { CHART_INK } from '../layers/palette'
-import type { MachineCost, StackModel } from './model'
+import type { StackModel } from './model'
 
 echarts.use([BarChart, LineChart, GridComponent, TooltipComponent, LegendComponent, CanvasRenderer])
 
@@ -86,43 +86,4 @@ export function BillChart({ model, granularity, timezone, currency, theme }: {
     }
   }, [model, granularity, timezone, currency, theme, t])
   return useEchart(option, t('costs.chart.bill.aria'))
-}
-
-/** Coût de la consommation de chaque machine, en barres horizontales ; la couleur de chaque segment est celle de sa ressource. */
-export function MachineChart({ machines, looks, currency, theme }: {
-  machines: MachineCost[]; looks: Map<string, { name: string; color: string }>; currency: string; theme: ResolvedTheme
-}) {
-  const t = useT()
-  const option = useMemo(() => {
-    const { k, ...base } = baseOption(theme)
-    const resources = [...new Set(machines.flatMap((m) => m.byResource.map((r) => r.resource)))]
-    const names = machines.map((m) => m.name)
-    // « ≈ » devant le nom d'une machine dont le coût repose (en tout ou en partie) sur des quantités estimées ; le détail est dans l'infobulle.
-    const axisName = (_: string, i: number) => (hasEstimate(machines[i]?.estimatedShare) ? `${APPROX} ${names[i]}` : names[i] ?? '')
-    return {
-      ...base,
-      grid: { left: 4, right: 24, top: 40, bottom: 10, containLabel: true },
-      legend: { type: 'scroll', top: 0, left: 0, right: 0, itemWidth: 12, itemHeight: 12, itemGap: 16, icon: 'roundRect', textStyle: { color: k.ink, fontSize: 13 } },
-      tooltip: {
-        ...base.tooltip, trigger: 'axis', axisPointer: { type: 'shadow', shadowStyle: { color: 'rgba(120,130,140,.12)' } },
-        formatter: (raw: unknown) => {
-          const ps = (raw as TipParam[]).filter((p) => p.value > 0).sort((a, b) => b.value - a.value)
-          if (!ps.length) return ''
-          const machine = machines[ps[0].dataIndex]
-          const shareOf = (p: TipParam) => machine?.byResource.find((r) => r.resource === resources[p.seriesIndex])?.estimatedShare ?? 0
-          const totalShare = machine?.estimatedShare ?? 0
-          return `<div class="tt"><div class="tt-head">${esc(names[ps[0].dataIndex] ?? '')}</div>${ps.map((p) => row(p.color, p.seriesName, fmtEstMoney(p.value, currency, shareOf(p)))).join('')}`
-            + `<div class="tt-group"><span>${esc(t('chart.total'))}</span><b>${fmtEstMoney(ps.reduce((a, p) => a + p.value, 0), currency, totalShare)}</b></div>${noteLine(totalShare)}</div>`
-        },
-      },
-      xAxis: { type: 'value', splitNumber: 3, axisLabel: { color: k.ink2, hideOverlap: true, formatter: (v: number) => fmtMoney(v, currency) }, splitLine: { lineStyle: { color: k.line } } },
-      yAxis: { type: 'category', inverse: true, data: names, axisLine: { lineStyle: { color: k.line } }, axisTick: { show: false }, axisLabel: { color: k.ink, width: 140, overflow: 'truncate', formatter: axisName } },
-      series: resources.map((code) => ({
-        name: looks.get(code)?.name ?? code, type: 'bar', stack: 'machine', barCategoryGap: '30%', color: looks.get(code)?.color ?? '#8a95a1',
-        itemStyle: { color: looks.get(code)?.color ?? '#8a95a1', borderColor: k.surface, borderWidth: 1.5 }, emphasis: { focus: 'series' },
-        data: machines.map((m) => m.byResource.find((r) => r.resource === code)?.cost ?? 0),
-      })),
-    }
-  }, [machines, looks, currency, theme, t])
-  return useEchart(option, t('costs.chart.equipment.aria'))
 }

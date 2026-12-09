@@ -51,7 +51,7 @@ Un flux mélangeant mesure et estimation sur la période (une panne de quelques 
 
 ## La couverture mesurée
 
-Sur l'écran [Coûts](wiki:couts), le bandeau **Couverture mesurée** donne la part des quantités qui viennent d'une mesure plutôt que d'une estimation, sur la période choisie, avec le détail par ressource. C'est l'indicateur de la confiance qu'on peut accorder à la facture.
+Sur l'écran [Facture](wiki:couts), le bandeau **Couverture mesurée** donne la part des quantités qui viennent d'une mesure plutôt que d'une estimation, sur la période choisie, avec le détail par ressource. C'est l'indicateur de la confiance qu'on peut accorder à la facture.
 
 ![Le bandeau de couverture mesurée](img:sources-couverture.png)
 

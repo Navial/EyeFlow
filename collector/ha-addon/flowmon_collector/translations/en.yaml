@@ -1,0 +1,22 @@
+configuration:
+  flowmon_url:
+    name: flowmon address
+    description: "Address of the flowmon site, without a path (example: https://bepos.be)."
+  flowmon_token:
+    name: flowmon ingestion token
+    description: "fmi_… token created on the server with \"flowmon ingest-token create\" for this factory. Treat it as a password."
+  sensors:
+    name: Sensors
+    description: "One line per sensor: entity_id = Home Assistant entity (e.g. sensor.tank_level), sensor = sensor code in flowmon, unit = expected unit (optional: if the entity reports another unit, nothing is sent)."
+  interval_minutes:
+    name: Interval (minutes)
+    description: "Time between two sends (default 5)."
+  catchup_days:
+    name: Catch-up (days)
+    description: "At most how many days of history to resend after an outage (default 10 = Home Assistant history retention)."
+  ha_token:
+    name: Home Assistant token (optional)
+    description: "Empty = access through the Supervisor (recommended). Otherwise: long-lived token of a non-admin Home Assistant user."
+  log_level:
+    name: Log level
+    description: "info by default; debug for the details of each pass."

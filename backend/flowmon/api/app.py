@@ -135,7 +135,7 @@ def create_app(database_url: str | None = None, live: LiveSettings | None = None
                    routes_flows, routes_alerts, routes_data, routes_ingest):
         app.include_router(module.router, prefix="/api/v1", dependencies=data_read)
     app.include_router(routes_projects.list_router, prefix="/api/v1", dependencies=data_read)
-    # Écran Coûts, tarifs, prix du marché : en plus de `data.read`, la permission `finance.read` (pas l'ouvrier). Les routes de
+    # Écran Facture (ex-Coûts), tarifs, prix du marché : en plus de `data.read`, la permission `finance.read` (pas l'ouvrier). Les routes de
     # données qui mêlent quantités et euros (/graph, flux et bilan d'un équipement, pertes...) retirent les euros elles-mêmes.
     finance_read = data_read + [Depends(require_permission("finance.read"))]
     app.include_router(routes_costs.router, prefix="/api/v1", dependencies=finance_read)

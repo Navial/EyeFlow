@@ -3,7 +3,7 @@ title: Brancher un capteur (jeton et Home Assistant)
 parent: guide
 order: 17
 ---
-Cette page explique comment des mesures **réelles** arrivent dans flowmon : le capteur (la source), le **jeton** qui autorise l'envoi, et le rôle prévu de **Home Assistant**.
+Cette page explique comment des mesures **réelles** arrivent dans flowmon : le capteur (la source), le **jeton** qui autorise l'envoi, et le rôle de **Home Assistant** (le collecteur).
 
 ## Le principe : flowmon reçoit, il ne va pas chercher
 
@@ -11,7 +11,7 @@ L'usine est sur un réseau local, que le serveur de flowmon ne peut pas atteindr
 
 ```
 compteur  →  Home Assistant  →  collecteur  ──HTTPS + jeton──►  flowmon  →  valeur horaire du flux
-(usine)       (usine, prévu)     (usine, à venir)                (serveur)    graphiques, coûts, alertes
+(usine)       (usine)            (usine)                         (serveur)    graphiques, coûts, alertes
 ```
 
 À l'arrivée, flowmon vérifie le jeton, contrôle les lectures, les garde telles quelles, puis calcule la **valeur de chaque heure terminée**.
@@ -99,15 +99,13 @@ Content-Type: application/json
 
 ## Home Assistant
 
-**État : le collecteur Home Assistant n'existe pas encore.** Ce qui suit est le plan, pas une fonction disponible. Ce qui existe aujourd'hui, c'est l'envoi par HTTP décrit plus haut : on peut déjà y brancher un script.
+Le **collecteur flowmon** est un module complémentaire de Home Assistant (HA), installé sur le Raspberry Pi de l'usine. Installation et réglages : `collector/README.md` du dépôt.
+- On lui donne l'adresse de flowmon, le **jeton** et, pour chaque capteur, l'**entité HA** et le **code du capteur** flowmon. Il n'a pas besoin de jeton HA.
+- Il envoie les **lectures brutes** de HA (chaque changement de valeur, et le dernier rapport du capteur), avec l'instant où HA les a reçues. Une valeur absente (`unavailable`, `unknown`, texte) n'est jamais envoyée, et il ne convertit aucune unité : le **facteur** se règle dans flowmon.
+- Après une coupure, il rattrape ce que l'historique de HA a gardé (10 jours par défaut).
+- flowmon n'a pas besoin d'accéder à HA : c'est le collecteur qui sort vers flowmon, jamais l'inverse.
 
-Le plan :
-- Home Assistant (HA) tourne **dans l'usine**. Il garde des **statistiques à long terme** (une valeur par heure) pour les capteurs qui ont une `state_class` (par exemple `total_increasing` pour un compteur d'énergie ou d'eau). Un capteur sans `state_class` n'a pas de statistiques conservées.
-- Un petit **collecteur**, dans l'usine, lit ces statistiques horaires et les envoie à flowmon avec un jeton, comme décrit ci-dessus. Il rattrape lui-même les heures manquées si la liaison a été coupée.
-- Un compteur cumulé se déclare dans flowmon avec la nature **index** ; un débit ou une puissance instantanés avec la nature **débit**.
-- flowmon n'a pas besoin d'accéder à Home Assistant : c'est le collecteur qui sort vers flowmon, jamais l'inverse.
-
-À savoir avec le client avant de commencer : où tourne Home Assistant, quels compteurs il voit, et si chacun a une `state_class`.
+À savoir : HA ne garde une nouvelle ligne d'historique que si la valeur **change**. Un capteur qui ne rapporte qu'au changement ne donne aucune lecture tant que sa valeur est stable ; un niveau stable plus longtemps que l'écart maximal (`max_gap_minutes`) laisse alors l'heure **sans niveau** (jamais une valeur devinée).
 
 ## Limites actuelles
 

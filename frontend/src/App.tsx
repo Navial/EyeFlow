@@ -97,7 +97,7 @@ function Workspace() {
   const pending = usePendingCount(canManageAccounts(authState))
   // Ajout / modification de zones, ressources et machines : permission `config.edit` et API qui connaît le fichier d'usine.
   const canEdit = useCanEdit()
-  // Euros, tarifs et écran Coûts : permission `finance.read` (l'ouvrier ne les voit pas ; le serveur les lui refuse de toute façon).
+  // Euros, tarifs, écrans Facture et Prix : permission `finance.read` (l'ouvrier ne les voit pas ; le serveur les lui refuse de toute façon).
   const costsAllowed = canSeeCosts(useAuth().state)
   // Téléphone : le menu (écrans, filtres, heure) est rangé par défaut derrière une barre très fine. Sur grand écran il reste affiché.
   const [menuOpen, setMenuOpen] = useState(false)
@@ -139,9 +139,9 @@ function Workspace() {
   const last = site?.measurements?.last ? Date.parse(site.measurements.last) : null
 
   const filtered = hiddenEntities.size > 0 || !showLosses || (route.name === 'usine' && hiddenResources.size > 0)
-  const screenTitle = route.name === 'usine' ? t('nav.factory') : route.name === 'consommations' ? t('nav.layers') : route.name === 'flux' ? t('nav.flows') : route.name === 'alerts' ? t('nav.alerts') : route.name === 'couts' ? t('nav.costs') : route.name === 'prix' ? t('nav.prices') : route.name === 'docs' ? t('nav.docs') : route.name === 'settings' ? t('settings.title') : t('nav.admin')
-  // Les filtres de zones et de ressources ne portent pas sur les écrans Administration et Coûts : pas de barre d'outils.
-  const noToolbar = selfContained || route.name === 'couts' || route.name === 'prix' || route.name === 'docs' || route.name === 'flux' || route.name === 'alerts'
+  const screenTitle = route.name === 'usine' ? t('nav.factory') : route.name === 'consommations' ? t('nav.layers') : route.name === 'flux' ? t('nav.flows') : route.name === 'alerts' ? t('nav.alerts') : route.name === 'facture' ? t('nav.costs') : route.name === 'prix' ? t('nav.prices') : route.name === 'docs' ? t('nav.docs') : route.name === 'settings' ? t('settings.title') : t('nav.admin')
+  // Les filtres de zones et de ressources ne portent pas sur les écrans Administration, Facture et Prix : pas de barre d'outils.
+  const noToolbar = selfContained || route.name === 'facture' || route.name === 'prix' || route.name === 'docs' || route.name === 'flux' || route.name === 'alerts'
   // Fuseau pour les dates de l'administration : celui de l'usine (réglable dans les Paramètres, relu après chaque changement), à défaut UTC. Jamais celui du navigateur.
   const timezone = site?.timezone ?? 'UTC'
 
@@ -167,7 +167,7 @@ function Workspace() {
             <a href="#/consommations" aria-current={route.name === 'consommations' ? 'page' : undefined}>{t('nav.layers')}</a>
             <a href="#/flux" aria-current={route.name === 'flux' ? 'page' : undefined}>{t('nav.flows')}</a>
             <a href="#/alerts" aria-current={route.name === 'alerts' ? 'page' : undefined}>{t('nav.alerts')}<AlertsBadge /></a>
-            {costsAllowed && <a href="#/couts" aria-current={route.name === 'couts' ? 'page' : undefined}>{t('nav.costs')}</a>}
+            {costsAllowed && <a href="#/facture" aria-current={route.name === 'facture' ? 'page' : undefined}>{t('nav.costs')}</a>}
             {costsAllowed && <a href="#/prix" aria-current={route.name === 'prix' ? 'page' : undefined}>{t('nav.prices')}</a>}
             <a href="#/docs" aria-current={route.name === 'docs' ? 'page' : undefined}>{t('nav.docs')}</a>
             {canAdmin && (
@@ -223,7 +223,7 @@ function Workspace() {
             ? (costsAllowed
               ? <PricesView site={site} />
               : <Message title={t('costs.denied.title')}>{t('costs.denied.text')}</Message>)
-            : route.name === 'couts'
+            : route.name === 'facture'
             ? (costsAllowed
               ? <CostsView site={site} />
               : <Message title={t('costs.denied.title')}>{t('costs.denied.text')}</Message>)

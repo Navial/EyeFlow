@@ -5,6 +5,7 @@ import { useLang, useT, type TKey } from '../../i18n'
 import { currencySymbol, fmtUnitPrice, prettyUnit, usesDecimalComma } from '../../lib/format'
 import type { PriceLine, PriceRhythm, PriceScopeFlow, PriceVersion, PricingResource, WritableRhythm } from '../../api/types'
 import { ApiError } from '../../api/client'
+import { refillsHref } from '../../state/route'
 import { priceInputText } from '../refills/model'
 import { useAddVersion, useChangeVersion } from './hooks'
 import { PriceGrid } from './PriceGrid'
@@ -173,7 +174,7 @@ export function VersionDialog({ data, mode, onClose }: { data: PricingResource; 
               <strong>{t('prices.rhythm.delivery')}</strong>
               <span>{t('prices.rhythm.delivery.text')}</span>
               <span className="muted pd-eg">{hasDelivery ? t('prices.rhythm.delivery.where') : t('prices.rhythm.delivery.none')}</span>
-              {hasDelivery && <a className="link-btn" href="#/couts">{t('prices.rhythm.delivery.open')}</a>}
+              {hasDelivery && <a className="link-btn" href={refillsHref(data.resource.code)} onClick={onClose}>{t('prices.rhythm.delivery.open')}</a>}
             </div>
           </div>
           <div className="refill-actions">

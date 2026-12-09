@@ -3,7 +3,7 @@ import { useMemo } from 'react'
 import { externalEntities, type EntityRef, type ZoneRef } from '../features/layers/unattributed'
 import { useLocalizer } from '../i18n'
 import { getJson, patchJson, postJson, putJson } from './client'
-import type { CostBillResponse, CostEntityResponse, EditableModel, Project, ProjectCreateBody, SaveResult } from './types'
+import type { CostBillResponse, EditableModel, Project, ProjectCreateBody, SaveResult } from './types'
 import type { BalanceResponse, BillResponse, EntityDetail, EntityFlowsResponse, GraphResponse, Resource, SeriesResponse, SiteInfo, TreeNodeDto } from './types'
 import { toApiTime } from '../lib/time'
 
@@ -205,19 +205,6 @@ export function useCostBill(from: string, to: string, granularity: string, enabl
   return useQuery({
     queryKey: ['costs', 'bill', from, to, granularity],
     queryFn: ({ signal }) => getJson<CostBillResponse>('/costs/bill', { from, to, granularity, group_by: 'resource' }, signal),
-    enabled: enabled && from !== '',
-    placeholderData: keepPreviousData,
-    staleTime: 30_000,
-  })
-}
-
-/** Coût de ce que consomme chaque machine (vue consommation, ne s'additionne pas à la facture). */
-export function useCostByEntity(from: string, to: string, enabled: boolean) {
-  const localize = useLocalizer()
-  return useQuery({
-    queryKey: ['costs', 'by-entity', from, to],
-    queryFn: ({ signal }) => getJson<CostEntityResponse>('/costs/by-entity', { from, to }, signal),
-    select: localize,
     enabled: enabled && from !== '',
     placeholderData: keepPreviousData,
     staleTime: 30_000,

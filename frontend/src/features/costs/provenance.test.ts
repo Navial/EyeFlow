@@ -2,10 +2,10 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it } from 'vitest'
-import type { CostBillRow, CostEntityRow, CoverageResponse } from '../../api/types'
+import type { CostBillRow, CoverageResponse } from '../../api/types'
 import { setCurrentLang } from '../../i18n'
 import { CoverageBand, CoverageChip } from './CoverageBand'
-import { billShare, coverageView, machineCosts, netEstimatedShare, stackByResource, totalsByResource } from './model'
+import { billShare, coverageView, netEstimatedShare, stackByResource, totalsByResource } from './model'
 
 afterEach(() => setCurrentLang('en'))
 
@@ -48,21 +48,6 @@ describe('part estimée de la facture', () => {
     expect(elec.shares).toEqual([0.5, 0])
     expect(m.series.find((x) => x.code === 'mazout')!.shares).toEqual([1, 0])
     expect(stackByResource([], looks)).toEqual({ times: [], series: [], net: 0 })
-  })
-})
-
-describe('part estimée par équipement', () => {
-  const rows: CostEntityRow[] = [
-    { entity: 'a', entity_name: 'A', resource: 'elec', quantity: 1, cost: 30, estimated_share: 1 },
-    { entity: 'a', entity_name: 'A', resource: 'mazout', quantity: 1, cost: 10, estimated_share: 0 },
-    { entity: 'b', entity_name: 'B', resource: 'elec', quantity: 1, cost: 50 },
-  ]
-  const m = machineCosts(rows)
-  it('pondérée par le coût de chaque ressource ; absente = 0', () => {
-    expect(m.map((x) => x.entity)).toEqual(['b', 'a'])
-    expect(m[0].estimatedShare).toBe(0)
-    expect(m[1].estimatedShare).toBeCloseTo(0.75)
-    expect(m[1].byResource.map((r) => [r.resource, r.estimatedShare])).toEqual([['elec', 1], ['mazout', 0]])
   })
 })
 

@@ -1,5 +1,5 @@
 import { Pencil, Plus, Trash2 } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useAuth } from '../../auth/AuthContext'
 import { canEditPrices } from '../../auth/model'
 import { ErrorText } from '../../components/ErrorText'
@@ -24,10 +24,11 @@ const STATUS_KEYS: Record<RefillStatus, TKey> = {
 /**
  * Tous les pleins détectés (tout stock livré : citerne, silo...) ET les livraisons saisies à la main (stock sans capteur de niveau, ou livraison que le capteur
  * n'a pas vue), avec leur prix : ceux à chiffrer en tête, avec le formulaire ; les autres restent corrigeables. « Saisir une livraison » ouvre le formulaire de saisie.
- * Affiché sur l'écran Coûts (où se trouvent les gestionnaires, qui n'ont pas accès à l'Administration des comptes), sous l'avertissement
- * des heures sans tarif, et repliable. Rien ne s'affiche s'il n'y a ni remplissage ni stock où saisir une livraison.
+ * Affiché sur l'écran Prix, section « Remplissages » (ancre `#/prix?section=pleins`, où mène le rappel de l'écran Facture), et repliable.
+ * Rien ne s'affiche s'il n'y a ni remplissage ni stock où saisir une livraison. `reveal` : la section est demandée par l'adresse,
+ * elle s'ouvre et défile jusqu'à l'écran une fois chargée.
  */
-export function RefillList({ timezone }: { timezone: string }) {
+export function RefillList({ timezone, reveal = false }: { timezone: string; reveal?: boolean }) {
   const t = useT()
   const editable = canEditPrices(useAuth().state)
   const q = useRefills(true)
@@ -38,7 +39,18 @@ export function RefillList({ timezone }: { timezone: string }) {
   const pending = q.data ? pendingRefills(q.data.rows).length : 0
   const currency = q.data?.meta.currency ?? 'EUR'
   const canEnter = editable && stocks.length > 0
-  if (q.isLoading || (q.data && rows.length === 0 && !canEnter)) return null
+  const anchor = useRef<HTMLDivElement>(null)
+  const shown = !q.isLoading && !(q.data && rows.length === 0 && !canEnter)
+  // Défile une seule fois par demande (la liste est relue chaque minute : on ne ramène pas la personne en arrière).
+  const scrolled = useRef(false)
+  useEffect(() => {
+    if (!reveal) { scrolled.current = false; return }
+    if (!shown || scrolled.current || !anchor.current) return
+    scrolled.current = true
+    const calm = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    anchor.current.scrollIntoView({ behavior: calm ? 'auto' : 'smooth', block: 'start' })
+  }, [reveal, shown])
+  if (!shown) return null
 
   // Synthèse sur une ligne quand la rubrique est repliée : ce qui attend un prix, sinon le nombre de pleins et leur montant.
   const priced = rows.filter((r) => r.status === 'priced')
@@ -48,40 +60,42 @@ export function RefillList({ timezone }: { timezone: string }) {
 
   const pill = pending > 0 ? <span className="badge status-pending">{t('refill.list.pending', { n: pending })}</span> : null
   return (
-    <Collapsible id="costs-refills" className="table-card" summary={pill ?? summary} actions={pill} title={t('refill.list.title')}>
-      <p className="muted">{t('refill.list.subtitle')}</p>
-      {q.isError && <p className="form-error" role="alert"><ErrorText error={q.error} /></p>}
-      {canEnter && (
-        <div className="refill-toolbar">
-          <button type="button" className="btn" onClick={() => setEntering(true)}><Icon icon={Plus} size={14} />{t('stock.delivery.button')}</button>
-        </div>
-      )}
-      {entering && <DeliveryDialog stocks={stocks} currency={currency} timezone={timezone} onClose={() => setEntering(false)} />}
-      {rows.length === 0 && !q.isError && <p className="muted">{t('refill.list.empty')}</p>}
-      {rows.length > 0 && (
-        <div className="refill-scroll">
-          <table className="users-table refill-table">
-            <thead>
-              <tr>
-                <th scope="col">{t('refill.col.when')}</th>
-                <th scope="col">{t('refill.col.stock')}</th>
-                <th scope="col" className="num">{t('refill.col.quantity')}</th>
-                <th scope="col" className="num">{t('refill.col.price')}</th>
-                <th scope="col" className="num">{t('refill.col.total')}</th>
-                <th scope="col">{t('refill.col.status')}</th>
-                <th scope="col"><span className="sr-only">{t('admin.col.actions')}</span></th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r) => (
-                <RefillRow key={refillKey(r)} r={r} currency={currency} timezone={timezone} editable={editable} open={open === refillKey(r)}
-                  lastPrice={lastKnownPrice(rows, r.resource)} onOpen={() => setOpen(refillKey(r))} onClose={() => setOpen(null)} />
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </Collapsible>
+    <div id="prix-pleins" ref={anchor} className="refill-section">
+      <Collapsible id="prices-refills" className="table-card" summary={pill ?? summary} actions={pill} title={t('refill.list.title')} reveal={reveal}>
+        <p className="muted">{t('refill.list.subtitle')}</p>
+        {q.isError && <p className="form-error" role="alert"><ErrorText error={q.error} /></p>}
+        {canEnter && (
+          <div className="refill-toolbar">
+            <button type="button" className="btn" onClick={() => setEntering(true)}><Icon icon={Plus} size={14} />{t('stock.delivery.button')}</button>
+          </div>
+        )}
+        {entering && <DeliveryDialog stocks={stocks} currency={currency} timezone={timezone} onClose={() => setEntering(false)} />}
+        {rows.length === 0 && !q.isError && <p className="muted">{t('refill.list.empty')}</p>}
+        {rows.length > 0 && (
+          <div className="refill-scroll">
+            <table className="users-table refill-table">
+              <thead>
+                <tr>
+                  <th scope="col">{t('refill.col.when')}</th>
+                  <th scope="col">{t('refill.col.stock')}</th>
+                  <th scope="col" className="num">{t('refill.col.quantity')}</th>
+                  <th scope="col" className="num">{t('refill.col.price')}</th>
+                  <th scope="col" className="num">{t('refill.col.total')}</th>
+                  <th scope="col">{t('refill.col.status')}</th>
+                  <th scope="col"><span className="sr-only">{t('admin.col.actions')}</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r) => (
+                  <RefillRow key={refillKey(r)} r={r} currency={currency} timezone={timezone} editable={editable} open={open === refillKey(r)}
+                    lastPrice={lastKnownPrice(rows, r.resource)} onOpen={() => setOpen(refillKey(r))} onClose={() => setOpen(null)} />
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Collapsible>
+    </div>
   )
 }
 

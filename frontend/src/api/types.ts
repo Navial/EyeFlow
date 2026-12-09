@@ -281,7 +281,7 @@ export interface SaveResult {
   warnings: string[]
   deactivated: { entities: string[]; flows: string[] }
 }
-/* ------------------------------------------------------------------ écran Coûts (GET /costs/bill, /costs/by-entity) */
+/* ------------------------------------------------------------------ écran Facture (GET /costs/bill) */
 
 export interface CostBillRow { t: string | null; resource: string; quantity: number | null; cost: number | null; uncosted_hours: number; /** Part (0..1) du MONTANT (valeur absolue) calculée sur des quantités estimées ; absent = 0. */ estimated_share?: number }
 export interface CostBillResponse {
@@ -289,10 +289,6 @@ export interface CostBillResponse {
   meta: { from: string; to: string; currency: string; net_total: number; estimated_share?: number }
   rows: CostBillRow[]
 }
-
-export interface CostEntityRow { entity: string; entity_name: string; entity_names?: NameMap; resource: string; quantity: number | null; cost: number | null; /** Part (0..1) du montant estimée ; absent = 0. */ estimated_share?: number }
-export interface CostEntityResponse { meta: { from: string; to: string; currency: string }; rows: CostEntityRow[] }
-
 
 // ----------------------------------------------------------------------------- stocks livrés : pleins à chiffrer, cohérence niveau / débit
 export type RefillStatus = 'pending' | 'priced' | 'dismissed'

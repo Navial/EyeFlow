@@ -432,9 +432,8 @@ li.in-row:last-child { border-bottom: 0; }
 .cons-empty { text-align: center; padding: 40px 16px; display: flex; flex-direction: column; align-items: center; gap: 12px; }
 .chart-card.is-stale .chart-wrap { opacity: 0.5; transition: opacity 0.15s; }
 
-/* Écran Coûts */
+/* Écran Facture (ex-Coûts) */
 .costs .chart { height: 340px; min-height: 0; }
-.costs .machine-costs .chart { height: 100%; }
 .costs .card-title { font: 600 17px var(--font-cond); margin: 0 0 4px; }
 .costs .card-subtitle { font: 600 14px var(--font-cond); margin: 16px 0 4px; color: var(--ink-2); }
 .costs .chart-card > .muted, .costs .chart-card > .verdict { max-width: 90ch; margin: 0 0 10px; }
@@ -445,6 +444,7 @@ li.in-row:last-child { border-bottom: 0; }
 .kpi-value { font: 600 24px var(--font-cond); overflow-wrap: anywhere; }
 .kpi .muted { font-size: 12px; }
 .warn-note { margin: 0; padding: 8px 12px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--line-strong); color: var(--ink-2); }
+.warn-note a { color: var(--accent); font-weight: 500; }
 .costs .tag { margin-left: 8px; font-size: 11px; padding: 1px 6px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); }
 .costs td.is-good { color: var(--gain); font-weight: 600; }
 .costs .table-card table, .costs .chart-card table { margin-bottom: 4px; }
@@ -811,15 +811,17 @@ li.in-row:last-child { border-bottom: 0; }
 .fold-body[hidden] { display: none; }
 .fold.is-folded { padding-top: 7px; padding-bottom: 7px; }
 .fold.is-folded .fold-body { margin: 0; }
-.costs .fold-body > .muted { max-width: 90ch; margin: 0 0 10px; }
+.costs .fold-body > .muted, .refill-section .fold-body > .muted { max-width: 90ch; margin: 0 0 10px; }
 .fold-body .chart-wrap { margin-top: 0; }
 
-/* Pleins de citerne (écran Coûts) : tableau compact, défilant, aligné sur « Par ressource » */
+/* Pleins des stocks livrés (écran Prix, section Remplissages) : tableau compact, défilant */
 .refill-scroll { max-height: 336px; overflow: auto; margin: 0 -4px; padding: 0 4px; }
 .refill-scroll thead th { position: sticky; top: 0; background: var(--surface); z-index: 1; box-shadow: 0 1px 0 var(--line); }
-.costs .refill-table th, .costs .refill-table td { padding: 6px 8px; }
-.costs .refill-table td, .costs .refill-table td strong { font-weight: 400; }
-.costs .refill-table .row-actions { justify-content: flex-end; }
+.refill-section .refill-table th, .refill-section .refill-table td { padding: 6px 8px; }
+.refill-section .refill-table td, .refill-section .refill-table td strong { font-weight: 400; }
+.refill-section .refill-table .row-actions { justify-content: flex-end; }
+.refill-section .table-card table { margin-bottom: 4px; }
+.refill-section { scroll-margin-top: 12px; }
 @media (max-width: 760px) { .fold-summary { font-size: 13px; } .refill-scroll { max-height: none; overflow: visible; margin: 0; padding: 0; } }
 
 /* Fiche d'équipement dans le panneau de l'écran Usine. */
@@ -839,7 +841,7 @@ li.in-row:last-child { border-bottom: 0; }
 .prov-badge.is-mixed { border-style: dotted; }
 .prov-tt-note { color: var(--muted); font-size: 12px; text-align: right; margin-top: 2px; }
 
-/* bandeau « taux de couverture mesurée » (écran Coûts) : barre pleine = part mesurée, rayée = part estimée ; le texte donne les pourcentages */
+/* bandeau « taux de couverture mesurée » (écran Facture) : barre pleine = part mesurée, rayée = part estimée ; le texte donne les pourcentages */
 .prov-cover { margin: 0 0 4px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
 .prov-cover:not(details), .prov-cover > summary { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 14px; }
 .prov-cover > summary { cursor: pointer; list-style: none; }

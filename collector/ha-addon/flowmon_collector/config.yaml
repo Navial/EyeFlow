@@ -1,0 +1,33 @@
+# Module complémentaire Home Assistant (add-on / app) : collecteur flowmon.
+# Construit sur le Raspberry Pi à l'installation (pas d'image publiée : pas de clé `image`).
+# Le code Python est une COPIE de collector/flowmon_collector (python collector/sync_addon.py ; un test vérifie qu'elle est à jour).
+name: flowmon collector
+version: "0.1.0"
+slug: flowmon_collector
+description: Envoie les lectures des capteurs de Home Assistant à flowmon (lectures réelles, jamais de valeur inventée)
+url: https://github.com/Navial/EyeFlow
+arch:
+  - aarch64
+  - amd64
+init: false
+startup: application
+boot: auto
+homeassistant_api: true
+options:
+  flowmon_url: null
+  flowmon_token: null
+  sensors: []
+  interval_minutes: 5
+  catchup_days: 10
+  log_level: info
+schema:
+  flowmon_url: url
+  flowmon_token: password
+  sensors:
+    - entity_id: str
+      sensor: str
+      unit: str?
+  interval_minutes: int(1,60)
+  catchup_days: int(1,30)
+  ha_token: password?
+  log_level: list(debug|info|warning|error)

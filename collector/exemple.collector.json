@@ -1,0 +1,11 @@
+{
+  "flowmon_url": "https://flowmon.exemple.be",
+  "flowmon_token": "fmi_exemple_a_remplacer_ne_pas_mettre_le_vrai_jeton_ici",
+  "ha_url": "http://homeassistant.local:8123",
+  "ha_token": "jeton_longue_duree_exemple_a_remplacer",
+  "sensors": [
+    {"entity_id": "sensor.niveau_citerne_mazout", "sensor": "niv_citerne_mazout", "unit": "%"}
+  ],
+  "interval_minutes": 5,
+  "catchup_days": 10
+}

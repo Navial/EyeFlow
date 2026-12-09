@@ -36,7 +36,7 @@ function StockSelect({ id, stocks, value, onChange }: { id: string; stocks: read
 const keyOf = (s: StockInfo) => `${s.entity}|${s.resource}`
 
 /**
- * « Saisir une livraison » : instant, quantité reçue et, si on le connaît, prix par unité (vide = la livraison attend son prix sur l'écran Coûts).
+ * « Saisir une livraison » : instant, quantité reçue et, si on le connaît, prix par unité (vide = la livraison attend son prix dans la section Remplissages de l'écran Prix).
  * Sert un stock livré sans capteur (la livraison est son seul moyen de monter) ou une livraison que le capteur n'a pas vue.
  */
 export function DeliveryDialog({ stocks, initial, currency, timezone, onClose }: {

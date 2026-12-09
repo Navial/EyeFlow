@@ -98,7 +98,7 @@ export function canReadData(state: AuthState): boolean {
   return state.kind === 'off' || (state.kind === 'ready' && hasPermission(state.user, 'data.read'))
 }
 
-/** Écran Coûts et montants en euros : permission `finance.read` (tous les rôles sauf ouvrier) ; sans authentification le serveur ouvre tout. */
+/** Écrans Facture et Prix, montants en euros : permission `finance.read` (tous les rôles sauf ouvrier) ; sans authentification le serveur ouvre tout. */
 export function canSeeCosts(state: AuthState): boolean {
   return state.kind === 'off' || (state.kind === 'ready' && hasPermission(state.user, 'finance.read'))
 }

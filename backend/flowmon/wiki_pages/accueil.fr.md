@@ -14,11 +14,11 @@ order: 10
 |---|---|
 | Voir où passe chaque flux, à l'heure près | [Usine](wiki:usine) |
 | Comprendre un équipement ou une ressource en détail | [Consommations](wiki:couches) |
-| Connaître la facture et le coût de chaque équipement | [Coûts](wiki:couts) |
+| Connaître la facture : combien, pour quoi, est-ce que ça monte | [Facture](wiki:couts) |
 | Savoir d'où vient la valeur d'un flux, configurer ses capteurs et estimations | [Flux](wiki:flux), [Origine de la valeur](wiki:sources) |
 | Être prévenu d'une anomalie (donnée absente, consommation hors ouverture, stock bas) | [Alertes](wiki:alertes) |
 | Renommer l'usine, régler ses horaires d'ouverture, créer ou supprimer une usine | [Paramètres de l'usine](wiki:projet) |
-| Suivre une citerne ou un silo et chiffrer les livraisons | [Stocks livrés et pleins](wiki:stocks) |
+| Suivre une citerne ou un silo et chiffrer les livraisons | [Stocks livrés et pleins](wiki:stocks), [Prix](wiki:prix) |
 | Voir quoi observer dans la démonstration | [Parcours de démonstration](wiki:demo) |
 | Voir ou changer le prix d'une ressource | [Prix](wiki:prix) |
 | Gérer les comptes et les droits, lire le journal, corriger une valeur fausse | [Administration](wiki:administration) |

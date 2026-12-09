@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { apiUrl } from '../../api/client'
-import { useCostBill, useCostByEntity, useResources } from '../../api/queries'
+import { useCostBill, useResources } from '../../api/queries'
 import type { SiteInfo } from '../../api/types'
 import { useT, type TKey } from '../../i18n'
 import { Prov, ShareNote } from '../../components/Provenance'
@@ -11,16 +11,22 @@ import { useTheme } from '../../state/theme'
 import { OTHERS_COLOR } from '../layers/palette'
 import { Collapsible } from '../../components/Collapsible'
 import { SortableSections } from '../../components/SortableSections'
-import { RefillList } from '../refills/RefillList'
-import { BillChart, MachineChart } from './CostCharts'
+import { refillsHref } from '../../state/route'
+import { useRefills } from '../refills/hooks'
+import { pendingRefills } from '../refills/model'
+import { BillChart } from './CostCharts'
 import { CoverageBand } from './CoverageBand'
-import { costGranularity, machineCosts, netEstimatedShare, stackByResource, totalsByResource, uncostedHours } from './model'
+import { costGranularity, netEstimatedShare, stackByResource, totalsByResource, uncostedHours } from './model'
 
 type Preset = '7d' | '30d' | '90d' | 'month' | 'custom'
 const PRESETS: Preset[] = ['7d', '30d', '90d', 'month', 'custom']
 const PRESET_DAYS = { '7d': 7, '30d': 30, '90d': 90 } as const
 const PER_KEY: Record<'day' | 'week' | 'month', TKey> = { day: 'costs.per.day', week: 'costs.per.week', month: 'costs.per.month' }
 
+/**
+ * Écran « Facture » (`#/facture`, ex-« Coûts ») : combien l'usine paie, pour quoi, et si ça monte. Le coût par équipement est sur l'écran
+ * Consommations (bouton €) ; les pleins se chiffrent sur l'écran Prix (section Remplissages) : ici, un simple rappel s'il en reste à chiffrer.
+ */
 export function CostsView({ site }: { site: SiteInfo }) {
   const t = useT()
   const { resolved } = useTheme()
@@ -52,7 +58,9 @@ export function CostsView({ site }: { site: SiteInfo }) {
   const ready = period !== null
   const billQ = useCostBill(from, to, granularity, ready)
   const totalQ = useCostBill(from, to, 'total', ready)
-  const entityQ = useCostByEntity(from, to, ready)
+  // Pleins (et livraisons saisies) qui attendent leur prix : rappel avec un lien vers la section Remplissages de l'écran Prix.
+  const refillsQ = useRefills(true)
+  const toPrice = refillsQ.data ? pendingRefills(refillsQ.data.rows).length : 0
 
   const resources = resourcesQ.data ?? []
   const looks = useMemo(() => {
@@ -66,19 +74,18 @@ export function CostsView({ site }: { site: SiteInfo }) {
   const stack = useMemo(() => stackByResource(billQ.data?.rows ?? [], looks), [billQ.data, looks])
   const totals = useMemo(() => totalsByResource(totalQ.data?.rows ?? []), [totalQ.data])
   const missing = uncostedHours(totalQ.data?.rows ?? [])
-  const machines = useMemo(() => machineCosts(entityQ.data?.rows ?? []), [entityQ.data])
 
   const net = totalQ.data?.meta.net_total ?? stack.net
   // Part du montant calculée sur des quantités estimées (« dont 18 % estimé ») : celle de l'API, sinon pondérée sur les lignes.
   const netShare = useMemo(() => netEstimatedShare(totalQ.data?.meta, totalQ.data?.rows ?? []), [totalQ.data])
-  const anyEstimate = hasEstimate(netShare) || machines.some((m) => hasEstimate(m.estimatedShare))
+  const anyEstimate = hasEstimate(netShare)
   const days = period?.days ?? 1
   const biggest = totals[0]
   const presetLabel = (p: Preset) => (p === 'month' ? t('costs.preset.month') : p === 'custom' ? t('layers.range.custom') : t('layers.range.days', { n: PRESET_DAYS[p] }))
   const csv = (path: string, extra: Record<string, string>) => (ready ? apiUrl(path, { from, to, format: 'csv', ...extra }) : '#')
   // Sans aucune mesure (`ready` faux : pas de dernière date), les requêtes ne partent pas : pas de totaux, jamais « 0,00 € » à la place d'une valeur absente.
   const empty = !ready || (!billQ.isPending && stack.series.length === 0)
-  const error = billQ.error ?? entityQ.error
+  const error = billQ.error
   const money = (v: number | null) => fmtMoney(v, currency)
 
   return (
@@ -133,9 +140,13 @@ export function CostsView({ site }: { site: SiteInfo }) {
         </>
       )}
 
+      {toPrice > 0 && (
+        <p className="warn-note" role="status">
+          {t('refill.list.pending', { n: toPrice })} · <a href={refillsHref()}>{t('costs.refills.open')}</a>
+        </p>
+      )}
+
       <SortableSections storageKey="flowmon.costs.order.v1" sections={[
-        // Pleins (remplissages de tout stock livré) : leur prix fait le coût de la ressource livrée (les gestionnaires, sans accès à l'Administration, les chiffrent ici)
-        { id: 'refills', label: t('refill.list.title'), node: <RefillList timezone={tz} /> },
         { id: 'bill', label: t('costs.bill.title'), node: empty ? null : (
           <Collapsible id="costs-bill" className="chart-card" title={t('costs.bill.title')} summary={fmtEstMoney(net, currency, netShare)}>
             <p className="muted">{t('costs.bill.help')} {t(PER_KEY[granularity])}</p>
@@ -159,14 +170,6 @@ export function CostsView({ site }: { site: SiteInfo }) {
               </tbody>
               <tfoot><tr><td colSpan={2}>{t('costs.net')}</td><td className="num"><Prov share={netShare}>{money(net)}</Prov><ShareNote share={netShare} block /></td><td /></tr></tfoot>
             </table>
-          </Collapsible>) },
-        { id: 'machines', label: t('costs.equipment.title'), node: empty || machines.length === 0 ? null : (
-          <Collapsible id="costs-machines" className="chart-card" title={t('costs.equipment.title')} summary={`${machines[0].name} · ${fmtEstMoney(machines[0].total, currency, machines[0].estimatedShare)}`}
-            actions={<a className="btn" href={csv('/costs/by-entity', {})} download>{t('costs.export')}</a>}>
-            <p className="muted">{t('costs.equipment.help')}</p>
-            <div className="machine-costs" style={{ height: Math.max(220, machines.length * 34 + 70) }}>
-              <MachineChart machines={machines} looks={looks} currency={currency} theme={resolved} />
-            </div>
           </Collapsible>) },
       ]} />
     </div>

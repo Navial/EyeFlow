@@ -1,0 +1,88 @@
+# Décisions du projet flowmon
+
+Une entrée par décision : **date, décision, raison, ce qui est reporté**. Les plus récentes en haut.
+À lire avant de proposer une fonctionnalité : ce qui est « reporté » ou « écarté » ici ne se repropose pas sans raison nouvelle (demande du client, donnée réelle).
+Le détail des analyses reste dans `NOTES_*.md` ; le Kanban n'est qu'une vue et renvoie ici.
+
+---
+
+## 09/12/2026
+
+**Capteurs : le local au maximum.** Home Assistant doit rester le plus indépendant possible des services en ligne ; pour un nouveau capteur, préférer une liaison locale.
+*Raison :* indépendance vis-à-vis d'Internet et des serveurs d'un fabricant.
+*Reporté :* choix des capteurs, et façon de relier les appareils Tuya existants du client (intégration officielle en ligne ou solution locale).
+
+## 07/12/2026
+
+**Trois pages, une question chacune (Consommations, Facture, Prix).**
+Consommations : qui consomme, quand, combien (le coût par équipement y est, bouton €). Facture (ex-Coûts) : combien l'usine paie, pour quoi, et est-ce que ça monte. Prix : à quel prix l'usine achète, y compris les pleins à chiffrer.
+*Raison :* Coûts mélangeait la facture, une liste de tâches (pleins à chiffrer) et un coût par équipement en doublon avec Consommations. Les outils du métier (suivi énergétique, ISO 50001) séparent le point de vue technique du point de vue achats.
+*Reporté :* comparaison avec les factures des fournisseurs, budget, projection de fin de mois. Rien n'est construit avant une demande du client.
+
+**La page Couches devient « Consommations ».** Refonte faite par Victor (vue d'ensemble, fiche équipement). L'ancienne adresse `#/couches` redirige.
+
+**Nettoyage page par page.** Chaque page est repensée pour le client (pratiques du métier, simplicité), une à la fois. Ordre : Consommations (fait), Facture, puis Usine, Flux, Alertes, Administration.
+
+**Page Prix : pas prioritaire.** Elle a du sens telle quelle ; les améliorations de textes viendront plus tard. La série « day-ahead » est gardée et affichée « Aucune valeur » tant qu'aucune vraie donnée ne l'alimente (option A).
+*Reporté :* récupération des vrais prix du marché (O12).
+
+**Un seul nom par élément, unique.** Zones, équipements, ressources et sources d'un flux ont un seul champ « Nom » (plus de champs fr/en/it). Le nom est unique par type (sources : par flux), sans tenir compte de la casse, des espaces ni de la langue. Un élément traduit garde ses traductions tant qu'on ne le modifie pas.
+*Raison :* trois champs par nom alourdissaient tous les formulaires.
+
+**« Sans capteur » au lieu de « Valeur de démo ».** « Valeur de démo » n'apparaît que pour une valeur réellement simulée.
+
+**Écart maximal entre deux lectures : retiré de l'écran.** Le réglage reste possible dans le fichier d'usine et l'API (15 min par défaut).
+
+**Capteur prévu (planned) ou en défaut : ses lectures sont refusées** (`not_ingestable`). Exception : un capteur de niveau en défaut reste accepté.
+
+**Rien n'est calculé avant la première donnée réelle de l'usine** (estimations comprises). **Une valeur tirée de lectures réelles ne devient jamais « simulée »**, même si le capteur repasse en simulé.
+
+**Questions Home Assistant (Q2) : après l'installation du Raspberry Pi.**
+
+**Traçabilité des décisions : ce fichier.**
+
+## 06/12/2026
+
+**L'« instant présent » suit l'horloge quand les données sont à jour.** Si la dernière mesure réelle a moins de 24 h, les écrans s'ouvrent sur la dernière heure terminée ; un flux sans valeur y affiche « — ». « En direct » (pastille verte) quand la dernière heure terminée a une mesure réelle. Données anciennes : dernière heure complète, comme avant.
+*Raison :* un seul flux en retard (saisie par jour, capteur muet) faisait reculer toute l'usine.
+
+**Kit de test fonctionnel** (`tools/test_kit/`) : usine de test avec capteurs réels, script d'envoi de lectures, scénarios. Sert de test de non-régression après chaque vague.
+
+## 04/12/2026 (soir) — informations du client
+
+**Home Assistant sur un Raspberry Pi, installé dans l'usine.** Victor le commande et le configure. Le client utilise Tuya aujourd'hui ; peu de capteurs existants : l'installation part presque de zéro. `state_class` peut être exigé sur nos capteurs. Home Assistant a accès à Internet.
+**Premier vrai capteur : le niveau de la citerne de mazout.**
+**Matériel :** Raspberry Pi 5 (4 ou 8 Go), alimentation officielle 27 W, boîtier avec ventilateur, SSD NVMe, carte SD. L'analyse d'images par caméra, prévue plus tard, se fera sur une **machine séparée**.
+*Reporté :* commande de vannes on/off (affichée comme un équipement), plus tard.
+
+## 04/12/2026 — réponses D1 à D9
+
+- **D1 Cadence :** l'application travaille à l'heure. Les lectures brutes arrivent à la cadence du capteur et sont agrégées en heures. Passer à 15 min seulement si le client le demande.
+- **D2 Compteurs :** index cumulatif par défaut (robuste aux lectures perdues) ; `rate` pour une puissance ou un débit. Pas d'impulsions (Home Assistant sait les convertir).
+- **D3 Fuseau horaire :** réglable par usine dans les Paramètres.
+- **D4 Protocoles :** on commence par Home Assistant.
+- **D5 Suppression d'une usine :** deuxième confirmation par le mot de passe, vérifiée côté serveur.
+- **D6 :** `--no-live` et `FLOWMON_LIVE` supprimés, avec un message clair s'ils sont encore utilisés.
+- **D7 :** `flowmon purge-simulated` pour retirer les données simulées (la démo ne peut pas être supprimée).
+- **D8 Précision par capteur :** reportée après le bilan réel (O15, O21).
+- **D9 :** remplacée par une question au client : comment chaque ressource est-elle facturée (Q1).
+
+## 03/12/2026 — règle « on n'invente rien » (audit en 10 points)
+
+**Règle :** rien qui ne puisse être reproduit par le client dans l'application ; aucune valeur, aucun seuil ni scénario codé en dur pour la démo ; ce qui n'est pas implémenté n'apparaît ni à l'écran ni dans la doc ; toute donnée simulée est signalée ; valeur manquante = absente, jamais 0 ; le simulateur ne reçoit plus de nouveaux scénarios.
+
+1. Simulation **éteinte par défaut**, lancée seulement sur demande (paramètre de lancement).
+2. Réglages, biais et scénarios de démo : déplacés en paramètres du simulateur.
+3. Flux calculés : paramètre + saisie d'une valeur estimée par jour ; estimation par le reste de l'usine si assez précise (O14 fait, O15-O16 plus tard).
+4. Stocks : déclencheurs réels uniquement (capteur de niveau ou saisie manuelle).
+5. Prix du marché : simulés seulement avec la simulation ; vrais prix à trouver (O12).
+6. Capteurs : un vrai capteur doit être parfaitement fonctionnel (O6, O24 faits ; O8, O9 à faire).
+7. Seuils fixes dans le code : à exposer en réglages ou documenter (O18).
+8. Usine de démo inchangée ; suppression d'une usine (admin seul) avec double confirmation.
+9. `staticDemo.ts` supprimé.
+
+## Règles permanentes
+
+- Les secrets (clé DeepL, SMTP, jetons) sont uniquement dans `.env` ou l'environnement, jamais dans le dépôt, la doc ni les exemples.
+- Victor commite, pousse et redéploie lui-même.
+- Réponses courtes et simples ; pas de fonctionnalité non demandée.

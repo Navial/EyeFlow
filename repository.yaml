@@ -1,0 +1,5 @@
+# Dépôt de modules complémentaires Home Assistant : ce fichier DOIT être à la racine du dépôt git.
+# Le Supervisor trouve ensuite le module dans collector/ha-addon/flowmon_collector/ (dossier qui contient config.yaml).
+# Installation : collector/README.md.
+name: flowmon (Fixolite)
+url: https://github.com/Navial/EyeFlow

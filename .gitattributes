@@ -3,3 +3,5 @@
 Caddyfile text eol=lf
 Dockerfile text eol=lf
 docker-compose*.yml text eol=lf
+# Module complémentaire Home Assistant : construit sous Linux (run.sh, config.yaml...).
+collector/ha-addon/** text eol=lf

@@ -6,8 +6,9 @@ import { canEditPrices } from '../../auth/model'
 import { Notice } from '../../components/Form'
 import { useLang, useT, type TKey } from '../../i18n'
 import { fmtUnitPrice, prettyUnit } from '../../lib/format'
-import { useRoute } from '../../state/route'
+import { REFILLS_SECTION, refillsHref, useRoute } from '../../state/route'
 import { useTheme } from '../../state/theme'
+import { RefillList } from '../refills/RefillList'
 import { useDeleteVersion, usePriceCurve, usePricingOverview, usePricingResource } from './hooks'
 import { PriceChart } from './PriceChart'
 import { SeriesPanel } from './SeriesManager'
@@ -25,6 +26,10 @@ function useDateFmt(timezone: string) {
   }, [locale, timezone])
 }
 
+/**
+ * Écran Prix : à quel prix l'usine achète. Liste des ressources et détail de la ressource choisie ; en dessous, la section « Remplissages »
+ * (pleins détectés et livraisons saisies, à chiffrer), affichée seulement si l'usine a des stocks livrés.
+ */
 export function PricesView({ site }: { site: SiteInfo }) {
   const t = useT()
   const [route] = useRoute()
@@ -33,6 +38,9 @@ export function PricesView({ site }: { site: SiteInfo }) {
   const resources = overview.data?.resources ?? []
   const current = resources.find((r) => r.code === selected) ?? null
   const priced = resources.filter((r) => r.priced).length
+  // La section Remplissages est sous la liste et le détail : on n'y défile qu'une fois les deux affichés (sinon ils la repoussent ensuite).
+  const detail = usePricingResource(current?.code ?? null)
+  const laidOut = !overview.isPending && (current === null || detail.data?.resource.code === current.code || detail.isError)
 
   if (overview.isError) return <div className="prices"><Notice tone="error">{t(pricingErrorKey(overview.error))}</Notice></div>
 
@@ -56,6 +64,7 @@ export function PricesView({ site }: { site: SiteInfo }) {
           )}
         </section>
       </div>
+      <RefillList timezone={site.timezone} reveal={laidOut && route.params.get('section') === REFILLS_SECTION} />
     </div>
   )
 }
@@ -110,7 +119,7 @@ function ResourceDetail({ code, timezone }: { code: string; timezone: string }) 
           <p>{t('prices.unpriced.text', { name: res.name })}</p>
           {canEdit ? <button type="button" className="btn btn-solid" onClick={() => setDialog({ type: 'new', line: null })}>{t('prices.unpriced.cta')}</button>
             : <p className="muted">{t('prices.unpriced.readonly')}</p>}
-          {data.deliverable.length > 0 && <p className="muted">{t('prices.unpriced.delivery')} <a href="#/couts">{t('prices.rhythm.delivery.open')}</a></p>}
+          {data.deliverable.length > 0 && <p className="muted">{t('prices.unpriced.delivery')} <a href={refillsHref(res.code)}>{t('prices.rhythm.delivery.open')}</a></p>}
         </div>
       )}
 
@@ -191,7 +200,7 @@ function LineCard({ line, data, timezone, canEdit, onDialog }: {
       {current?.series && <p className="muted">{t('prices.line.fromSeries', { series: current.series.name, mult: current.multiplier ?? 1, adder: current.adder ?? 0 })}</p>}
       {current?.label && <p className="muted pr-label">« {current.label} »</p>}
       {isDelivery && !line.derived && (
-        <p className="muted">{t('prices.line.deliveryText')} <a href="#/couts">{t('prices.rhythm.delivery.open')}</a></p>
+        <p className="muted">{t('prices.line.deliveryText')} <a href={refillsHref(res.code)}>{t('prices.rhythm.delivery.open')}</a></p>
       )}
 
       {!line.derived && (
