@@ -208,10 +208,10 @@ describe('Paramètres de l’usine : région, horaires, mesures', () => {
     expect(m).toContain('Données simulées')
     expect(view('', { settings: { ...SETTINGS, simulated: false } }).slice(out.indexOf('id="st-measures"'))).not.toContain('sim-pill')
   })
-  it('mesures sans données : « Aucune mesure pour l’instant », jamais de date vide', () => {
+  it('mesures sans données : « Aucune valeur pour l’instant », jamais de date vide', () => {
     authState = viewer
     const out = view('', { settings: { ...SETTINGS, data_start: null, data_end: null, simulated: false } })
-    expect(out).toContain('Aucune mesure pour l&#x27;instant.')
+    expect(out).toContain('Aucune valeur pour l&#x27;instant.')
     expect(out).not.toContain('Invalid')
     expect(out).not.toContain('undefined')
   })

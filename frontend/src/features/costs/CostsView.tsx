@@ -25,7 +25,7 @@ const PER_KEY: Record<'day' | 'week' | 'month', TKey> = { day: 'costs.per.day', 
 
 /**
  * Écran « Facture » (`#/facture`, ex-« Coûts ») : combien l'usine paie, pour quoi, et si ça monte. Le coût par équipement est sur l'écran
- * Consommations (bouton €) ; les pleins se chiffrent sur l'écran Prix (section Remplissages) : ici, un simple rappel s'il en reste à chiffrer.
+ * Consommations (bouton €) ; les pleins se chiffrent sur l'écran Prix (section Pleins et livraisons) : ici, un simple rappel s'il en reste à chiffrer.
  */
 export function CostsView({ site }: { site: SiteInfo }) {
   const t = useT()
@@ -58,7 +58,7 @@ export function CostsView({ site }: { site: SiteInfo }) {
   const ready = period !== null
   const billQ = useCostBill(from, to, granularity, ready)
   const totalQ = useCostBill(from, to, 'total', ready)
-  // Pleins (et livraisons saisies) qui attendent leur prix : rappel avec un lien vers la section Remplissages de l'écran Prix.
+  // Pleins (et livraisons saisies) qui attendent leur prix : rappel avec un lien vers la section Pleins et livraisons de l'écran Prix.
   const refillsQ = useRefills(true)
   const toPrice = refillsQ.data ? pendingRefills(refillsQ.data.rows).length : 0
 

@@ -814,7 +814,7 @@ li.in-row:last-child { border-bottom: 0; }
 .costs .fold-body > .muted, .refill-section .fold-body > .muted { max-width: 90ch; margin: 0 0 10px; }
 .fold-body .chart-wrap { margin-top: 0; }
 
-/* Pleins des stocks livrés (écran Prix, section Remplissages) : tableau compact, défilant */
+/* Pleins des stocks livrés (écran Prix, section Pleins et livraisons) : tableau compact, défilant */
 .refill-scroll { max-height: 336px; overflow: auto; margin: 0 -4px; padding: 0 4px; }
 .refill-scroll thead th { position: sticky; top: 0; background: var(--surface); z-index: 1; box-shadow: 0 1px 0 var(--line); }
 .refill-section .refill-table th, .refill-section .refill-table td { padding: 6px 8px; }

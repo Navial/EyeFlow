@@ -74,7 +74,7 @@ def _row(r: dict, tz, names: Names, units: dict) -> dict:
 
 
 def _delivery_row(r: dict, tz, names: Names, units: dict) -> dict:
-    """Une livraison saisie, sous la même forme qu'un plein détecté (`kind: delivery`) : la liste des « Remplissages » les mêle."""
+    """Une livraison saisie, sous la même forme qu'un plein détecté (`kind: delivery`) : la liste des « Pleins et livraisons » les mêle."""
     unit_price = r["unit_price"]
     return {"id": r["delivery_id"], "kind": "delivery", "entity": r["entity_code"], "entity_name": r["entity_name"],
             "entity_names": names.of("entity", r["entity_code"]), "resource": r["resource_code"],
@@ -101,7 +101,7 @@ def _delivery_rows(conn, site, names, status=None, entity=None, limit=200, deliv
     return [_delivery_row(r, tz, names, units) for r in storage.list_deliveries(conn, status, entity, limit, delivery_id)]
 
 
-@router.get("/storage/refills", dependencies=finance_read, summary="Remplissages détectés (capteur de niveau) et livraisons saisies, avec leur prix")
+@router.get("/storage/refills", dependencies=finance_read, summary="Pleins détectés (capteur de niveau) et livraisons saisies, avec leur prix")
 def refills(status: str | None = Query(None, description="pending | priced | dismissed (vide = tous ; dismissed = pleins détectés écartés)"),
             entity: str | None = Query(None), limit: int = Query(200, ge=1, le=1000),
             conn=Depends(get_conn), site=Depends(get_site), names: Names = Depends(get_names)):

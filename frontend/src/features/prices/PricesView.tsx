@@ -27,7 +27,7 @@ function useDateFmt(timezone: string) {
 }
 
 /**
- * Écran Prix : à quel prix l'usine achète. Liste des ressources et détail de la ressource choisie ; en dessous, la section « Remplissages »
+ * Écran Prix : à quel prix l'usine achète. Liste des ressources et détail de la ressource choisie ; en dessous, la section « Pleins et livraisons »
  * (pleins détectés et livraisons saisies, à chiffrer), affichée seulement si l'usine a des stocks livrés.
  */
 export function PricesView({ site }: { site: SiteInfo }) {
@@ -38,7 +38,7 @@ export function PricesView({ site }: { site: SiteInfo }) {
   const resources = overview.data?.resources ?? []
   const current = resources.find((r) => r.code === selected) ?? null
   const priced = resources.filter((r) => r.priced).length
-  // La section Remplissages est sous la liste et le détail : on n'y défile qu'une fois les deux affichés (sinon ils la repoussent ensuite).
+  // La section Pleins et livraisons est sous la liste et le détail : on n'y défile qu'une fois les deux affichés (sinon ils la repoussent ensuite).
   const detail = usePricingResource(current?.code ?? null)
   const laidOut = !overview.isPending && (current === null || detail.data?.resource.code === current.code || detail.isError)
 

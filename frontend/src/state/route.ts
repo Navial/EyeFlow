@@ -41,7 +41,7 @@ export function routeHref(name: RouteName, params?: Record<string, string>): str
   return `#/${name}${qs}`
 }
 
-/** Section « Remplissages » de l'écran Prix (pleins et livraisons à chiffrer) : `#/prix?section=pleins`, avec ou sans ressource choisie. */
+/** Section « Pleins et livraisons » de l'écran Prix (pleins et livraisons à chiffrer) : `#/prix?section=pleins`, avec ou sans ressource choisie. */
 export const REFILLS_SECTION = 'pleins'
 export function refillsHref(resource?: string): string {
   return routeHref('prix', resource ? { resource, section: REFILLS_SECTION } : { section: REFILLS_SECTION })

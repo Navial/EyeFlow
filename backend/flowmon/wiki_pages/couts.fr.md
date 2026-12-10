@@ -22,7 +22,7 @@ La période se choisit parmi 7, 30 ou 90 jours, le mois en cours ou des dates li
 - Le bandeau **Couverture mesurée** indique la part des quantités qui viennent d'une mesure et non d'une estimation ; un **≈** devant un montant signale un calcul fait en tout ou en partie sur des quantités estimées. Voir [Origine de la valeur d'un flux](wiki:sources).
 
 - Les heures **sans tarif** sont signalées, jamais comptées pour zéro.
-- Quand des pleins de stocks livrés attendent leur prix, un rappel (« 2 pleins à chiffrer ») mène à la section **Remplissages** de l'écran [Prix](wiki:prix), où ils se chiffrent (voir [Stocks livrés et pleins](wiki:stocks)).
+- Quand des pleins de stocks livrés attendent leur prix, un rappel (« 2 pleins à chiffrer ») mène à la section **Pleins et livraisons** de l'écran [Prix](wiki:prix), où ils se chiffrent (voir [Stocks livrés et pleins](wiki:stocks)).
 - Les prix eux-mêmes (électricité, eau, matières…) se définissent et s'historisent sur l'écran [Prix](wiki:prix).
 - Le coût de chaque équipement se lit sur l'écran [Consommations](wiki:couches), en euros.
 - Chaque bloc se **replie** et se **déplace** : saisissez la poignée à gauche du titre pour réordonner l'écran à votre goût. L'ordre est mémorisé.

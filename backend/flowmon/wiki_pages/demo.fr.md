@@ -49,12 +49,12 @@ Voir [Stocks livrés et pleins](wiki:stocks) pour le principe.
 | Situation | Où | Ce qu'on voit |
 |---|---|---|
 | **Citerne presque vide** (aujourd'hui) | Usine, *Citerne mazout* | 1 923 L sur 10 000 : le camion prévu le 17/11 est en retard (attendu le 20) |
-| **Plein partiel à chiffrer** (ven. 13 nov., 8 h) | Prix, *Remplissages* | 2 479 L livrés (camion à moitié plein), état **À chiffrer** |
+| **Plein partiel à chiffrer** (ven. 13 nov., 8 h) | Prix, *Pleins et livraisons* | 2 479 L livrés (camion à moitié plein), état **À chiffrer** |
 | **Silo quasi vide, camion d'urgence** (30 oct. → 31 oct., 9 h) | Usine, *Silo de billes brutes* | 731 kg (6 %) puis un plein de 9 082 kg |
 | **Silo bas aujourd'hui** (aujourd'hui) | Usine, Facture, Prix | 1 395 kg sur 12 000 ; trois pleins attendent leur prix |
 | **Niveau et débitmètre ne s'accordent pas** (7 derniers jours) | Usine, panneau de la citerne | citerne **À surveiller** (écart d'environ 6 %), silo **Cohérent** (moins de 1 %) |
 | **Stock sans capteur : niveau déduit** (aujourd'hui) | Usine, *Stock de sel* | **≈ 523 kg** sur 800, déduit du relevé de jauge du 1er nov. (260 kg), de la livraison du 5 nov. (500 kg) et des sorties mesurées |
-| **Livraison saisie à chiffrer** (jeu. 5 nov., 10 h 15) | Prix, *Remplissages* (étiquette *saisie*) | 500 kg de sel, état **À chiffrer** ; celle du 5 oct. est chiffrée (0,31 €/kg, prix **fictif**) |
+| **Livraison saisie à chiffrer** (jeu. 5 nov., 10 h 15) | Prix, *Pleins et livraisons* (étiquette *saisie*) | 500 kg de sel, état **À chiffrer** ; celle du 5 oct. est chiffrée (0,31 €/kg, prix **fictif**) |
 | **Relevé de jauge mensuel et recoupement** (1er du mois, 8 h) | Usine, panneau du *Stock de sel* | relevés de 225 kg (1er oct.) et 260 kg (1er nov.) ; écart d'environ 3 % : **À surveiller** |
 
 ![Silo de billes brutes presque vide, le 31 octobre à 8 h](img:demo-silo.png)

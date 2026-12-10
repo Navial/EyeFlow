@@ -38,7 +38,7 @@ On peut aussi marquer un prix comme **revenu** (vente, injection) plutôt que co
 | **Période limitée** | Un prix valable entre deux dates | Promotion, estimation en attendant la facture |
 | **Par livraison** | Moyenne pondérée de vos livraisons, calculée à partir des pleins détectés | Mazout |
 
-Le rythme « par livraison » n'est pas à créer : il apparaît tout seul pour les stocks dont les pleins sont détectés. Le prix de chaque plein se saisit dans la section **Remplissages** de cet écran (voir plus bas).
+Le rythme « par livraison » n'est pas à créer : il apparaît tout seul pour les stocks dont les pleins sont détectés. Le prix de chaque plein se saisit dans la section **Pleins et livraisons** de cet écran (voir plus bas).
 
 ## Ajouter ou changer un prix
 
@@ -59,9 +59,9 @@ Une **série** est une suite de prix datés, par heure ou par jour. Un prix « m
 
 Les séries du fichier d'usine ne se modifient pas ici. Aucune série ne se remplit automatiquement : ses valeurs sont celles que vous saisissez (dans la démonstration, celles du simulateur). Une série dont la dernière valeur date de plus de 48 heures est signalée : les heures récentes n'ont alors pas de prix.
 
-## Remplissages : le prix de chaque plein
+## Pleins et livraisons : le prix de chaque plein
 
-Sous la liste des ressources, la section **Remplissages** liste les pleins des stocks livrés (citerne, silo…), détectés par le capteur de niveau ou saisis à la main, avec leur date, leur quantité, leur prix, leur total et leur état (**à chiffrer**, **chiffré**, **pas une livraison**). C'est ici qu'on saisit ou corrige le prix d'un plein, et qu'on saisit une livraison reçue dans un stock sans capteur (**Saisir une livraison**). Un prix marqué « fictif » a été inventé par le simulateur pour l'historique. Détails : [Stocks livrés et pleins](wiki:stocks).
+Sous la liste des ressources, la section **Pleins et livraisons** liste les pleins des stocks livrés (citerne, silo…), détectés par le capteur de niveau ou saisis à la main, avec leur date, leur quantité, leur prix, leur total et leur état (**à chiffrer**, **chiffré**, **pas une livraison**). C'est ici qu'on saisit ou corrige le prix d'un plein, et qu'on saisit une livraison reçue dans un stock sans capteur (**Saisir une livraison**). Un prix marqué « fictif » a été inventé par le simulateur pour l'historique. Détails : [Stocks livrés et pleins](wiki:stocks).
 
 La section n'apparaît que si l'usine a des stocks livrés. Le rappel « pleins à chiffrer » de l'écran [Facture](wiki:couts) y mène directement. Les lecteurs voient la liste ; seuls les administrateurs et responsables chiffrent et saisissent.
 

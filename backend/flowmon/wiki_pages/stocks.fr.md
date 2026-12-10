@@ -33,7 +33,7 @@ Trois réponses possibles dans la fenêtre : **Enregistrer le prix**, **Plus tar
 
 ## Où retrouver les pleins
 
-L'écran [Prix](wiki:prix), section **Remplissages**, liste tous les pleins avec leur date, quantité, prix, total et leur état :
+L'écran [Prix](wiki:prix), section **Pleins et livraisons**, liste tous les pleins avec leur date, quantité, prix, total et leur état :
 
 | État | Sens |
 |---|---|
@@ -47,7 +47,7 @@ Qui peut chiffrer ? Les administrateurs et les responsables. Les lecteurs voient
 
 ## Cas 2 : sans capteur, on saisit les livraisons
 
-Un stock sans capteur n'a **aucun moyen de voir une livraison arriver** : c'est à vous de la saisir. Sur l'écran [Prix](wiki:prix), section **Remplissages**, ou dans le panneau de détail du stock sur l'écran [Usine](wiki:usine), cliquez **Saisir une livraison** et indiquez :
+Un stock sans capteur n'a **aucun moyen de voir une livraison arriver** : c'est à vous de la saisir. Sur l'écran [Prix](wiki:prix), section **Pleins et livraisons**, ou dans le panneau de détail du stock sur l'écran [Usine](wiki:usine), cliquez **Saisir une livraison** et indiquez :
 
 * la **date et l'heure** de la livraison (pas dans le futur) ;
 * la **quantité reçue** (strictement positive) ;

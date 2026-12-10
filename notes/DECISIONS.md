@@ -38,6 +38,8 @@ Consommations : qui consomme, quand, combien (le coût par équipement y est, bo
 
 **Nettoyage page par page.** Chaque page est repensée pour le client (pratiques du métier, simplicité), une à la fois. Ordre : Consommations (fait), Facture, puis Usine, Flux, Alertes, Administration.
 
+**Vocabulaire du nettoyage (10/12/2026).** « Aucune valeur » pour toute absence de valeur (plus de « Pas de relevé », « Pas de valeur », « Aucune mesure »). Section Prix « Remplissages » renommée « Pleins et livraisons » (plein = détecté, livraison = saisie). Cadre : notes/CHARTE_UI.md, PAGES.md, AUDIT_UI.md.
+
 **Page Prix : pas prioritaire.** Elle a du sens telle quelle ; les améliorations de textes viendront plus tard. La série « day-ahead » est gardée et affichée « Aucune valeur » tant qu'aucune vraie donnée ne l'alimente (option A).
 *Reporté :* récupération des vrais prix du marché (O12).
 

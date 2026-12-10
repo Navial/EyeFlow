@@ -24,7 +24,7 @@ const STATUS_KEYS: Record<RefillStatus, TKey> = {
 /**
  * Tous les pleins détectés (tout stock livré : citerne, silo...) ET les livraisons saisies à la main (stock sans capteur de niveau, ou livraison que le capteur
  * n'a pas vue), avec leur prix : ceux à chiffrer en tête, avec le formulaire ; les autres restent corrigeables. « Saisir une livraison » ouvre le formulaire de saisie.
- * Affiché sur l'écran Prix, section « Remplissages » (ancre `#/prix?section=pleins`, où mène le rappel de l'écran Facture), et repliable.
+ * Affiché sur l'écran Prix, section « Pleins et livraisons » (ancre `#/prix?section=pleins`, où mène le rappel de l'écran Facture), et repliable.
  * Rien ne s'affiche s'il n'y a ni remplissage ni stock où saisir une livraison. `reveal` : la section est demandée par l'adresse,
  * elle s'ouvre et défile jusqu'à l'écran une fois chargée.
  */
