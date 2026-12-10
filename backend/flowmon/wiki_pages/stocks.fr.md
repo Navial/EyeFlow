@@ -45,6 +45,12 @@ Un prix marqué **fictif** a été inventé par le simulateur pour l'historique 
 
 Qui peut chiffrer ? Les administrateurs et les responsables. Les lecteurs voient la liste sans pouvoir la modifier.
 
+### Quand le capteur de niveau ne transmet plus
+
+Un capteur qui se tait ne fait pas disparaître le stock : flowmon repart du **dernier niveau connu** (relevé du capteur, ou relevé de jauge s'il est plus récent) et applique la même règle que sans capteur : *+ livraisons saisies − sorties mesurées*. Le niveau s'affiche alors avec **≈**, la courbe passe en **pointillés** sur ces heures, et le panneau indique d'où part l'estimation. Dès que le capteur retransmet, il **reprend la main** : le niveau est de nouveau lu, en trait plein.
+
+Capteur muet ou jamais reçu : le bouton **Saisir un relevé de jauge** apparaît dans le panneau du stock, pour donner à flowmon un nouveau point de départ. Sans point de départ, ou si une sortie n'est pas mesurée, le niveau reste **inconnu** (jamais 0). L'alerte « Stock bas » travaille sur ce niveau estimé.
+
 ## Cas 2 : sans capteur, on saisit les livraisons
 
 Un stock sans capteur n'a **aucun moyen de voir une livraison arriver** : c'est à vous de la saisir. Sur l'écran [Prix](wiki:prix), section **Pleins et livraisons**, ou dans le panneau de détail du stock sur l'écran [Usine](wiki:usine), cliquez **Saisir une livraison** et indiquez :

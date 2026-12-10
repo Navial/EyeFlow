@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Refill, StockLevelRow } from '../../api/types'
 import type { Axis } from '../layers/buckets'
-import { alignLevels, gapRuns, refillMarks } from './stockLevel'
+import { alignLevels, gapRuns, refillMarks, splitEstimated } from './stockLevel'
 
 const row = (t: string, level: number | null): StockLevelRow => ({ t, resource: 'mazout', level, level_min: level, level_max: level, net_change: null, capacity: 10000, estimated: false })
 const refill = (over: Partial<Refill>): Refill => ({
@@ -47,5 +47,19 @@ describe('alignLevels et gapRuns : la période choisie reste entière, les trous
     expect(gapRuns([null, null, 5, null, 6, null])).toEqual([[0, 1], [3, 3], [5, 5]])
     expect(gapRuns([1, 2])).toEqual([])
     expect(gapRuns([null, null])).toEqual([[0, 1]])
+  })
+})
+
+describe('splitEstimated : plein pour le relevé, pointillés pour l\'estimé', () => {
+  const r = (level: number | null, estimated: boolean): StockLevelRow => ({ ...row('2026-12-09T09:00:00+01:00', level), estimated })
+  it('les heures estimées passent en pointillés, rattachées aux points relevés voisins', () => {
+    const rows = [r(10, false), r(9, false), r(8, true), r(7, true), r(9, false), r(null, false)]
+    expect(splitEstimated(rows)).toEqual({
+      measured: [10, 9, null, null, 9, null],
+      estimated: [null, 9, 8, 7, 9, null],
+    })
+  })
+  it('sans heure estimée, il n\'y a pas de pointillés', () => {
+    expect(splitEstimated([r(1, false), r(null, false), r(2, false)]).estimated).toEqual([null, null, null])
   })
 })

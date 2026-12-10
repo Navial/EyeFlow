@@ -33,6 +33,17 @@ export function alignLevels(axis: Axis, rows: StockLevelRow[], granularity: stri
   return axis.times.map((t, i) => byIndex.get(i) ?? { t, resource: rows[0]?.resource ?? '', level: null, level_min: null, level_max: null, net_change: null, capacity: rows[0]?.capacity ?? null, estimated: false })
 }
 
+/**
+ * Sépare la courbe en deux : niveaux relevés (trait plein) et niveaux estimés (pointillés).
+ * Les pointillés reprennent aussi le point relevé voisin pour que les deux tracés se rejoignent.
+ */
+export function splitEstimated(rows: StockLevelRow[]): { measured: (number | null)[]; estimated: (number | null)[] } {
+  const isEst = (r: StockLevelRow | undefined) => r !== undefined && r.level !== null && r.estimated
+  const measured = rows.map((r) => (r.level !== null && !r.estimated ? r.level : null))
+  const estimated = rows.map((r, i) => (isEst(r) || (r.level !== null && (isEst(rows[i - 1]) || isEst(rows[i + 1]))) ? r.level : null))
+  return { measured, estimated }
+}
+
 /** Plages consécutives sans relevé (indices de début et de fin inclus). */
 export function gapRuns(levels: (number | null)[]): [number, number][] {
   const runs: [number, number][] = []

@@ -14,7 +14,7 @@ import type { ResolvedTheme } from '../../state/theme'
 import { CHART_INK } from '../layers/palette'
 import { useRefills } from './hooks'
 import { buildAxis } from '../layers/buckets'
-import { alignLevels, gapRuns, refillMarks } from './stockLevel'
+import { alignLevels, gapRuns, refillMarks, splitEstimated } from './stockLevel'
 
 echarts.use([LineChart, GridComponent, TooltipComponent, MarkLineComponent, MarkPointComponent, MarkAreaComponent, CanvasRenderer])
 
@@ -44,7 +44,8 @@ export function StockLevelCard({ entity, period, timezone, theme, unit }: {
   const known = rows.filter((r) => r.level !== null).length
   const firstKnown = rows.findIndex((r) => r.level !== null)
   const u = prettyUnit(unit(resource))
-  const estimated = q.data?.meta.estimated === true
+  const estimated = rows.some((r) => r.level !== null && r.estimated)
+  const split = useMemo(() => splitEstimated(rows), [rows])
   const marks = useMemo(() => refillMarks(rows, refills ?? [], entity, resource, granularity), [rows, refills, entity, resource, granularity])
 
   const option = useMemo(() => {
@@ -77,8 +78,8 @@ export function StockLevelCard({ entity, period, timezone, theme, unit }: {
       yAxis: { type: 'value', min: 0, ...(capacity ? { max: capacity } : {}), name: u, nameTextStyle: { color: k.ink2, align: 'left', padding: [0, 0, 0, -4] },
                axisLabel: { color: k.ink2, formatter: (v: number) => fmtNumber(v) }, splitLine: { lineStyle: { color: k.line } } },
       series: [{
-        type: 'line', name: t('fiche.level.level'), data: rows.map((r) => r.level), connectNulls: false, showSymbol: rows.length <= 48, symbolSize: 5,
-        lineStyle: { color: k.accent, width: 2, type: estimated ? 'dashed' : 'solid' }, itemStyle: { color: k.accent },
+        type: 'line', name: t('fiche.level.level'), data: split.measured, connectNulls: false, showSymbol: rows.length <= 48, symbolSize: 5,
+        lineStyle: { color: k.accent, width: 2 }, itemStyle: { color: k.accent },
         areaStyle: { color: k.accent, opacity: 0.1 },
         markArea: gaps.length === 0 ? undefined : {
           silent: true, itemStyle: { color: k.line, opacity: 0.55 }, label: { show: true, color: k.ink2, fontSize: 12, position: 'inside', formatter: t('fiche.level.noReading') },
@@ -91,9 +92,13 @@ export function StockLevelCard({ entity, period, timezone, theme, unit }: {
         },
         markLine: capacity ? { silent: true, symbol: 'none', label: { show: true, formatter: `${t('fiche.level.capacity')} ${fmtNumber(capacity)}`, color: k.ink2, position: 'insideEndTop' },
                                lineStyle: { color: k.muted, type: 'dashed' }, data: [{ yAxis: capacity }] } : undefined,
-      }],
+      }, ...(split.estimated.some((v) => v !== null) ? [{
+        // Heures estimées (≈) : pointillés.
+        type: 'line', name: t('fiche.level.level'), data: split.estimated, connectNulls: false, showSymbol: rows.length <= 48, symbolSize: 5,
+        lineStyle: { color: k.accent, width: 2, type: 'dashed' }, itemStyle: { color: k.accent, opacity: 0.7 }, areaStyle: { color: k.accent, opacity: 0.1 },
+      }] : [])],
     }
-  }, [rows, axis, granularity, timezone, theme, t, u, estimated, marks])
+  }, [rows, split, axis, granularity, timezone, theme, t, u, marks])
 
   useEffect(() => {
     if (!host.current || !withLevel) return

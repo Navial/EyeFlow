@@ -19,9 +19,9 @@ export function ViewMenu(p: Props) {
     if (!shown) return
     const onDown = (e: MouseEvent) => { if (box.current && !box.current.contains(e.target as Node)) setShown(false) }
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setShown(false) }
-    document.addEventListener('mousedown', onDown)
+    document.addEventListener('mousedown', onDown, true)
     document.addEventListener('keydown', onKey)
-    return () => { document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey) }
+    return () => { document.removeEventListener('mousedown', onDown, true); document.removeEventListener('keydown', onKey) }
   }, [shown])
 
   const choice = (on: boolean, label: string, hint: string, run: () => void) => (

@@ -100,6 +100,14 @@ Consommations : qui consomme, quand, combien (le coût par équipement y est, bo
 8. Usine de démo inchangée ; suppression d'une usine (admin seul) avec double confirmation.
 9. `staticDemo.ts` supprimé.
 
+## Une seule règle pour le niveau d'un stock (10/12/2026)
+
+- Niveau = dernier niveau connu (capteur de niveau ou relevé de jauge, le plus récent) + livraisons saisies − sorties mesurées. Le capteur reprend la main dès qu'il parle.
+- Niveau estimé affiché avec « ≈ », l'origine et la date du point de départ sont indiquées ; courbe en pointillés sur les heures estimées.
+- Un relevé de jauge peut se saisir sur un stock à capteur (bouton affiché quand le capteur est muet ou n'a jamais transmis).
+- Sans point de départ, ou si une sortie n'est pas mesurée : niveau inconnu, jamais 0. Pas de seuil arbitraire (le capteur est dit muet après 3 h, comme pour les autres capteurs), pas de « jours d'autonomie restants ».
+- L'alerte « Stock bas » travaille sur le niveau estimé. Les prix pondérés restent calculés sur les seuls niveaux relevés.
+
 ## Règles permanentes
 
 - Les secrets (clé DeepL, SMTP, jetons) sont uniquement dans `.env` ou l'environnement, jamais dans le dépôt, la doc ni les exemples.

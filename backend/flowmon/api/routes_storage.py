@@ -52,7 +52,6 @@ STORAGE_ERRORS = {
     "delivery_exists": (409, "A delivery is already entered at this exact time"),
     "gauge_exists": (409, "A gauge reading is already entered at this exact time"),
     "refill_exists": (409, "A refill detected by the level sensor already covers this hour: enter its price instead of adding a delivery"),
-    "has_level_sensor": (409, "This stock has a level sensor: the level is read by the sensor, not by a gauge reading"),
 }
 
 
@@ -333,7 +332,8 @@ def stocks(conn=Depends(get_conn), names: Names = Depends(get_names)):
         sensor = info["sensor"]
         out.append({"entity": r["entity"], "entity_name": r["entity_name"], "entity_names": names.of("entity", r["entity"]),
                     "resource": r["resource"], "unit": units.get(r["resource"]), "capacity": info["capacity"], "mode": info["mode"],
-                    "delivered": info["delivered"], "sensor": None if sensor is None else {"code": sensor["code"], "model": sensor["model"]}})
+                    "delivered": info["delivered"], "sensor_state": info["sensor_state"],
+                    "sensor": None if sensor is None else {"code": sensor["code"], "model": sensor["model"]}})
     return {"rows": out}
 
 
@@ -346,7 +346,7 @@ def state(code: str, resource: str | None = Query(None, description="ressource d
     info = storage.stock_state(conn, code, resource)
     sensor, gauge, delivery = info["sensor"], info["last_gauge"], info["last_delivery"]
     return {"entity": code, "resource": resource, "unit": _units(conn).get(resource), "capacity": info["capacity"],
-            "mode": info["mode"], "delivered": info["delivered"],
+            "mode": info["mode"], "delivered": info["delivered"], "sensor_state": info["sensor_state"],
             "sensor": None if sensor is None else {"code": sensor["code"], "model": sensor["model"], "protocol": sensor["protocol"], "status": sensor["status"]},
             "last_gauge": None if gauge is None else {"t": local_iso(gauge["ts"], tz), "level": gauge["level"]},
             "last_delivery": None if delivery is None else {"t": local_iso(delivery["ts"], tz), "quantity": round(delivery["quantity"], 1), "kind": delivery["kind"]}}

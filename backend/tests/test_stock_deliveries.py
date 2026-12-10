@@ -243,8 +243,6 @@ def test_the_weighted_average_price_uses_the_deduced_level_before_each_delivery(
 @needs_db
 def test_the_errors_of_the_entry_are_stable_codes(data):
     now = utc(2026, 12, 1)
-    with pytest.raises(storage.StorageError, match="has_level_sensor"):
-        storage.add_gauge(data, "citerne_mazout", "mazout", START, 100, now=now)
     with pytest.raises(storage.StorageError, match="not_a_delivered_stock"):
         storage.add_gauge(data, "silo_pse", "polystyrene_preexpanse", START, 100, now=now)
     with pytest.raises(storage.StorageError, match="not_a_delivered_stock"):
@@ -316,3 +314,50 @@ def test_the_operator_gives_the_same_deliveries_and_gauges_whether_the_data_come
         with conn.transaction():
             advance_tanks(conn, cfg, sim)
     assert shape(snapshot(conn)) == whole
+
+
+def silo_outflow(conn, a, b):
+    return conn.execute("""SELECT COALESCE(sum(m.quantity), 0) FROM measurement m JOIN flow f USING (flow_id)
+                           WHERE f.from_entity = 'silo_pse_brut' AND f.active AND m.ts >= %s AND m.ts < %s""", (a, b)).fetchone()[0]
+
+
+@needs_db
+def test_a_stock_whose_sensor_never_spoke_has_no_level_until_a_gauge_is_read_then_the_level_is_deduced(data):
+    """Silo avec capteur déclaré mais aucun niveau reçu : sans relevé de jauge, pas de niveau (jamais 0) ; avec un relevé, niveau estimé."""
+    assert storage.level_mode(data, "silo_pse_brut", "polystyrene") == "sensor"
+    assert storage.effective_levels(data, "silo_pse_brut", "polystyrene", START, START + 48 * HOUR) == {}
+    assert storage.level_at(data, "silo_pse_brut", "polystyrene", START + 5 * HOUR) is None
+    storage.add_gauge(data, "silo_pse_brut", "polystyrene", START + 10 * HOUR, 5000, now=utc(2026, 12, 1))       # un relevé manuel est permis
+    got = storage.effective_levels(data, "silo_pse_brut", "polystyrene", START + 10 * HOUR, START + 14 * HOUR)
+    h11 = START + 11 * HOUR
+    assert got[h11]["estimated"] is True and got[h11]["base"] == "gauge" and got[h11]["since"] == START + 10 * HOUR
+    assert got[h11]["level"] == pytest.approx(5000 - silo_outflow(data, START + 10 * HOUR, h11 + HOUR))     # relevé à 10 h pile : les heures 10 et 11 sont comptées
+    assert START + 5 * HOUR not in storage.effective_levels(data, "silo_pse_brut", "polystyrene", START, START + 8 * HOUR)
+    assert storage.sensor_level_state(data, "silo_pse_brut", "polystyrene") == "never"
+
+
+@needs_db
+def test_a_silent_level_sensor_is_replaced_by_the_deduction_from_its_last_level_and_takes_over_again_when_it_speaks(data):
+    for hour, level in ((12, 4000.0), (16, 3500.0)):
+        data.execute("INSERT INTO storage_reading (entity_code, resource_code, ts, level, origin) VALUES ('silo_pse_brut', 'polystyrene', %s, %s, 'sensor')",
+                     (START + hour * HOUR, level))
+    got = storage.effective_levels(data, "silo_pse_brut", "polystyrene", START + 11 * HOUR, START + 18 * HOUR)
+    assert got[START + 12 * HOUR] == {"level": 4000.0, "estimated": False, "since": None, "base": "sensor"}          # le capteur a parlé : sa valeur
+    h13 = START + 13 * HOUR
+    assert got[h13]["estimated"] is True and got[h13]["base"] == "sensor"                                           # silencieux : déduit de 12 h
+    assert got[h13]["level"] == pytest.approx(4000 - silo_outflow(data, h13, h13 + HOUR))
+    h14 = START + 14 * HOUR
+    assert got[h14]["level"] == pytest.approx(4000 - silo_outflow(data, h13, h14 + HOUR))
+    assert got[START + 16 * HOUR]["level"] == 3500.0 and got[START + 16 * HOUR]["estimated"] is False               # il reparle : sa valeur reprend la main
+    h17 = START + 17 * HOUR
+    assert got[h17]["level"] == pytest.approx(3500 - silo_outflow(data, h17, h17 + HOUR))
+    assert START + 11 * HOUR not in got or got[START + 11 * HOUR]["level"] is None                                  # avant le premier niveau : inconnu
+    # une livraison saisie pendant le silence est comptée, un relevé de jauge plus récent que le dernier niveau du capteur devient le point de départ
+    storage.add_delivery(data, "silo_pse_brut", "polystyrene", START + 13 * HOUR + dt.timedelta(minutes=10), 800, now=utc(2026, 12, 1))
+    again = storage.effective_levels(data, "silo_pse_brut", "polystyrene", START + 13 * HOUR, START + 14 * HOUR)[h13]
+    assert again["level"] == pytest.approx(4000 + 800 - silo_outflow(data, h13, h13 + HOUR))
+    storage.add_gauge(data, "silo_pse_brut", "polystyrene", START + 14 * HOUR + dt.timedelta(minutes=30), 4100, now=utc(2026, 12, 1))
+    last = storage.effective_levels(data, "silo_pse_brut", "polystyrene", START + 15 * HOUR, START + 16 * HOUR)[START + 15 * HOUR]
+    assert last["base"] == "gauge" and last["since"] == START + 14 * HOUR + dt.timedelta(minutes=30)
+    assert storage.sensor_level_state(data, "silo_pse_brut", "polystyrene", now=START + 17 * HOUR + dt.timedelta(minutes=5)) == "ok"
+    assert storage.sensor_level_state(data, "silo_pse_brut", "polystyrene", now=START + 30 * HOUR) == "silent"

@@ -596,14 +596,9 @@ def delivered_stocks(conn) -> list[dict]:
 
 
 def stock_levels(conn, entity: str, resource: str, start: dt.datetime, end: dt.datetime) -> dict[dt.datetime, float | None]:
-    """Niveau en FIN de chaque heure de [start, end[ : capteur de niveau (`storage_reading`) ou niveau déduit ; heure sans niveau = absente."""
-    mode = storage.level_mode(conn, entity, resource)
-    if mode == "sensor":
-        return {r["ts"].astimezone(UTC): r["level"] for r in _q(
-            conn, "SELECT ts, level FROM storage_reading WHERE entity_code = %s AND resource_code = %s AND ts >= %s AND ts < %s", (entity, resource, start, end))}
-    if mode == "deduced":
-        return {h.astimezone(UTC): v["level"] for h, v in storage.deduced_levels(conn, entity, resource, start, end).items() if v["level"] is not None}
-    return {}
+    """Niveau en FIN de chaque heure de [start, end[ : capteur de niveau (`storage_reading`) ou niveau estimé (capteur muet, stock sans capteur) ; heure sans niveau = absente."""
+    # capteur de niveau, ou niveau estimé quand le capteur est muet (dernier niveau connu + livraisons - sorties), ou niveau déduit sans capteur
+    return {h.astimezone(UTC): v["level"] for h, v in storage.effective_levels(conn, entity, resource, start, end).items() if v["level"] is not None}
 
 
 # ============================================================================ base de données : réconciliation des épisodes

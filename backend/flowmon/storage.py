@@ -369,7 +369,8 @@ def level_mode(conn, entity: str, resource: str) -> str | None:
 
 
 # ============================================================================ niveau DÉDUIT (stock livré sans capteur)
-def _walk(conn, entity: str, resource: str, start: dt.datetime, end: dt.datetime, lookback: bool = False):
+def _walk(conn, entity: str, resource: str, start: dt.datetime, end: dt.datetime, lookback: bool = False, sensor: bool = False,
+          bases: dict | None = None):
     """Déduit le niveau heure par heure à partir des relevés de jauge. Retourne (niveaux, depuis, contrôles).
 
     * niveaux : {début d'heure: niveau en FIN d'heure, ou None si inconnu} pour les heures de [start, end[ à partir du premier relevé ;
@@ -380,12 +381,25 @@ def _walk(conn, entity: str, resource: str, start: dt.datetime, end: dt.datetime
     livraisons postérieures au relevé sont ajoutées. Une heure sans toutes les mesures des flux du stock (sorties, autres entrées) interrompt la
     déduction (niveau inconnu, jamais 0) jusqu'au relevé suivant. `lookback` : commencer au relevé précédant celui qui gouverne `start`
     (pour contrôler un relevé situé à l'intérieur de la période).
+
+    `sensor` : un stock AVEC capteur de niveau. Les niveaux relevés par le capteur servent aussi de point de départ (le niveau de fin d'heure H
+    vaut à l'instant H + 1 h) : quand le capteur se tait, ou n'a jamais parlé, le niveau se déduit du DERNIER niveau connu, capteur ou relevé de jauge,
+    le plus récent. `bases` (sortie) : {début d'heure: « sensor » ou « gauge »} = l'origine du point de départ.
     """
     start, end = floor_hour(start), floor_hour(end)
     anchors: dict[dt.datetime, dict] = {}
     for g in _q(conn, "SELECT gauge_id, ts, level FROM storage_gauge WHERE entity_code = %s AND resource_code = %s AND ts < %s ORDER BY ts",
                 (entity, resource, end)):
-        anchors[floor_hour(g["ts"])] = g                        # un seul relevé par heure : le dernier
+        anchors[floor_hour(g["ts"])] = {**g, "base": "gauge"}   # un seul relevé par heure : le dernier
+    if sensor:
+        # le dernier niveau du capteur avant la période, puis ceux de la période ; un relevé de jauge plus récent dans la même heure l'emporte
+        for r in _q(conn, """SELECT ts, level FROM storage_reading WHERE entity_code = %(e)s AND resource_code = %(r)s AND ts < %(b)s
+                              AND ts >= COALESCE((SELECT max(ts) FROM storage_reading WHERE entity_code = %(e)s AND resource_code = %(r)s AND ts < %(a)s), %(a)s)
+                              ORDER BY ts""", {"e": entity, "r": resource, "a": start - HOUR, "b": end - HOUR}):
+            at = r["ts"] + HOUR
+            key = floor_hour(at)
+            if key not in anchors or anchors[key]["ts"] < at:
+                anchors[key] = {"gauge_id": None, "ts": at, "level": r["level"], "base": "sensor"}
     ordered = sorted(anchors)
     if not ordered:
         return {}, {}, []
@@ -448,6 +462,8 @@ def _walk(conn, entity: str, resource: str, start: dt.datetime, end: dt.datetime
         if h >= start:
             levels[h] = None if level is None else max(0.0, level)
             since[h] = last["ts"]
+            if bases is not None:
+                bases[h] = last["base"]
         h += HOUR
     return levels, since, checks
 
@@ -457,6 +473,26 @@ def deduced_levels(conn, entity: str, resource: str, start: dt.datetime, end: dt
     Une heure sans relevé de jauge antérieur n'est pas dans le résultat (pas de niveau)."""
     levels, since, _ = _walk(conn, entity, resource, start, end)
     return {h: {"level": lv, "since": since[h]} for h, lv in levels.items()}
+
+
+def effective_levels(conn, entity: str, resource: str, start: dt.datetime, end: dt.datetime) -> dict[dt.datetime, dict]:
+    """Niveau en FIN de chaque heure de [start, end[, quelle qu'en soit l'origine : {heure: {"level", "estimated", "since", "base"}}.
+
+    Règle unique : le niveau est celui du capteur quand il a relevé l'heure ; sinon (capteur muet, jamais reçu, ou stock sans capteur) c'est le DERNIER
+    niveau connu, capteur ou relevé de jauge, plus les livraisons saisies, moins les sorties mesurées : `estimated` vaut alors True, `since` est l'instant de ce
+    niveau et `base` son origine (`sensor` ou `gauge`). Heure sans niveau connu (aucun point de départ, ou sortie non mesurée) : `level` None, jamais 0.
+    Stock rempli par un équipement (ni capteur ni livraison) : rien."""
+    start, end = floor_hour(start), floor_hour(end)
+    mode = level_mode(conn, entity, resource)
+    if mode is None:
+        return {}
+    bases: dict = {}
+    levels, since, _ = _walk(conn, entity, resource, start, end, sensor=mode == "sensor", bases=bases)
+    out = {h: {"level": lv, "estimated": True, "since": since[h], "base": bases[h]} for h, lv in levels.items()}
+    if mode == "sensor":
+        for r in _q(conn, "SELECT ts, level FROM storage_reading WHERE entity_code = %s AND resource_code = %s AND ts >= %s AND ts < %s", (entity, resource, start, end)):
+            out[r["ts"].astimezone(UTC)] = {"level": r["level"], "estimated": False, "since": None, "base": "sensor"}
+    return out
 
 
 def level_at(conn, entity: str, resource: str, hour: dt.datetime) -> float | None:
@@ -597,14 +633,13 @@ def list_deliveries(conn, status: str | None = None, entity: str | None = None, 
 # ============================================================================ relevés de jauge
 def add_gauge(conn, entity: str, resource: str, ts: dt.datetime, level: float, user_id: int | None = None, *,
               origin: str = "manual", now: dt.datetime | None = None) -> dict:
-    """Enregistre un relevé de jauge (niveau lu à la main) d'un stock livré SANS capteur de niveau : il recale le niveau déduit.
+    """Enregistre un relevé de jauge (niveau lu à la main) d'un stock livré : il recale le niveau déduit. Sur un stock AVEC capteur il sert quand le
+    capteur est muet ou n'a jamais parlé (les heures relevées par le capteur gardent le niveau du capteur).
 
-    Refus : `not_a_delivered_stock`, `has_level_sensor` (le capteur relève le niveau), `invalid_level`, `level_above_capacity`, `future_instant`, `gauge_exists`.
+    Refus : `not_a_delivered_stock`, `invalid_level`, `level_above_capacity`, `future_instant`, `gauge_exists`.
     """
     mode = level_mode(conn, entity, resource)
-    if mode == "sensor":
-        raise StorageError("has_level_sensor")
-    if mode is None:
+    if mode is None or refill_flow_id(conn, entity, resource) is None:
         raise StorageError("not_a_delivered_stock")
     if not isinstance(level, (int, float)) or isinstance(level, bool) or not math.isfinite(level) or level < 0 or level > MAX_QUANTITY:
         raise StorageError("invalid_level")
@@ -649,4 +684,17 @@ def stock_state(conn, entity: str, resource: str) -> dict:
                                   UNION ALL SELECT ts, quantity, 'refill' FROM storage_refill WHERE entity_code = %s AND resource_code = %s AND status <> 'dismissed'
                                   ORDER BY ts DESC LIMIT 1""", (entity, resource, entity, resource))
     return {"mode": mode, "capacity": capacity_of(conn, entity, resource), "sensor": sensor, "last_gauge": last_gauge,
-            "last_delivery": last_delivery, "delivered": refill_flow_id(conn, entity, resource) is not None}
+            "last_delivery": last_delivery, "delivered": refill_flow_id(conn, entity, resource) is not None,
+            "sensor_state": sensor_level_state(conn, entity, resource) if mode == "sensor" else None}
+
+
+SENSOR_SILENT_AFTER = dt.timedelta(hours=3)               # niveau muet : aucun relevé depuis 3 h (même délai que l'état des capteurs de niveau)
+
+
+def sensor_level_state(conn, entity: str, resource: str, now: dt.datetime | None = None) -> str:
+    """État du capteur de niveau d'un stock : `never` (aucun relevé reçu), `silent` (dernier niveau relevé depuis plus de 3 h), sinon `ok`."""
+    row = _one(conn, "SELECT max(ts) AS ts, count(*) AS n FROM storage_reading WHERE entity_code = %s AND resource_code = %s", (entity, resource))
+    if not row["n"] or row["ts"] is None:
+        return "never"
+    return "silent" if (now or dt.datetime.now(UTC)) - (row["ts"] + HOUR) > SENSOR_SILENT_AFTER else "ok"
+

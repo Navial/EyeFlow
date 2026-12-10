@@ -211,7 +211,7 @@ def test_graph_gain_of_solar_is_avoided_purchase_plus_injection_revenue(client):
     grid = edges["reseau_elec>tableau_elec:elec"]
     assert inj["cost"] < 0 and inj["gain"] == pytest.approx(-inj["cost"])                 # revenu de l'injection
     assert auto["gain"] == pytest.approx(auto["quantity"] * grid["unit_price"]) and auto["gain"] > 0  # achat évité
-    assert grid["gain"] == pytest.approx(0, abs=1e-9)                                      # le réseau ne « gagne » rien
+    assert grid["gain"] is None                                                            # un fournisseur (le réseau) achète : pas de plus-value
     assert all(e["gain"] is None for e in sunny["edges"] if e["resource"] != "elec" or e["from_entity"] == "tableau_elec")
 
 
@@ -1050,10 +1050,12 @@ def test_the_declared_level_sensors_are_listed_with_their_stock(client):
     assert rows["niv_citerne_mazout"]["level_resource"] == "mazout" and rows["niv_citerne_mazout"]["last_ts"] is not None
 
 
-def test_a_stock_with_a_sensor_has_no_gauge_but_a_stock_without_one_does(client):
+def test_a_gauge_reading_is_allowed_on_any_delivered_stock_but_not_on_an_internal_one(client):
     body = {"t": "2026-10-20T08:00", "level": 400}
-    r = _post(client, "/storage/citerne_mazout/gauges", body)
-    assert r.status_code == 409 and r.json()["code"] == "has_level_sensor"
+    r = _post(client, "/storage/citerne_mazout/gauges", body)                       # stock avec capteur : le relevé sert si le capteur est muet
+    assert r.status_code == 201, r.text
+    with psycopg.connect(URL, autocommit=True) as conn:
+        conn.execute("DELETE FROM storage_gauge WHERE gauge_id = %s", (r.json()["id"],))
     assert _post(client, "/storage/silo_pse/gauges", body).status_code == 422                     # stock interne : pas une livraison
     try:
         r = _post(client, f"/storage/{SALT}/gauges", body)

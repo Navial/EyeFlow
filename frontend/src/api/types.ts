@@ -91,6 +91,8 @@ export interface StorageLevel {
   estimated?: boolean
   source?: 'sensor' | 'deduced' | 'computed'
   since?: string | null
+  /** D'où part le niveau estimé : dernier niveau du capteur ou relevé de jauge. */
+  base?: 'sensor' | 'gauge' | null
 }
 
 export interface GraphNode {
@@ -351,6 +353,8 @@ export interface ConsistencyResponse {
 export type StockMode = 'sensor' | 'deduced' | null
 
 /** Un stock de l'usine (liste des formulaires de saisie) : GET /storage/stocks. */
+export type SensorLevelState = 'never' | 'silent' | 'ok'
+
 export interface StockInfo {
   entity: string
   entity_name: string
@@ -362,6 +366,8 @@ export interface StockInfo {
   /** Une livraison peut y être saisie (entrée depuis l'extérieur de l'usine). */
   delivered: boolean
   sensor: { code: string; model: string | null } | null
+  /** État du capteur de niveau (stock à capteur) : jamais reçu, muet depuis plus de 3 h, ou en service. */
+  sensor_state: SensorLevelState | null
 }
 
 /** GET /storage/{code}/state : comment le niveau est connu, dernier relevé de jauge, dernière livraison. */
@@ -375,6 +381,7 @@ export interface StockState {
   sensor: { code: string; model: string | null; protocol: string; status: string } | null
   last_gauge: { t: string; level: number } | null
   last_delivery: { t: string; quantity: number; kind: RefillKind } | null
+  sensor_state: SensorLevelState | null
 }
 
 /** Un relevé de jauge saisi (ou simulé). */

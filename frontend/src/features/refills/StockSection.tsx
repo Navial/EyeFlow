@@ -36,34 +36,43 @@ export function StockSection({ entity, storage, unit, timezone, currency }: {
   // Stock rempli par un équipement et sans niveau calculé : rien à dire (comme avant).
   if (source === 'computed' && storage.level === null) return null
 
+  // Niveau estimé (« ≈ ») : d'où il part (dernier niveau du capteur ou relevé de jauge) et, capteur muet, ce qu'il faut faire.
+  const sensorState = info?.sensor_state ?? state?.sensor_state ?? null
+  const silent = source === 'sensor' && sensorState === 'silent'
+  const sinceWhen = storage.since ? fmtInstant(storage.since, timezone) : null
+  const sinceKey = storage.base === 'sensor' ? 'panel.storage.sinceSensor' : 'panel.storage.since'
   let level: React.ReactNode = null
   let note: React.ReactNode = null
   if (storage.level !== null) {
     level = <div className="big-number">{storage.estimated ? '≈ ' : ''}{fmtQty(storage.level, unit)}</div>
     const capacity = { capacity: fmtNumber(storage.capacity ?? 0), unit: u }
-    if (source === 'sensor') {
+    if (source === 'sensor' && !storage.estimated) {
       note = (
         <p className="muted">
           {t('panel.storage.capacityMeasured', capacity)}
           {state?.sensor?.model ? ` ${t('panel.storage.sensorModel', { model: state.sensor.model })}` : ''}
         </p>
       )
-    } else if (source === 'deduced') {
+    } else if (source === 'sensor' || source === 'deduced') {
       note = (
         <>
-          <p className="muted">{t('panel.storage.capacityDeduced', capacity)}</p>
-          {storage.since && <p className="muted">{t('panel.storage.since', { when: fmtInstant(storage.since, timezone) })}</p>}
+          <p className="muted">{t(source === 'sensor' ? 'panel.storage.capacityEstimatedSensor' : 'panel.storage.capacityDeduced', capacity)}</p>
+          {sinceWhen && <p className="muted">{t(sinceKey, { when: sinceWhen })}</p>}
+          {silent && <p className="muted">{t('panel.storage.sensorSilent')}</p>}
         </>
       )
     } else {
       note = <p className="muted">{t('panel.storage.capacity', capacity)}</p>
     }
-  } else if (source === 'sensor') {
-    note = <p className="muted">{t('panel.storage.noReading')}</p>
-  } else if (source === 'deduced') {
-    // Aucun relevé de jauge (état vide), ou déduction interrompue par des mesures manquantes.
-    note = <p className="muted">{t(storage.since ? 'panel.storage.interrupted' : 'panel.storage.noGauge')}</p>
+  } else if (source === 'sensor' || source === 'deduced') {
+    // Pas de niveau : déduction interrompue par des mesures manquantes, capteur jamais reçu, ou aucun point de départ.
+    const key = storage.since ? 'panel.storage.interrupted'
+      : source === 'sensor' ? (sensorState === 'never' ? 'panel.storage.sensorNever' : 'panel.storage.noReading')
+      : 'panel.storage.noGauge'
+    note = <p className="muted">{t(key)}</p>
   }
+  // Un relevé de jauge se saisit sur un stock déduit, ou sur un stock à capteur quand le capteur est muet ou n'a jamais transmis.
+  const canGauge = info?.mode === 'deduced' || (info?.mode === 'sensor' && info.sensor_state !== 'ok')
 
   return (
     <>
@@ -71,7 +80,7 @@ export function StockSection({ entity, storage, unit, timezone, currency }: {
         <h3>{t('panel.storage.title')}</h3>
         {level}
         {note}
-        {source === 'deduced' && state?.last_delivery && (
+        {(source === 'deduced' || storage.estimated) && state?.last_delivery && (
           <p className="muted">{t('panel.storage.lastDelivery', { quantity: fmtQty(state.last_delivery.quantity, unit), when: fmtInstant(state.last_delivery.t, timezone) })}</p>
         )}
         {editable && toPrice > 0 && (
@@ -82,15 +91,14 @@ export function StockSection({ entity, storage, unit, timezone, currency }: {
             {info.delivered && (
               <button type="button" className="btn btn-sm" onClick={() => setDialog('delivery')}><Icon icon={Plus} size={14} />{t('stock.delivery.button')}</button>
             )}
-            {info.mode === 'deduced' && (
+            {canGauge && (
               <button type="button" className={`btn btn-sm${storage.level === null ? ' btn-solid' : ''}`} onClick={() => setDialog('gauge')}>
                 <Icon icon={Plus} size={14} />{t('stock.gauge.button')}
               </button>
             )}
           </div>
         )}
-        {editable && info?.mode === 'sensor' && <p className="muted">{t('panel.storage.sensorNoGauge')}</p>}
-        {source === 'deduced' && canSeeCosts(auth) && <GaugeList entity={entity} resource={storage.resource} unit={unit} timezone={timezone} editable={editable} />}
+        {(source === 'deduced' || source === 'sensor') && canSeeCosts(auth) && <GaugeList entity={entity} resource={storage.resource} unit={unit} timezone={timezone} editable={editable} />}
       </section>
       {(source === 'sensor' || source === 'deduced') && (
         <ConsistencySection entity={entity} resource={storage.resource} unit={unit} deduced={source === 'deduced'} timezone={timezone} />
