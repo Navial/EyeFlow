@@ -54,6 +54,20 @@ export function originState(f: Pick<FlowOverview, 'mode' | 'sources_count' | 're
   return f.reference_kind ? 'value' : 'waiting'
 }
 
+/** Phrase sur le capteur qui ne parle pas : « Capteur jamais reçu », « Capteur muet depuis 3 h », « Capteur muet » (durée inconnue) ; null = rien à dire. */
+export function sensorIssueText(issue: FlowOverview['sensor_issue']): string | null {
+  if (!issue) return null
+  if (issue.state === 'never') return translate('flows.origin.sensor.never')
+  return issue.hours ? translate('flows.origin.sensor.silentFor', { d: hoursLabel(issue.hours) }) : translate('flows.origin.sensor.silent')
+}
+
+/** « 5 h », « 2 j 4 h », « 3 j » (mêmes textes que la durée des alertes). */
+function hoursLabel(hours: number): string {
+  if (hours < 24) return translate('alerts.dur.h', { h: hours })
+  const d = Math.floor(hours / 24), h = hours % 24
+  return h === 0 ? translate('alerts.dur.d', { d }) : translate('alerts.dur.dh', { d, h })
+}
+
 /** Rang de tri de l'origine : capteur, relevé manuel, estimation, calculée, en attente, aucune source. */
 export function originRank(f: Pick<FlowOverview, 'mode' | 'sources_count' | 'reference_kind' | 'has_data'>): number {
   switch (originState(f)) {

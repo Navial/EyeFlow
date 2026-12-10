@@ -503,10 +503,21 @@ const STATE_HINT: Record<SourceState, TKey> = {
  * Explication de l'état d'une source. « Silencieux » ou « Jamais reçu » ne disent « une autre source a pris le relais » que si c'est vrai (`relayed`) :
  * sans relais (ou ancienne API sans le champ), le texte dit qu'aucune autre source ne la remplace.
  */
-export function stateHintKey(s: Pick<FlowSource, 'state' | 'relayed'>): TKey {
+export function stateHintKey(s: Pick<FlowSource, 'state' | 'relayed' | 'kind' | 'method'>): TKey {
+  // « Jamais reçu » ne vaut que pour un capteur : une estimation ou des relevés manuels sans valeur disent pourquoi (le flux dont elle dépend n'a pas de valeur, aucun relevé saisi).
+  if (s.state === 'never' && s.kind === 'estimate') return s.method === 'flow_ratio' || s.method === 'nominal_power' ? 'sources.state.never.estimateDep.hint' : 'sources.state.never.estimate.hint'
+  if (s.state === 'never' && s.kind === 'manual') return 'sources.state.never.manual.hint'
   if (s.state === 'silent' && !s.relayed) return 'sources.state.silent.noRelay.hint'
   if (s.state === 'never' && !s.relayed) return 'sources.state.never.noRelay.hint'
   return STATE_HINT[s.state]
+}
+
+/** Libellé de l'état : « Jamais reçu » pour un capteur, « Aucune valeur » pour une estimation ou des relevés manuels qui n'en ont encore fourni aucune. */
+export const stateLabelKey = (s: Pick<FlowSource, 'state' | 'kind'>): TKey =>
+  s.state === 'never' && s.kind !== 'sensor' ? 'sources.state.never.value' : STATE_LABEL[s.state]
+const STATE_LABEL: Record<SourceState, TKey> = {
+  ok: 'sources.state.ok', silent: 'sources.state.silent', never: 'sources.state.never', planned: 'sources.state.planned', faulty: 'sources.state.faulty',
+  retired: 'sources.state.retired',
 }
 
 /** Part (0..1) des heures de référence de la période qui reviennent à cette source ; null si la période n'a aucune référence. */

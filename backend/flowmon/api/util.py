@@ -80,6 +80,16 @@ def local_iso(ts: dt.datetime | None, tz: ZoneInfo) -> str | None:
     return None if ts is None else ts.astimezone(tz).isoformat()
 
 
+def source_state(status: str, stale_after_hours: int, last: dt.datetime | None, ref_end: dt.datetime, in_open_fallback: bool) -> str:
+    """État d'une source de valeur : `status` hors service (planned, faulty...) tel quel ; en service : `never` (aucune valeur fournie), `silent` (dernière valeur trop
+    ancienne ou bascule en cours), sinon `ok`. Une seule règle pour la fiche du flux et pour la liste des flux."""
+    if status != "active":
+        return status
+    if last is None:
+        return "never"
+    return "silent" if last < ref_end - dt.timedelta(hours=stale_after_hours) or in_open_fallback else "ok"
+
+
 def data_end(conn) -> dt.datetime | None:
     """Fin (exclue) des données : heure suivant la dernière mesure."""
     row = conn.execute("SELECT max(ts) AS last FROM measurement").fetchone()

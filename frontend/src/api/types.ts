@@ -749,6 +749,11 @@ export interface FlowOverview {
   /** Type de la source de référence de la dernière heure ; null = flux sans source (ou sans valeur). */
   reference_kind: SourceKind | null
   reference_source: string | null
+  /** Nom de la source de référence (traductions dans `reference_names`) ; null = flux sans source ou sans valeur. */
+  reference_name?: string | null
+  reference_names?: NameMap | null
+  /** Premier capteur en service qui ne parle pas : jamais reçu, ou muet depuis `hours` heures (null = durée inconnue). null / absent = rien à signaler. */
+  sensor_issue?: { state: 'never' | 'silent'; hours: number | null } | null
   /** La valeur de référence vient d'un capteur au protocole « simulated » (démo) : badge « Simulé » (absent d'une ancienne API = faux). */
   simulated?: boolean
   /** Part (0..1) de la quantité des 7 derniers jours de qualité estimée ; absent de données = 0. */

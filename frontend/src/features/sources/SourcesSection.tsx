@@ -21,16 +21,12 @@ import { SourceStarter } from './SourceStarter'
 import { SourcesChart } from './SourcesChart'
 import {
   PERIOD_DAYS, STATE_TONE, buildComparison, canEditDays, defaultPeriod, fmtGap, fmtGapAbs, hasComparison, isDayEntry, isLastActive, movableCodes, moveCode, openDrifts, openFallbacks,
-  referenceShare, shareParts, sortSources, sourceLabel, stateHintKey,
+  referenceShare, shareParts, sortSources, sourceLabel, stateHintKey, stateLabelKey,
 } from './model'
 import './sources.css'
 
 const KIND_ICON: Record<SourceKind, LucideIcon> = { sensor: Gauge, estimate: Calculator, manual: PenLine }
 const STATE_ICON: Record<SourceState, LucideIcon> = { ok: CircleCheck, silent: TriangleAlert, never: CircleDashed, planned: Clock, faulty: CircleX, retired: Archive }
-const STATE_KEY: Record<SourceState, TKey> = {
-  ok: 'sources.state.ok', silent: 'sources.state.silent', never: 'sources.state.never', planned: 'sources.state.planned', faulty: 'sources.state.faulty',
-  retired: 'sources.state.retired',
-}
 const SHARE_KEY: Record<SourceKind, TKey> = { sensor: 'sources.shares.sensor', estimate: 'sources.shares.estimate', manual: 'sources.shares.manual' }
 const ALERT_KIND_KEY: Record<SourceKind, TKey> = { sensor: 'sources.alert.kind.sensor', estimate: 'sources.alert.kind.estimate', manual: 'sources.alert.kind.manual' }
 
@@ -240,7 +236,7 @@ function SourceItem({ source: s, unit, timezone, editable, isRef, share, busy, c
       {sub && <div className="src-sub muted">{sub}</div>}
       {s.kind === 'sensor' && s.sensor && !retired && <SensorSettings sensor={s.sensor} />}
       <div className="src-badges">
-        <span className={`src-state is-${STATE_TONE[s.state]}`} title={t(stateHintKey(s))}><Icon icon={STATE_ICON[s.state]} size={13} />{t(STATE_KEY[s.state])}</span>
+        <span className={`src-state is-${STATE_TONE[s.state]}`} title={t(stateHintKey(s))}><Icon icon={STATE_ICON[s.state]} size={13} />{t(stateLabelKey(s))}</span>
         {isRef && <span className="src-refbadge"><Icon icon={Star} size={13} />{t('sources.reference')}</span>}
         {!retired && <span className="src-prio">{t('sources.priorityN', { n: s.priority })}</span>}
       </div>

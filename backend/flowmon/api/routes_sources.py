@@ -42,7 +42,7 @@ from ..live import utc_now
 from .auth_deps import ApiError, require_permission
 from .i18n import Names, get_names
 from .queries import share_of
-from .util import (HOUR, Period, bucket_label, bucket_sql, data_end, get_conn, get_site, local_iso, parse_time, period_params)
+from .util import (HOUR, Period, bucket_label, bucket_sql, data_end, get_conn, get_site, local_iso, parse_time, period_params, source_state)
 
 router = APIRouter(tags=["Sources de valeur d'un flux"])
 edit_router = APIRouter(tags=["Sources de valeur d'un flux (édition)"], dependencies=[Depends(require_permission("config.edit"))])
@@ -170,13 +170,7 @@ def _flow_sources(conn, flow: dict, period: Period, tz, names: Names) -> dict:
     out = []
     for r in rows:
         v, g, sid = values.get(r["source_id"]), gaps.get(r["source_id"]), r["source_id"]
-        state = r["status"] if r["status"] != "active" else "ok"
-        if r["status"] == "active":
-            recent = last.get(sid) is not None and last[sid] >= ref_end - dt.timedelta(hours=r["stale_after_hours"])
-            if last.get(sid) is None:
-                state = "never"                                    # en service mais n'a encore jamais fourni de valeur (comme `never` de /sensors)
-            elif not recent or sid in open_events:
-                state = "silent"
+        state = source_state(r["status"], r["stale_after_hours"], last.get(sid), ref_end, sid in open_events)
         out.append({
             "code": r["code"], "kind": r["kind"], "name": r["name"], "names": r["name_i18n"], "method": r["method"], "params": r["params"] or {},
             "priority": r["priority"], "status": r["status"], "state": state,

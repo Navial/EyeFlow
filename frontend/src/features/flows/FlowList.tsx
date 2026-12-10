@@ -143,7 +143,7 @@ function FlowRow({ flow: f, resource }: { flow: FlowOverview; resource: Resource
       <td><ResourceLabel resource={resource} code={f.resource} /></td>
       <td><a className="fx-open" href={href}>{pathLabel(f)}</a></td>
       <td className="fx-usage">{usageSummary(f)}</td>
-      <td><OriginBadge flow={f} /></td>
+      <td><OriginBadge flow={f} detail /></td>
       <td><AlertPills flow={f} /></td>
     </tr>
   )

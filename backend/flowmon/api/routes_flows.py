@@ -25,7 +25,7 @@ from .auth_deps import ApiError, require_permission
 from .i18n import Names, get_names
 from .queries import share_of
 from .routes_edit import FLOW_FIELDS, _apply
-from .util import HOUR, data_end, get_conn
+from .util import HOUR, data_end, get_conn, source_state
 
 router = APIRouter(tags=["Flux"])
 edit_router = APIRouter(tags=["Flux (édition)"], dependencies=[Depends(require_permission("config.edit"))])
@@ -34,6 +34,29 @@ RECENT_DAYS = 7                      # fenêtre de `estimated_share` et de la so
 
 
 # --------------------------------------------------------------------------- lecture
+def _sensor_issues(conn, end: dt.datetime | None) -> dict[int, dict]:
+    """Par flux, son premier capteur EN SERVICE (par priorité) qui ne parle pas : `{state: 'never' | 'silent', hours}` ; `hours` = heures sans valeur depuis la fin de sa
+    dernière valeur (null si jamais reçu, ou si la bascule date de moins d'une heure). Même règle d'état que la fiche du flux (`source_state`). Deux requêtes pour tous les flux."""
+    if end is None:
+        return {}
+    sources = conn.execute(
+        """SELECT source_id, flow_id, stale_after_hours, status FROM flow_source WHERE kind = 'sensor' AND status = 'active' ORDER BY flow_id, priority, source_id""").fetchall()
+    last = {r["source_id"]: r["last"] for r in conn.execute(
+        "SELECT source_id, max(ts) AS last FROM flow_source_value WHERE ts < %s GROUP BY source_id", (end,)).fetchall()}
+    relayed = {r["source_id"] for r in conn.execute(
+        "SELECT source_id FROM flow_source_event WHERE kind = 'fallback' AND started_at < %s AND ended_at IS NULL", (end,)).fetchall()}
+    out: dict[int, dict] = {}
+    for r in sources:
+        if r["flow_id"] in out:
+            continue
+        sid = r["source_id"]
+        state = source_state(r["status"], r["stale_after_hours"], last.get(sid), end, sid in relayed)
+        if state in ("never", "silent"):
+            hours = None if last.get(sid) is None else max(0, round((end - (last[sid] + HOUR)).total_seconds() / 3600))
+            out[r["flow_id"]] = {"state": state, "hours": hours or None}
+    return out
+
+
 @router.get("/flows/overview", summary="Tous les flux actifs : trajet, usage, sources, valeur actuelle, alertes en cours")
 def flows_overview(conn=Depends(get_conn), names: Names = Depends(get_names)):
     end = data_end(conn)
@@ -52,13 +75,14 @@ def flows_overview(conn=Depends(get_conn), names: Names = Depends(get_names)):
     shares: dict = {}
     if end is not None:
         reference = {r["flow_id"]: r for r in conn.execute(      # source de la dernière valeur de chaque flux (dans la fenêtre)
-            """SELECT DISTINCT ON (m.flow_id) m.flow_id, s.code, s.kind, (m.source_id IS NOT NULL AND m.origin = 'simulated') AS simulated
+            """SELECT DISTINCT ON (m.flow_id) m.flow_id, s.code, s.kind, s.name, s.name_i18n, (m.source_id IS NOT NULL AND m.origin = 'simulated') AS simulated
                FROM measurement m LEFT JOIN flow_source s ON s.source_id = m.source_id
                WHERE m.ts >= %s AND m.ts < %s ORDER BY m.flow_id, m.ts DESC""", (start, end)).fetchall()}
         shares = {r["flow_id"]: share_of(r["est"], r["q"], r["est_n"], r["n"]) for r in conn.execute(
             """SELECT flow_id, sum(quantity) AS q, sum(quantity) FILTER (WHERE quality = 1) AS est,
                       count(*) AS n, count(*) FILTER (WHERE quality = 1) AS est_n
                FROM measurement WHERE ts >= %s AND ts < %s GROUP BY flow_id""", (start, end)).fetchall()}
+    sensor_issues = _sensor_issues(conn, end)
     open_events: dict = {}
     for r in conn.execute("SELECT flow_id, kind, count(*) AS n FROM flow_source_event WHERE ended_at IS NULL GROUP BY flow_id, kind").fetchall():
         open_events.setdefault(r["flow_id"], {})[r["kind"]] = r["n"]
@@ -79,6 +103,8 @@ def flows_overview(conn=Depends(get_conn), names: Names = Depends(get_names)):
             "unit": f["unit"],
             "sources_count": c["n"] if c else 0, "active_sources_count": c["active_n"] if c else 0,
             "reference_kind": ref["kind"] if ref else None, "reference_source": ref["code"] if ref else None,
+            "reference_name": ref["name"] if ref else None, "reference_names": (ref["name_i18n"] or None) if ref else None,
+            "sensor_issue": sensor_issues.get(fid),          # capteur en service (le premier par priorité) qui ne parle pas : {state: never | silent, hours}
             "simulated": bool(ref and ref["simulated"]),     # la référence vient d'un capteur au protocole « simulated » (démo) : badge « Simulé » (NOTES_L.md §A)
             "estimated_share": shares.get(fid, 0.0),
             "open_events": {"fallback": open_events.get(fid, {}).get("fallback", 0), "drift": open_events.get(fid, {}).get("drift", 0)},

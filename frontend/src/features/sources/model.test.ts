@@ -5,7 +5,7 @@ import {
   DEFAULT_DRIFT_TOLERANCE, buildComparison, buildInput, cellWeights, defaultPeriod, effectiveTolerance, fmtGapAbs, openDrifts, parseTolerance, emptyCells, emptyForm, flowChoices, fmtGap, formFromSource, fromLocalInput, hardwareStatusChoices,
   hasComparison, isAffectedKey, isLastActive, movableCodes, moveCode, newScheduleRow, newSourceCode, nextPriority, numberText, openFallbacks, parseIntegerIn,
   parseNonNegative, parseNumber, parseWeights, problemFor, readingBody, readingDrops, readingProblems, referenceShare, resetReadingIds,
-  shareParts, sortReadings, sortSources, statusFromHardware, toggleDay, toLocalInput, validateForm, weightsToCells, type FormContext, type SourceForm,
+  shareParts, stateHintKey, stateLabelKey, sortReadings, sortSources, statusFromHardware, toggleDay, toLocalInput, validateForm, weightsToCells, type FormContext, type SourceForm,
   canEditDays, dayBody, dayProblems, isDayEntry, siblingNames, sortDays,
 } from './model'
 
@@ -777,5 +777,23 @@ describe('valeur estimée du jour', () => {
     expect(dayBody({ day: '2026-11-10', quantity: '0' })).toEqual({ quantity: 0 })
     expect(dayBody({ day: '', quantity: '5' })).toBeNull()
     expect(dayBody({ day: '2026-11-10', quantity: 'abc' })).toBeNull()
+  })
+})
+
+describe('« Jamais reçu » ne vaut que pour un capteur', () => {
+  const src = (kind: FlowSource['kind'], method: FlowSource['method'] = null, relayed = true) => ({ state: 'never' as const, kind, method, relayed })
+  it('une estimation ou des relevés manuels sans valeur disent « Aucune valeur » et pourquoi', () => {
+    expect(stateLabelKey(src('sensor'))).toBe('sources.state.never')
+    expect(stateLabelKey(src('estimate', 'flow_ratio'))).toBe('sources.state.never.value')
+    expect(stateLabelKey(src('manual'))).toBe('sources.state.never.value')
+    expect(stateHintKey(src('estimate', 'flow_ratio'))).toBe('sources.state.never.estimateDep.hint')
+    expect(stateHintKey(src('estimate', 'nominal_power'))).toBe('sources.state.never.estimateDep.hint')
+    expect(stateHintKey(src('estimate', 'fixed_rate'))).toBe('sources.state.never.estimate.hint')
+    expect(stateHintKey(src('manual'))).toBe('sources.state.never.manual.hint')
+  })
+  it('le capteur garde ses textes (relais ou non) et les autres états ne changent pas', () => {
+    expect(stateHintKey(src('sensor'))).toBe('sources.state.never.hint')
+    expect(stateHintKey(src('sensor', null, false))).toBe('sources.state.never.noRelay.hint')
+    expect(stateLabelKey({ state: 'silent', kind: 'estimate' })).toBe('sources.state.silent')
   })
 })

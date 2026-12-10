@@ -4,7 +4,7 @@ import { setCurrentLang } from '../../i18n/core'
 import {
   NO_FILTERS, DEFAULT_SORT, alertCount, buildCreateBody, buildPatch, canCompare, comparisonSource, controlRows, descriptionText, draftFrom, filterFlows, findExisting,
   flowCode, flowCounts, flowEvents, fold, hasFilters, isAlerting, isDirty, isWithoutSource, newFlowProblems, nextSort, originRank, originState, parseStep,
-  pathLabel, sortFlows, toleranceValue, trajetProblems, usageSummary, hasLowPct, isLowPct, lowPctProblems, parseLowPct, type NewFlowDraft,
+  pathLabel, sensorIssueText, sortFlows, toleranceValue, trajetProblems, usageSummary, hasLowPct, isLowPct, lowPctProblems, parseLowPct, type NewFlowDraft,
 } from './model'
 
 afterEach(() => setCurrentLang('en'))
@@ -401,5 +401,19 @@ describe('événements d’un flux', () => {
     const old: SourceEvent = { id: 1, flow_code: 'a>b:elec', flow_name: null, source_code: 'est', source_name: null, kind: 'fallback', started_at: '2026-11-01T00:00:00+01:00', ended_at: null, hours: 3, fallback_to: 'cpt' }
     const [e] = flowEvents([old], sources)
     expect(e).toMatchObject({ gapPct: null, tolerancePct: null, otherName: 'Compteur' })
+  })
+})
+
+describe('sensorIssueText : la phrase sur le capteur qui ne parle pas', () => {
+  it('jamais reçu, muet depuis N heures (puis jours), muet sans durée connue', () => {
+    setCurrentLang('fr')
+    expect(sensorIssueText({ state: 'never', hours: null })).toBe('Capteur jamais reçu')
+    expect(sensorIssueText({ state: 'silent', hours: 3 })).toBe('Capteur muet depuis 3 h')
+    expect(sensorIssueText({ state: 'silent', hours: 52 })).toBe('Capteur muet depuis 2 j 4 h')
+    expect(sensorIssueText({ state: 'silent', hours: null })).toBe('Capteur muet')
+  })
+  it('rien à dire sans problème (ou avec une ancienne API sans le champ)', () => {
+    expect(sensorIssueText(null)).toBeNull()
+    expect(sensorIssueText(undefined)).toBeNull()
   })
 })

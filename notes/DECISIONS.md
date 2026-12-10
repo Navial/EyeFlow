@@ -115,6 +115,11 @@ Consommations : qui consomme, quand, combien (le coût par équipement y est, bo
 - Onglet Règles : une ligne par règle (nom, gravité ou « Désactivée », réglage principal), dépliée pour modifier ; « Modifications non enregistrées » reste visible si la ligne est repliée.
 - « Mes notifications » reste en bas de l'onglet Règles jusqu'à l'étape 6 (Administration > Notifications), pour ne laisser personne sans réglage entre-temps.
 
+## Page Flux (10/12/2026)
+
+- Colonne « Origine de la valeur » : sous la pastille, le nom de la source qui donne la valeur, et si un capteur en service ne parle pas, « Capteur jamais reçu » ou « Capteur muet depuis {durée} » (même règle d'état que la fiche du flux). Rien n'est écrit pour un flux sans capteur.
+- « Jamais reçu » ne vaut que pour un capteur : une estimation ou des relevés manuels qui n'ont encore rien fourni affichent « Aucune valeur », avec la raison au survol (le flux dont l'estimation dépend n'a pas de valeur ; aucun relevé saisi).
+
 ## Règles permanentes
 
 - Les secrets (clé DeepL, SMTP, jetons) sont uniquement dans `.env` ou l'environnement, jamais dans le dépôt, la doc ni les exemples.
