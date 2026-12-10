@@ -12,8 +12,8 @@ export const it: Dict = {
   'app.dataUntilHint': "Ultima ora di misura nel database",
   'app.loading.title': 'Caricamento…',
   'app.loading.text': "Connessione all'API.",
-  'app.error.title': "L'API non risponde",
-  'app.error.hint': "Avviala con {command} (nella cartella del progetto, con l'ambiente Python attivo), poi ricarica la pagina.",
+  'app.error.title': "Il server non risponde",
+  'app.error.hint': "Riprova tra un istante. Se il problema persiste, avvisa chi amministra flowmon.",
   'app.noData.banner': "Nessuna misura ricevuta per ora. Descrivi lo stabilimento (apparecchiature, flussi), poi assegna a ogni flusso la sua sorgente: un sensore che invia le sue letture (vedi la documentazione), una stima o una lettura manuale.",
 
   // --- navigazione, tema, lingua
@@ -291,7 +291,7 @@ export const it: Dict = {
   'time.dayUntil': 'Giornata in corso: {day}, da mezzanotte alle {hour}',
 
   // --- errori dell'API (il dettaglio del server resta mostrato in piccolo)
-  'error.network': "Impossibile raggiungere l'API. Il server è avviato (flowmon serve)?",
+  'error.network': "Impossibile raggiungere il server. Controlla la connessione, poi riprova.",
   'error.unauthorized': 'Devi accedere per vedere questo.',
   'error.forbidden': 'Non hai il permesso di farlo.',
   'error.notFound': 'Non trovato.',
@@ -467,8 +467,8 @@ export const it: Dict = {
   'edit.close': "Chiudi",
   'edit.dismiss': "Chiudi il messaggio",
   'edit.loading': "Lettura del file dello stabilimento…",
-  'edit.disabled': "Modifica disattivata: l'API non sa quale file dello stabilimento modificare.",
-  'edit.disabledHint': "Riavviala con:",
+  'edit.disabled': "Modifica disattivata: il server non sa quale file dello stabilimento modificare.",
+  'edit.disabledHint': "Deve essere avviato con l'opzione --config (vedi la pagina di documentazione tecnica).",
   'edit.missing': "«{code}» non è più nel file dello stabilimento (già rimosso?).",
   'edit.name': "Nome",
   'edit.nameSingleHint': "Un solo nome, uguale in tutte le lingue. Deve essere diverso da quello degli altri elementi dello stesso tipo.",

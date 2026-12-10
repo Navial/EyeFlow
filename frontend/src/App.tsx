@@ -24,7 +24,7 @@ import { EditProvider } from './features/edit/EditContext'
 import { usePendingCount } from './features/admin/hooks'
 import { FactoryView } from './features/factory/FactoryView'
 import { FlowsView } from './features/flows/FlowsView'
-import { LanguageSwitch, RichText, useT } from './i18n'
+import { LanguageSwitch, useT } from './i18n'
 import { CostsView } from './features/costs/CostsView'
 import { DocsView } from './features/docs/DocsView'
 import { PricesView } from './features/prices/PricesView'
@@ -133,7 +133,8 @@ function Workspace() {
         <header className="topbar"><Brand name={t('app.title')} /><AccountTools /></header>
         <Message title={t('app.error.title')}>
           <ErrorText error={err} /> <br />
-          <RichText k="app.error.hint" values={{ command: <code>flowmon serve</code> }} />
+          {t('app.error.hint')}
+          <div><button type="button" className="btn" onClick={() => { void siteQ.refetch(); void treeQ.refetch() }}>{t('auth.retry')}</button></div>
         </Message>
       </div>
     )

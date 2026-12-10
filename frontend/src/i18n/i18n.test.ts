@@ -219,9 +219,9 @@ describe('composants', () => {
   })
   it('RichText : les éléments remplacent les marqueurs', () => {
     setCurrentLang('en')
-    const html = renderToStaticMarkup(createElement(RichText, { k: 'app.error.hint', values: { command: createElement('code', null, 'flowmon serve') } }))
-    expect(html).toContain('<code>flowmon serve</code>')
-    expect(html).not.toContain('{command}')
+    const html = renderToStaticMarkup(createElement(RichText, { k: 'alerts.rules.notifPointer', values: { link: createElement('code', null, 'Notifications') } }))
+    expect(html).toContain('<code>Notifications</code>')
+    expect(html).not.toContain('{link}')
   })
 })
 

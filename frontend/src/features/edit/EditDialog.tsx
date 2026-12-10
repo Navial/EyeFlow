@@ -60,7 +60,7 @@ export function EditDialog({ target, onClose, onSaved }: Props) {
     body = (
       <div className="modal-pad">
         <p><b>{t('edit.disabled')}</b></p>
-        <p className="muted">{t('edit.disabledHint')} <code>flowmon serve --config config\usine_demo.yaml</code></p>
+        <p className="muted">{t('edit.disabledHint')}</p>
       </div>
     )
   } else {

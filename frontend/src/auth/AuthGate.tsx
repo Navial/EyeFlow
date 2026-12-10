@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { Brand } from '../components/Brand'
 import { ErrorText } from '../components/ErrorText'
 import { ThemeButton } from '../components/ThemeButton'
-import { LanguageSwitch, RichText, useT } from '../i18n'
+import { LanguageSwitch, useT } from '../i18n'
 import { AccountScreens, ForcedPasswordScreen } from './AccountScreens'
 import { useAuth } from './AuthContext'
 
@@ -31,7 +31,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
             <h2>{t('app.error.title')}</h2>
             <p>
               <ErrorText error={state.error} /> <br />
-              <RichText k="app.error.hint" values={{ command: <code>flowmon serve</code> }} />
+              {t('app.error.hint')}
             </p>
             <div><button type="button" className="btn" onClick={auth.retry}>{t('auth.retry')}</button></div>
           </>

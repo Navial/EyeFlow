@@ -239,10 +239,10 @@ describe('assistant de création (rendu)', () => {
     expect(out).not.toContain('fx-form')
     expect(out).toContain('fx-empty')
   })
-  it('édition désactivée côté serveur : on dit comment l’activer', () => {
+  it('édition désactivée côté serveur : on dit comment l’activer (sans commande de développeur)', () => {
     const out = wizard({ editable: { ...EDITABLE, enabled: false } })
     expect(out).not.toContain('fx-form')
-    expect(out).toContain('flowmon serve')
+    expect(out).toContain('--config')
   })
   it('FlowsView aiguille selon l’adresse : assistant, fiche, liste', () => {
     const view = (q: string) => html(createElement(FlowsView, { params: new URLSearchParams(q), navigate: () => undefined }))

@@ -61,7 +61,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
 }
 
 /**
- * Texte traduit contenant des éléments : `<RichText k="app.error.hint" values={{ command: <code>flowmon serve</code> }} />`.
+ * Texte traduit contenant des éléments : `<RichText k="alerts.rules.notifPointer" values={{ link: <a href="#/admin">…</a> }} />`.
  * Chaque `{nom}` du texte est remplacé par la valeur (texte, nombre ou élément React).
  */
 export function RichText({ k, values }: { k: TKey; values: Record<string, ReactNode> }) {

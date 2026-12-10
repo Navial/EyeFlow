@@ -858,6 +858,7 @@ li.in-row:last-child { border-bottom: 0; }
 .fx-back { display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; color: var(--accent); text-decoration: none; font-weight: 500; padding: 2px 4px; margin-left: -4px; border-radius: 6px; }
 .fx-back:hover { text-decoration: underline; }
 .fx-card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px 16px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.fx-card > .btn { align-self: flex-start; }
 .fx-card h3 { font: 600 17px/1.2 var(--font-cond); }
 .fx-panel { gap: 14px; }
 .fx-lead { margin: 0; max-width: 80ch; }

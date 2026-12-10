@@ -18,8 +18,8 @@ export const en = {
   'app.dataUntilHint': 'Last hour of measurements in the database',
   'app.loading.title': 'Loading…',
   'app.loading.text': 'Connecting to the API.',
-  'app.error.title': 'The API is not responding',
-  'app.error.hint': 'Start it with {command} (in the project folder, Python environment activated), then reload the page.',
+  'app.error.title': "The server is not responding",
+  'app.error.hint': "Try again in a moment. If the problem persists, tell whoever administers flowmon.",
   'app.noData.banner': "No measurements received yet. Describe the factory (equipment, flows), then give each flow its source: a sensor that sends its readings (see the documentation), an estimate or a manual reading.",
 
   // --- navigation, thème, langue
@@ -297,7 +297,7 @@ export const en = {
   'time.dayUntil': 'Day in progress: {day}, midnight to {hour}',
 
   // --- erreurs de l'API (le détail du serveur reste affiché en petit)
-  'error.network': 'Cannot reach the API. Is the server running (flowmon serve)?',
+  'error.network': "Cannot reach the server. Check your connection, then try again.",
   'error.unauthorized': 'You must sign in to see this.',
   'error.forbidden': 'You are not allowed to do this.',
   'error.notFound': 'Not found.',
@@ -474,8 +474,8 @@ export const en = {
   'edit.close': "Close",
   'edit.dismiss': "Close the message",
   'edit.loading': "Reading the factory file…",
-  'edit.disabled': "Editing is disabled: the API does not know which factory file to edit.",
-  'edit.disabledHint': "Restart it with:",
+  'edit.disabled': "Editing is disabled: the server does not know which factory file to edit.",
+  'edit.disabledHint': "It must be started with the --config option (see the technical documentation page).",
   'edit.missing': "“{code}” is no longer in the factory file (already removed?).",
   'edit.name': "Name",
   'edit.nameSingleHint': "One name, the same in every language. It must differ from the other items of the same type.",

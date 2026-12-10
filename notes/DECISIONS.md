@@ -152,6 +152,13 @@ Consommations : qui consomme, quand, combien (le coût par équipement y est, bo
 - Chaque ligne a un lien : « Régler » ouvre l'onglet Valeur du flux, « Voir le stock » la fiche du stock. Rien si on ne sait pas où le capteur est relié. Les réglages restent hors du tableau (lecture seule, comme décidé).
 - Une phrase explique les états « hors service » (prévu / en défaut / retiré / relié à rien : statut du matériel déclaré dans la configuration, pas une détection) et « simulé ». Pas de phrase pour « Jamais reçu » ni « Muet » : ils se lisent d'eux-mêmes.
 
+## Passe finale des écrans (10/12/2026)
+
+- Audit rejoué sur tous les écrans (normal, mobile, erreur du serveur, chargement) : aucune erreur de script, aucun texte cassé (undefined, NaN, clé de traduction brute), aucun débordement horizontal ; essai complet avec vraie connexion pour Notifications, Capteurs, Règles et fiche de compte.
+- Messages d'erreur réécrits pour l'usage : « Le serveur ne répond pas. Réessayez dans un instant ; si le problème persiste, prévenez la personne qui administre flowmon », avec un bouton « Réessayer ». Plus de commande de développeur (`flowmon serve`) dans les écrans ; l'édition désactivée renvoie à la documentation technique.
+- Bouton « Réessayer » des cartes d'erreur plus étiré sur toute la largeur.
+- Reste pour plus tard, à la demande de Victor : traduction des noms anglais de l'usine pilote, vocabulaire en/it, cartes restantes du Kanban.
+
 ## Règles permanentes
 
 - Les secrets (clé DeepL, SMTP, jetons) sont uniquement dans `.env` ou l'environnement, jamais dans le dépôt, la doc ni les exemples.

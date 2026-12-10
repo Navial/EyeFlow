@@ -17,8 +17,8 @@ const text: Dict = {
   'app.dataUntilHint': 'Dernière heure de mesure en base',
   'app.loading.title': 'Chargement…',
   'app.loading.text': "Connexion à l'API.",
-  'app.error.title': "L'API ne répond pas",
-  'app.error.hint': "Démarrez-la avec {command} (dans le dossier du projet, environnement Python activé), puis rechargez la page.",
+  'app.error.title': "Le serveur ne répond pas",
+  'app.error.hint': "Réessayez dans un instant. Si le problème persiste, prévenez la personne qui administre flowmon.",
   'app.noData.banner': "Aucune valeur reçue pour l'instant. Décrivez l'usine (équipements, flux), puis donnez à chaque flux sa source : un capteur qui envoie ses lectures (voir la documentation « Brancher un capteur »), une estimation ou un relevé manuel.",
 
   // --- navigation, thème, langue
@@ -296,7 +296,7 @@ const text: Dict = {
   'time.dayUntil': 'Journée en cours : {day}, de minuit à {hour}',
 
   // --- erreurs de l'API (le détail du serveur reste affiché en petit)
-  'error.network': "Impossible de joindre l'API. Le serveur est-il démarré (flowmon serve) ?",
+  'error.network': "Impossible de joindre le serveur. Vérifiez votre connexion, puis réessayez.",
   'error.unauthorized': 'Vous devez vous connecter pour voir ceci.',
   'error.forbidden': "Vous n'avez pas le droit de faire cela.",
   'error.notFound': 'Introuvable.',
@@ -473,8 +473,8 @@ const text: Dict = {
   'edit.close': "Fermer",
   'edit.dismiss': "Fermer le message",
   'edit.loading': "Lecture du fichier d'usine…",
-  'edit.disabled': "Édition désactivée : l'API ne sait pas quel fichier d'usine modifier.",
-  'edit.disabledHint': "Relancez-la avec :",
+  'edit.disabled': "Édition désactivée : le serveur ne sait pas quel fichier d'usine modifier.",
+  'edit.disabledHint': "Il doit être lancé avec l'option --config (voir la page Documentation technique).",
   'edit.missing': "« {code} » n'est plus dans le fichier d'usine (déjà retiré ?).",
   'edit.name': "Nom",
   'edit.nameSingleHint': "Un seul nom, identique dans toutes les langues. Il doit être différent de ceux des autres éléments du même type.",

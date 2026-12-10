@@ -45,7 +45,7 @@ export function FlowWizard({ onDone }: { onDone: (to: { flow: string; step?: str
   } else if (q.isLoading) body = <p className="muted">{t('edit.loading')}</p>
   else if (q.isError || !q.data) body = <p className="form-error" role="alert"><ErrorText error={q.error} /></p>
   else if (!q.data.enabled) {
-    body = <div className="fx-empty"><p><b>{t('edit.disabled')}</b></p><p className="muted">{t('edit.disabledHint')} <code>flowmon serve --config config\usine_demo.yaml</code></p></div>
+    body = <div className="fx-empty"><p><b>{t('edit.disabled')}</b></p><p className="muted">{t('edit.disabledHint')}</p></div>
   } else if (created) {
     body = <SourceStep created={created} onDone={onDone} />
   } else {
