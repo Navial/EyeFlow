@@ -3,7 +3,7 @@ import {
   type Edge, type Node, type NodeTypes, type EdgeTypes,
 } from '@xyflow/react'
 import '@xyflow/react/dist/base.css'
-import { Coins, Hash, LayoutGrid, Maximize2, Minimize2, MoveHorizontal, MoveVertical, Rows3 } from 'lucide-react'
+import { Coins, Hash, TrendingDown } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useGraph } from '../../api/queries'
 import type { GraphEdge, GraphResponse, SiteInfo } from '../../api/types'
@@ -16,7 +16,7 @@ import { hasEstimate } from '../../lib/provenance'
 import { FactoryContext, type Lod } from './context'
 import { useProject } from '../../state/project'
 import { useRoute } from '../../state/route'
-import { CostStrip } from './CostStrip'
+import { ViewMenu } from './ViewMenu'
 import { DetailPanel, type LayersTarget, type Selection } from './DetailPanel'
 import { FlowEdge, type FlowEdgeType } from './edge'
 import { routeShape } from './geometry'
@@ -41,7 +41,7 @@ function structureKey(g: GraphResponse, lang: string): string {
 function Canvas({ site, onOpenLayers }: { site: SiteInfo; onOpenLayers: (target: LayersTarget) => void }) {
   const t = useT()
   const { lang } = useLang()
-  const { at, span, hiddenEntities, setHiddenEntities, hiddenResources, showLosses, animate, schematic, setSchematic, direction, setDirection, euro, setEuro } = useFilters()
+  const { at, span, hiddenEntities, setHiddenEntities, hiddenResources, showLosses, setShowLosses, animate, setAnimate, schematic, setSchematic, direction, setDirection, euro, setEuro } = useFilters()
   const { project } = useProject()
   const graphQ = useGraph(at, span)
   const graph = graphQ.data
@@ -188,9 +188,7 @@ function Canvas({ site, onOpenLayers }: { site: SiteInfo; onOpenLayers: (target:
     () => (layout?.nodes ?? []).filter((n) => n.kind !== 'zone' && (n.kind === 'collapsed' ? groupShown(n.ref) : entityShown(n.ref))).map((n) => n.id),
     [layout, groupShown, entityShown],
   )
-  const hasStrip = !!graph && valued.size > 0
-  // `hasStrip` : la bande des euros réduit la zone du diagramme dès qu'elle apparaît, le cadrage doit en tenir compte.
-  const fitKey = `${layoutKey}|${[...hiddenEntities].sort().join(',')}|${hasStrip}`
+  const fitKey = `${layoutKey}|${[...hiddenEntities].sort().join(',')}`
   const firstFit = useRef(true)
   const idsRef = useRef(visibleIds)
   idsRef.current = visibleIds
@@ -265,7 +263,7 @@ function Canvas({ site, onOpenLayers }: { site: SiteInfo; onOpenLayers: (target:
   const quiet = !!graph && graph.at !== null && !nothing && anyValue && activeShare < 0.4 && span === 'hour'   // sans mesure (projet neuf) : pas d'heure à changer ; une journée entière n'est jamais « à l'arrêt » faute d'heure choisie
 
   return (
-    <div className={`factory lod-${lod}${schematic ? ' is-schematic' : ''}${hasStrip ? ' has-strip' : ''}`}>
+    <div className={`factory lod-${lod}${schematic ? ' is-schematic' : ''}`}>
       {/* La zone du diagramme commence sous la bande des euros et la rangée de boutons (React Flow impose height:100% en ligne). */}
       <div className="canvas-area">
       <FactoryContext.Provider value={ctx}>
@@ -298,27 +296,20 @@ function Canvas({ site, onOpenLayers }: { site: SiteInfo; onOpenLayers: (target:
       </div>
 
       <div className="canvas-tools">
-        <div className="seg" role="group" aria-label={t('factory.layout.label')}>
-          <button className={direction === 'RIGHT' ? 'is-on' : ''} aria-pressed={direction === 'RIGHT'} aria-label={t('factory.layout.horizontal')} onClick={() => setDirection('RIGHT')} title={t('factory.layout.horizontal.hint')}><Icon icon={MoveHorizontal} size={15} /><span className="lbl">{t('factory.layout.horizontal')}</span></button>
-          <button className={direction === 'DOWN' ? 'is-on' : ''} aria-pressed={direction === 'DOWN'} aria-label={t('factory.layout.vertical')} onClick={() => setDirection('DOWN')} title={t('factory.layout.vertical.hint')}><Icon icon={MoveVertical} size={15} /><span className="lbl">{t('factory.layout.vertical')}</span></button>
-        </div>
-        <div className="seg" role="group" aria-label={t('factory.detail.label')}>
-          <button className={!schematic ? 'is-on' : ''} aria-pressed={!schematic} aria-label={t('factory.detail.detailed')} onClick={() => setSchematic(false)} title={t('factory.detail.detailed.hint')}><Icon icon={Rows3} size={15} /><span className="lbl">{t('factory.detail.detailed')}</span></button>
-          <button className={schematic ? 'is-on' : ''} aria-pressed={schematic} aria-label={t('factory.detail.schematic')} onClick={() => setSchematic(true)} title={t('factory.detail.schematic.hint')}><Icon icon={LayoutGrid} size={15} /><span className="lbl">{t('factory.detail.schematic')}</span></button>
-        </div>
         {valued.size > 0 && (
           <div className="seg" role="group" aria-label={t('factory.unit.label')}>
             <button className={!euro ? 'is-on' : ''} aria-pressed={!euro} aria-label={t('factory.unit.quantities')} onClick={() => setEuro(false)} title={t('factory.unit.quantities.hint')}><Icon icon={Hash} size={15} /><span className="lbl">{t('factory.unit.quantities')}</span></button>
             <button className={euro ? 'is-on' : ''} aria-pressed={euro} aria-label={t('factory.unit.euros')} onClick={() => setEuro(true)} title={t('factory.unit.euros.hint')}><Icon icon={Coins} size={15} /><span className="lbl">{t('factory.unit.euros')}</span></button>
           </div>
         )}
-        <div className="seg" role="group" aria-label={t('factory.fold.label')}>
-          <button disabled={collapsed.size === 0} aria-label={t('factory.expandAll')} onClick={() => { setSelection(null); setCollapsed(EMPTY) }} title={t('factory.expandAll')}><Icon icon={Maximize2} size={15} /><span className="lbl">{t('factory.expandAll')}</span></button>
-          <button disabled={!structure || structure.roots.every((r) => collapsed.has(r))} aria-label={t('factory.collapseAll')} onClick={() => { setSelection(null); if (structure) setCollapsed(new Set(structure.roots)) }} title={t('factory.collapseAll')}><Icon icon={Minimize2} size={15} /><span className="lbl">{t('factory.collapseAll')}</span></button>
-        </div>
+        <button className={`btn tool-toggle${showLosses ? ' is-on' : ''}`} aria-pressed={showLosses} onClick={() => setShowLosses(!showLosses)} title={t('filter.losses.hint')}>
+          <Icon icon={TrendingDown} size={15} /><span className="lbl">{t('filter.losses')}</span>
+        </button>
+        <ViewMenu direction={direction} setDirection={setDirection} schematic={schematic} setSchematic={setSchematic} animate={animate} setAnimate={setAnimate}
+          canExpand={collapsed.size > 0} canCollapse={!!structure && !structure.roots.every((r) => collapsed.has(r))}
+          onExpandAll={() => { setSelection(null); setCollapsed(EMPTY) }}
+          onCollapseAll={() => { setSelection(null); if (structure) setCollapsed(new Set(structure.roots)) }} />
       </div>
-
-      {graph && graph.at !== null && <CostStrip graph={graph} site={site} />}
 
       <div className="legend-note" aria-hidden="true">
         {schematic ? `${t('factory.note.activeOnly')} ` : ''}{euro && valued.size > 0 ? `${t(span === 'day' ? 'factory.note.euroDay' : 'factory.note.euro')} ` : ''}{t('factory.note.width')}{anyEstimated ? ` ${t('prov.legend')}` : ''}

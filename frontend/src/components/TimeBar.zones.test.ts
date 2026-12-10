@@ -31,14 +31,14 @@ describe('TimeBar : fuseaux décalés', () => {
     expect(hours[23]).toBe('23:30')
     expect(hours).not.toContain('00:00')
     expect(html).toContain('value="2026-11-18"')
-    expect(html).toContain('Wed 18 Nov, 17:30 – 18:30')
+    expect(hours).toContain('17:30')                                                  // l’heure choisie garde ses 30 minutes dans le sélecteur ; plus de libellé en doublon
   })
   it('Kathmandu : 45 minutes', () => {
     const html = render(site('Asia/Kathmandu', '2026-11-01T00:45:00+05:45', '2026-11-18T17:45:00+05:45'))
     const hours = options(html)
     expect(hours[0]).toBe('00:45')
     expect(hours[23]).toBe('23:45')
-    expect(html).toContain('Wed 18 Nov, 17:45 – 18:45')
+    expect(hours).toContain('17:45')
   })
   it('Auckland : jour du fuseau de l’usine (UTC+13), heures rondes ; le 27/09/2026 n’a que 23 heures', () => {
     const html = render(site('Pacific/Auckland', '2026-09-01T00:00:00+12:00', '2026-11-19T06:00:00+13:00'))
@@ -53,6 +53,6 @@ describe('TimeBar : fuseaux décalés', () => {
     const html = render(site('Europe/Brussels', '2026-11-01T00:00:00+01:00', '2026-11-18T17:00:00+01:00'))
     expect(options(html)).toHaveLength(24)
     expect(options(html)[0]).toBe('00 h')
-    expect(html.replace(/[  ]/g, ' ')).toContain('17 h – 18 h')
+    expect(options(html)[17]).toBe('17 h')
   })
 })

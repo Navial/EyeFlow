@@ -40,6 +40,8 @@ Consommations : qui consomme, quand, combien (le coût par équipement y est, bo
 
 **Vocabulaire du nettoyage (10/12/2026).** « Aucune valeur » pour toute absence de valeur (plus de « Pas de relevé », « Pas de valeur », « Aucune mesure »). Section Prix « Remplissages » renommée « Pleins et livraisons » (plein = détecté, livraison = saisie). Cadre : notes/CHARTE_UI.md, PAGES.md, AUDIT_UI.md.
 
+**Page Usine allégée (10/12/2026).** Bandeau des prix et bilan 7 jours retirés (montants : mode Euros ; prix : écran Prix ; total : Facture). Options du plan sur le plan : [Quantités|Euros], [Pertes], menu « Affichage » (disposition, détail, déplier/replier, animation). Barre du haut : filtres à gauche, temps à droite, plus de libellé d'heure en double. Bouton « Voir ses consommations » en haut du panneau. Fenêtre « Plein détecté » supprimée : pastille sur l'onglet Prix (si droit de chiffrer), ligne « N plein(s) à chiffrer » dans le panneau du stock, filtres Stock et État sur la liste des pleins.
+
 **Page Prix : pas prioritaire.** Elle a du sens telle quelle ; les améliorations de textes viendront plus tard. La série « day-ahead » est gardée et affichée « Aucune valeur » tant qu'aucune vraie donnée ne l'alimente (option A).
 *Reporté :* récupération des vrais prix du marché (O12).
 

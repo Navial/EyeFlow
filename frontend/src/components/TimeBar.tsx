@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { SiteInfo } from '../api/types'
 import { useT } from '../i18n'
-import { HOUR, addDays, floorHour, fmtClock, fmtDay, fmtHourRange, isMidnight, localDate, localHourStarts, zonedParts, zonedToEpoch, parseDate } from '../lib/time'
+import { HOUR, addDays, floorHour, fmtClock, fmtDay, isMidnight, localDate, localHourStarts, zonedParts, zonedToEpoch, parseDate } from '../lib/time'
 import { useFilters } from '../state/filters'
 
 /** Choix de l'heure (ou de la journée) affichée : période, date, heure, pas à pas, lecture automatique, retour à la dernière heure (« direct » si des mesures arrivent ou si la simulation tourne et est à jour). */
@@ -57,9 +57,10 @@ export function TimeBar({ site }: { site: SiteInfo }) {
   const dayHours = byDay ? [] : localHourStarts(date, tz)
   const prevDisabled = byDay ? date <= minDate : current <= first
   const nextDisabled = byDay ? date >= maxDate : current >= last
-  const label = !byDay
-    ? fmtHourRange(current, tz)
-    : dayInProgress ? t('time.dayUntil', { day: fmtDay(current, tz), hour: fmtClock(zonedParts(last + HOUR, tz).h, zonedParts(last + HOUR, tz).min) }) : fmtDay(current, tz)
+  // La date et l'heure choisies se lisent déjà dans les sélecteurs : on n'écrit un libellé que pour la journée en cours (jusqu'à quelle heure).
+  const label = byDay && dayInProgress
+    ? t('time.dayUntil', { day: fmtDay(current, tz), hour: fmtClock(zonedParts(last + HOUR, tz).h, zonedParts(last + HOUR, tz).min) })
+    : null
 
   return (
     <div className="timebar">
@@ -93,7 +94,7 @@ export function TimeBar({ site }: { site: SiteInfo }) {
             : <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5l11 7-11 7z" /></svg>}
         </button>
       )}
-      <span className="time-label" aria-live="polite">{label}</span>
+      {label && <span className="time-label" aria-live="polite">{label}</span>}
       <button className={`btn live-btn${at === null && live ? ' is-live' : ''}`} onClick={() => { setPlaying(false); setAt(null) }} aria-pressed={at === null}>
         <span className="live-dot" />
         {at === null ? t(live ? 'time.live' : 'time.latest') : t(live ? 'time.backToLive' : 'time.backToLatest')}

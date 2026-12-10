@@ -1,5 +1,5 @@
 /** Logique PURE des pleins (remplissages de stocks livrés : citerne, silo...) à chiffrer (testée dans refills.test.ts) : saisie du prix, file d'attente, report. */
-import type { Refill } from '../../api/types'
+import type { Refill, RefillStatus } from '../../api/types'
 import type { TKey } from '../../i18n/core'
 import { zonedParts } from '../../lib/time'
 
@@ -104,39 +104,21 @@ export function sortRefills(rows: readonly Refill[]): Refill[] {
   return [...pending, ...rest]
 }
 
-// ----------------------------------------------------------------------------- « plus tard » (mémorisé pour la session du navigateur)
-const SNOOZE_KEY = 'flowmon.refills.later'
+/** Filtres de la liste : un stock (code de l'équipement) et/ou un statut ; `null` = tous. */
+export interface RefillFilter { stock: string | null; status: RefillStatus | null }
 
-/** Pleins que la personne a choisi de repousser. sessionStorage : la question revient à la prochaine ouverture de l'application. */
-export function loadSnoozed(storage: Pick<Storage, 'getItem'> | null = safeStorage()): Set<string> {
-  try {
-    const raw = storage?.getItem(SNOOZE_KEY)
-    const list: unknown = raw ? JSON.parse(raw) : []
-    // anciennes sessions : des identifiants numériques de pleins détectés
-    return new Set(Array.isArray(list) ? list.flatMap((n) => (typeof n === 'string' && /^(refill|delivery):\d+$/.test(n) ? [n] : Number.isInteger(n) ? [`refill:${n}`] : [])) : [])
-  } catch {
-    return new Set()
-  }
+export function filterRefills(rows: readonly Refill[], f: RefillFilter): Refill[] {
+  return rows.filter((r) => (f.stock === null || r.entity === f.stock) && (f.status === null || r.status === f.status))
 }
 
-export function saveSnoozed(ids: ReadonlySet<string>, storage: Pick<Storage, 'setItem'> | null = safeStorage()): void {
-  try {
-    storage?.setItem(SNOOZE_KEY, JSON.stringify([...ids]))
-  } catch {
-    /* navigation privée, stockage plein : le report ne survivra pas à un rechargement, sans gravité */
-  }
+/** Stocks présents dans la liste (pour le filtre), triés par nom. */
+export function refillStocks(rows: readonly Refill[]): { entity: string; name: string }[] {
+  const seen = new Map<string, string>()
+  for (const r of rows) if (!seen.has(r.entity)) seen.set(r.entity, r.entity_name)
+  return [...seen].map(([entity, name]) => ({ entity, name })).sort((a, b) => a.name.localeCompare(b.name))
 }
 
-function safeStorage(): Storage | null {
-  try {
-    return typeof sessionStorage === 'undefined' ? null : sessionStorage
-  } catch {
-    return null
-  }
-}
-
-/** Le plein à proposer dans la fenêtre : le plus ancien à chiffrer qui n'est pas reporté ; `others` = les autres encore en attente. */
-export function nextPrompt(rows: readonly Refill[], snoozed: ReadonlySet<string>): { refill: Refill; others: number } | null {
-  const queue = pendingRefills(rows).filter((r) => !snoozed.has(refillKey(r)))
-  return queue.length === 0 ? null : { refill: queue[0], others: queue.length - 1 }
+/** Nombre de pleins (et livraisons) à chiffrer, au total ou pour un seul stock. */
+export function pendingCount(rows: readonly Refill[], entity?: string): number {
+  return rows.filter((r) => r.status === 'pending' && (entity === undefined || r.entity === entity)).length
 }

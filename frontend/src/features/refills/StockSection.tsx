@@ -9,7 +9,9 @@ import { useT } from '../../i18n'
 import { fmtNumber, fmtQty, prettyUnit } from '../../lib/format'
 import { fmtInstant } from '../admin/model'
 import { ConsistencySection } from './Consistency'
-import { useDeleteGauge, useGauges, useStocks, useStockState } from './hooks'
+import { refillsHref } from '../../state/route'
+import { useDeleteGauge, useGauges, useRefills, useStocks, useStockState } from './hooks'
+import { pendingCount } from './model'
 import { DeliveryDialog, GaugeDialog } from './StockForms'
 
 /**
@@ -25,6 +27,7 @@ export function StockSection({ entity, storage, unit, timezone, currency }: {
   const auth = useAuth().state
   const editable = canEditPrices(auth)
   const state = useStockState(entity, storage.resource).data
+  const toPrice = pendingCount(useRefills(editable).data?.rows ?? [], entity)
   const info = useStocks(editable).data?.rows.find((s) => s.entity === entity && s.resource === storage.resource)
   const [dialog, setDialog] = useState<'delivery' | 'gauge' | null>(null)
   const source = storage.source ?? (storage.measured ? 'sensor' : 'computed')
@@ -70,6 +73,9 @@ export function StockSection({ entity, storage, unit, timezone, currency }: {
         {note}
         {source === 'deduced' && state?.last_delivery && (
           <p className="muted">{t('panel.storage.lastDelivery', { quantity: fmtQty(state.last_delivery.quantity, unit), when: fmtInstant(state.last_delivery.t, timezone) })}</p>
+        )}
+        {editable && toPrice > 0 && (
+          <p className="stock-pending"><span className="badge status-pending">{t('refill.stockLine', { n: toPrice })}</span> <a href={refillsHref()}>{t('refill.stockLine.open')}</a></p>
         )}
         {editable && info && (
           <div className="stock-actions">

@@ -13,7 +13,7 @@ import { fmtInstant } from '../admin/model'
 import { useDeleteDelivery, useRefills, useStocks } from './hooks'
 import { PriceForm } from './PriceForm'
 import { DeliveryDialog } from './StockForms'
-import { lastKnownPrice, pendingRefills, refillKey, sortRefills } from './model'
+import { filterRefills, lastKnownPrice, pendingRefills, refillKey, refillStocks, sortRefills, type RefillFilter } from './model'
 
 const STATUS_KEYS: Record<RefillStatus, TKey> = {
   pending: 'refill.status.pending',
@@ -35,12 +35,14 @@ export function RefillList({ timezone, reveal = false }: { timezone: string; rev
   const [open, setOpen] = useState<string | null>(null)
   const [entering, setEntering] = useState(false)
   const stocks = useStocks(editable).data?.rows.filter((s) => s.delivered) ?? []
-  const rows = q.data ? sortRefills(q.data.rows) : []
+  const [filter, setFilter] = useState<RefillFilter>({ stock: null, status: null })
+  const all = q.data ? sortRefills(q.data.rows) : []
+  const rows = filterRefills(all, filter)
   const pending = q.data ? pendingRefills(q.data.rows).length : 0
   const currency = q.data?.meta.currency ?? 'EUR'
   const canEnter = editable && stocks.length > 0
   const anchor = useRef<HTMLDivElement>(null)
-  const shown = !q.isLoading && !(q.data && rows.length === 0 && !canEnter)
+  const shown = !q.isLoading && !(q.data && all.length === 0 && !canEnter)
   // Défile une seule fois par demande (la liste est relue chaque minute : on ne ramène pas la personne en arrière).
   const scrolled = useRef(false)
   useEffect(() => {
@@ -53,7 +55,7 @@ export function RefillList({ timezone, reveal = false }: { timezone: string; rev
   if (!shown) return null
 
   // Synthèse sur une ligne quand la rubrique est repliée : ce qui attend un prix, sinon le nombre de pleins et leur montant.
-  const priced = rows.filter((r) => r.status === 'priced')
+  const priced = all.filter((r) => r.status === 'priced')
   const summary = pending > 0
     ? t('refill.list.pending', { n: pending })
     : priced.length > 0 ? t('refill.sum.done', { n: priced.length, amount: fmtMoney(priced.reduce((a, r) => a + (r.total_price ?? 0), 0), currency) }) : undefined
@@ -70,7 +72,24 @@ export function RefillList({ timezone, reveal = false }: { timezone: string; rev
           </div>
         )}
         {entering && <DeliveryDialog stocks={stocks} currency={currency} timezone={timezone} onClose={() => setEntering(false)} />}
-        {rows.length === 0 && !q.isError && <p className="muted">{t('refill.list.empty')}</p>}
+        {all.length > 0 && (
+          <div className="refill-filters" role="group" aria-label={t('refill.filter.label')}>
+            <label>{t('refill.col.stock')}
+              <select value={filter.stock ?? ''} onChange={(e) => setFilter((f) => ({ ...f, stock: e.target.value || null }))}>
+                <option value="">{t('refill.filter.all')}</option>
+                {refillStocks(all).map((s) => <option key={s.entity} value={s.entity}>{s.name}</option>)}
+              </select>
+            </label>
+            <label>{t('refill.col.status')}
+              <select value={filter.status ?? ''} onChange={(e) => setFilter((f) => ({ ...f, status: (e.target.value || null) as RefillStatus | null }))}>
+                <option value="">{t('refill.filter.all')}</option>
+                {(Object.keys(STATUS_KEYS) as RefillStatus[]).map((k) => <option key={k} value={k}>{t(STATUS_KEYS[k])}</option>)}
+              </select>
+            </label>
+          </div>
+        )}
+        {all.length === 0 && !q.isError && <p className="muted">{t('refill.list.empty')}</p>}
+        {all.length > 0 && rows.length === 0 && <p className="muted">{t('refill.filter.none')}</p>}
         {rows.length > 0 && (
           <div className="refill-scroll">
             <table className="users-table refill-table">
@@ -88,7 +107,7 @@ export function RefillList({ timezone, reveal = false }: { timezone: string; rev
               <tbody>
                 {rows.map((r) => (
                   <RefillRow key={refillKey(r)} r={r} currency={currency} timezone={timezone} editable={editable} open={open === refillKey(r)}
-                    lastPrice={lastKnownPrice(rows, r.resource)} onOpen={() => setOpen(refillKey(r))} onClose={() => setOpen(null)} />
+                    lastPrice={lastKnownPrice(all, r.resource)} onOpen={() => setOpen(refillKey(r))} onClose={() => setOpen(null)} />
                 ))}
               </tbody>
             </table>

@@ -3,8 +3,8 @@ import type { Refill } from '../../api/types'
 import { setLang } from '../../i18n/core'
 import { currencySymbol, usesDecimalComma } from '../../lib/format'
 import {
-  instantError, lastKnownPrice, loadSnoozed, localInputValue, nextPrompt, parseLevel, parsePrice, parseQuantity, pendingRefills, priceInputText, refillKey,
-  saveSnoozed, sortRefills, STOCK_ERROR_KEYS, totalPrice,
+  filterRefills, instantError, lastKnownPrice, pendingCount, refillStocks, localInputValue, parseLevel, parsePrice, parseQuantity, pendingRefills, priceInputText, refillKey,
+  sortRefills, STOCK_ERROR_KEYS, totalPrice,
 } from './model'
 
 const refill = (over: Partial<Refill>): Refill => ({
@@ -70,39 +70,28 @@ describe('file d’attente des pleins à chiffrer', () => {
     expect(lastKnownPrice([...rows, refill({ id: 9, t: '2026-10-30T08:00:00+01:00', status: 'priced', unit_price: 1.1 })], 'mazout')).toBe(1.1)
     expect(lastKnownPrice([], 'mazout')).toBeNull()
   })
-  it('la fenêtre propose le plus ancien non reporté et compte les autres', () => {
-    expect(nextPrompt(rows, new Set())).toMatchObject({ refill: { id: 2 }, others: 1 })
-    expect(nextPrompt(rows, new Set(['refill:2']))).toMatchObject({ refill: { id: 3 }, others: 0 })
-    expect(nextPrompt(rows, new Set(['refill:2', 'refill:3']))).toBeNull()
-    expect(nextPrompt([], new Set())).toBeNull()
+  it('les filtres Stock et Statut se combinent, `null` = tous', () => {
+    expect(filterRefills(rows, { stock: null, status: null })).toHaveLength(rows.length)
+    expect(filterRefills(rows, { stock: null, status: 'pending' }).map((r) => r.id).sort()).toEqual([2, 3])
+    const first = rows[0]
+    expect(filterRefills(rows, { stock: first.entity, status: null }).every((r) => r.entity === first.entity)).toBe(true)
+    expect(filterRefills(rows, { stock: 'inconnu', status: null })).toEqual([])
   })
-})
-
-describe('« plus tard » mémorisé pour la session', () => {
-  const memory = () => {
-    const data = new Map<string, string>()
-    return { getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => void data.set(k, v) }
-  }
-  it('se retrouve au chargement suivant', () => {
-    const store = memory()
-    saveSnoozed(new Set(['refill:4', 'delivery:7']), store)
-    expect([...loadSnoozed(store)].sort()).toEqual(['delivery:7', 'refill:4'])
+  it('le compteur compte les pleins à chiffrer, au total ou pour un stock', () => {
+    expect(pendingCount(rows)).toBe(2)
+    expect(pendingCount(rows, 'inconnu')).toBe(0)
+    expect(pendingCount([])).toBe(0)
   })
-  it('un contenu abîmé ou un stockage absent ne casse rien', () => {
-    expect(loadSnoozed({ getItem: () => 'pas du json' }).size).toBe(0)
-    expect(loadSnoozed({ getItem: () => '{"a":1}' }).size).toBe(0)
-    expect(loadSnoozed({ getItem: () => '[1,"x",2.5,3,"delivery:2"]' })).toEqual(new Set(['refill:1', 'refill:3', 'delivery:2']))      // anciens identifiants numériques conservés
-    expect(loadSnoozed(null).size).toBe(0)
-    expect(() => saveSnoozed(new Set(['refill:1']), { setItem: () => { throw new Error('quota') } })).not.toThrow()
-    expect(() => saveSnoozed(new Set(['refill:1']), null)).not.toThrow()
+  it('les stocks du filtre sont dédoublonnés', () => {
+    const names = refillStocks(rows).map((s) => s.entity)
+    expect(new Set(names).size).toBe(names.length)
   })
 })
 
 describe('livraisons saisies à la main', () => {
-  it('un plein et une livraison de même numéro ne se confondent pas (clé d’une ligne, report « plus tard »)', () => {
+  it('un plein et une livraison de même numéro ne se confondent pas (clé d’une ligne)', () => {
     const a = refill({ id: 1 }), b = refill({ id: 1, kind: 'delivery' })
     expect(refillKey(a)).not.toBe(refillKey(b))
-    expect(nextPrompt([a, b], new Set([refillKey(a)]))).toMatchObject({ refill: { kind: 'delivery' }, others: 0 })
   })
   it('la quantité livrée est strictement positive, le niveau lu peut être 0', () => {
     expect(parseQuantity('500')).toBe(500)

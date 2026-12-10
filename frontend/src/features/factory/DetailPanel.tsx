@@ -1,6 +1,5 @@
 import { useMemo, type ReactNode } from 'react'
-import { useBalance } from '../../api/queries'
-import type { BalanceLine, GraphResponse, Resource, SiteInfo } from '../../api/types'
+import type { GraphResponse, Resource, SiteInfo } from '../../api/types'
 import { Pencil, X } from 'lucide-react'
 import { useAuth } from '../../auth/AuthContext'
 import { canEditConfig } from '../../auth/model'
@@ -11,12 +10,11 @@ import { fmtGain, fmtMoney, fmtQty, fmtUnitPrice } from '../../lib/format'
 import { resourceIcon } from '../../lib/icons'
 import { hasProvenanceDetail, isMixed, provenanceLabelKey } from '../../lib/provenance'
 import { useIconColor } from '../../state/theme'
-import { addDays, localDate } from '../../lib/time'
 import { graphWhen } from './when'
 import { useEditor, type EditTarget } from '../edit/EditContext'
 import { routeHref } from '../../state/route'
 import { MONEY_EPS, nodeRoles, type DisplayEdge, type Structure } from './model'
-import { periodLabel } from './CostStrip'
+import { periodLabel } from './periodLabel'
 import { Markdown } from '../../components/Markdown'
 import { NodeIcon } from './nodes'
 import { StockSection } from '../refills/StockSection'
@@ -114,44 +112,6 @@ function FlowList({ title, rows, nameOf, fmt }: { title: string; rows: DisplayEd
           </li>
         ))}
       </ul>
-    </section>
-  )
-}
-
-function Totals({ title, lines, fmt }: { title: string; lines: (BalanceLine & { code: string })[]; fmt: Fmt }) {
-  if (lines.length === 0) return null
-  return (
-    <>
-      <h4>{title}</h4>
-      <ul className="flow-list">
-        {lines.map((l, i) => (
-          <li key={`${l.resource}${i}`}>
-            <ResIcon resource={l.code} color={l.color} fmt={fmt} />
-            <span className="fl-name">{l.resource}</span>
-            <span className="fl-val">{fmtQty(l.total, l.unit)}</span>
-          </li>
-        ))}
-      </ul>
-    </>
-  )
-}
-
-function Balance({ site, entity, graph, nameOf, fmt }: { site: SiteInfo; entity: string; graph: GraphResponse; nameOf: (r: string) => string; fmt: Fmt }) {
-  const t = useT()
-  const ref = graph.at ? Date.parse(graph.at) : Date.now()
-  const day = localDate(ref, site.timezone)
-  const q = useBalance(entity, addDays(day, -6), addDays(day, 1))
-  if (q.isLoading) return <p className="muted">{t('panel.balance.loading')}</p>
-  if (q.isError || !q.data) return null
-  const named = (ls: BalanceLine[]) => ls.map((l) => ({ ...l, code: l.resource, resource: nameOf(l.resource) }))
-  const b = q.data
-  return (
-    <section className="panel-sec">
-      <h3>{t('panel.balance.title')}</h3>
-      <Totals title={t('io.input')} lines={named(b.inputs)} fmt={fmt} />
-      <Totals title={t('io.output')} lines={named(b.outputs)} fmt={fmt} />
-      <Totals title={t('io.losses')} lines={named(b.losses)} fmt={fmt} />
-      {b.inputs.length + b.outputs.length + b.losses.length === 0 && <p className="muted">{t('panel.balance.none')}</p>}
     </section>
   )
 }
@@ -299,7 +259,6 @@ export function DetailPanel({ site, graph, selection, structure, edges, onClose,
         <FlowList title={t('io.output')} rows={outflow.filter((e) => !e.isLoss)} nameOf={nameOf} fmt={fmt} />
         <FlowList title={t('io.losses')} rows={outflow.filter((e) => e.isLoss)} nameOf={nameOf} fmt={fmt} />
         {storage && <StockSection entity={content.code} storage={storage} unit={resources.get(storage.resource)?.unit ?? ''} timezone={site.timezone} currency={fmt.currency} />}
-        <Balance site={site} entity={content.code} graph={graph} nameOf={nameOf} fmt={fmt} />
       </>
     )
   }
@@ -327,12 +286,12 @@ export function DetailPanel({ site, graph, selection, structure, edges, onClose,
         </button>
       </header>
       <div className="panel-body">
-        {body}
         {(openEntity || openResource) && (
-          <button className="btn btn-primary" onClick={() => onOpenLayers(openEntity ? { entity: openEntity } : { resource: openResource! })}>
+          <button className="btn btn-primary panel-open" onClick={() => onOpenLayers(openEntity ? { entity: openEntity } : { resource: openResource! })}>
             {t(openEntity ? 'panel.openSheet' : 'panel.openLayers')}
           </button>
         )}
+        {body}
       </div>
     </aside>
   )

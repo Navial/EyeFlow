@@ -3,7 +3,9 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { useGraph, useResources, useSite, useTree } from './api/queries'
 import { AuthGate } from './auth/AuthGate'
 import { useAuth } from './auth/AuthContext'
-import { adminAccess, canManageAccounts, canReadData, canSeeCosts } from './auth/model'
+import { adminAccess, canEditPrices, canManageAccounts, canReadData, canSeeCosts } from './auth/model'
+import { useRefills } from './features/refills/hooks'
+import { pendingCount } from './features/refills/model'
 import { UserMenu } from './auth/UserMenu'
 import { Brand, BrandMark } from './components/Brand'
 import { NoDataBanner } from './components/NoDataBanner'
@@ -22,7 +24,6 @@ import { EditProvider } from './features/edit/EditContext'
 import { usePendingCount } from './features/admin/hooks'
 import { FactoryView } from './features/factory/FactoryView'
 import { FlowsView } from './features/flows/FlowsView'
-import { RefillPrompt } from './features/refills/RefillPrompt'
 import { LanguageSwitch, RichText, useT } from './i18n'
 import { CostsView } from './features/costs/CostsView'
 import { DocsView } from './features/docs/DocsView'
@@ -81,6 +82,15 @@ function PendingBadge({ n }: { n: number | undefined }) {
   return <span className="count-badge" aria-label={t('admin.pending.count', { n })}>{n}</span>
 }
 
+/** Pastille de l'onglet « Prix » : pleins et livraisons à chiffrer, seulement pour qui peut les chiffrer. */
+function PricesBadge() {
+  const allowed = canEditPrices(useAuth().state)
+  const t = useT()
+  const rows = useRefills(allowed).data?.rows
+  const n = allowed && rows ? pendingCount(rows) : 0
+  return n > 0 ? <span className="count-badge" aria-label={t('refill.list.pending', { n })}>{n}</span> : null
+}
+
 function Workspace() {
   const t = useT()
   const [route, navigate] = useRoute()
@@ -90,7 +100,7 @@ function Workspace() {
   const resQ = useResources()
   const filtersApi = useFilters()
   const graphQ = useGraph(filtersApi.at, filtersApi.span)
-  const { showLosses, setShowLosses, animate, setAnimate, hiddenEntities, hiddenResources } = useFilters()
+  const { showLosses, setShowLosses, hiddenEntities, hiddenResources } = useFilters()
   // Administration : onglet visible dès qu'un des droits `users.manage`, `audit.read` ou `data.correct` est présent ; pastille = demandes en attente (`users.manage`).
   const authState = useAuth().state
   const canAdmin = adminAccess(authState) === 'allowed'
@@ -168,7 +178,7 @@ function Workspace() {
             <a href="#/flux" aria-current={route.name === 'flux' ? 'page' : undefined}>{t('nav.flows')}</a>
             <a href="#/alerts" aria-current={route.name === 'alerts' ? 'page' : undefined}>{t('nav.alerts')}<AlertsBadge /></a>
             {costsAllowed && <a href="#/facture" aria-current={route.name === 'facture' ? 'page' : undefined}>{t('nav.costs')}</a>}
-            {costsAllowed && <a href="#/prix" aria-current={route.name === 'prix' ? 'page' : undefined}>{t('nav.prices')}</a>}
+            {costsAllowed && <a href="#/prix" aria-current={route.name === 'prix' ? 'page' : undefined}>{t('nav.prices')}<PricesBadge /></a>}
             <a href="#/docs" aria-current={route.name === 'docs' ? 'page' : undefined}>{t('nav.docs')}</a>
             {canAdmin && (
               <a href="#/admin" aria-current={adminRoute ? 'page' : undefined}>{t('nav.admin')}<PendingBadge n={pending} /></a>
@@ -188,13 +198,8 @@ function Workspace() {
                 <ProjectSelect />
                 <ZoneTreeSelect tree={tree} />
                 {route.name === 'usine' && resQ.data && <ResourceTreeSelect resources={resQ.data} />}
-                <label className="check"><input type="checkbox" checked={showLosses} onChange={(e) => setShowLosses(e.target.checked)} />{t('filter.losses')}</label>
-                {route.name === 'usine' && (
-                  <>
-                    <label className="check"><input type="checkbox" checked={animate} onChange={(e) => setAnimate(e.target.checked)} />{t('filter.animation')}</label>
-                    <TimeBar site={site} />
-                  </>
-                )}
+                {route.name !== 'usine' && <label className="check"><input type="checkbox" checked={showLosses} onChange={(e) => setShowLosses(e.target.checked)} />{t('filter.losses')}</label>}
+                {route.name === 'usine' && <TimeBar site={site} />}
               </div>
             </div>
           </div>
@@ -230,7 +235,6 @@ function Workspace() {
             : <LayersView site={site} tree={tree} initialResource={route.params.get('resource') ?? undefined} initialEntity={route.params.get('entity') ?? undefined} />
         ) : null}
         {graphQ.isFetching && route.name === 'usine' && <span className="busy" aria-hidden="true" />}
-        {route.name === 'usine' && <RefillPrompt timezone={timezone} />}
       </main>
     </div>
   )
