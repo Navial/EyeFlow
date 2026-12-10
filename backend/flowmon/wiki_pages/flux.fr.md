@@ -9,17 +9,16 @@ Tous les flux de l'usine dans un seul tableau, et **une fiche par flux** pour le
 
 ## La liste
 
-Une ligne par flux. Les colonnes se trient d'un clic sur leur titre.
+Une ligne par flux, **groupée par ressource** : chaque groupe a son titre (« Électricité (8) ») et ses flux. Les colonnes se trient d'un clic sur leur titre ; le tri joue à l'intérieur de chaque groupe.
 
 | Colonne | Ce qu'elle dit |
 |---|---|
-| **Ressource** | ce qui circule |
 | **De → Vers** | les deux équipements reliés |
 | **Usage / maximum** | consommation, transit, stockage ou perte, avec son maximum s'il y en a un |
-| **Origine de la valeur** | **Mesurée par un capteur**, **≈ Estimée**, **≈ Mixte** (mesure et estimation sur la période), **Relevé manuel**, **Sans capteur** (pertes, livraisons : pas mesurables directement ; dans la démo le simulateur en fournit la valeur, signalée « Valeur de démo (non mesurée) » dans le panneau de détail de la vue Usine ; l'application ne calcule pas encore de bilan), ou **Aucune source** (voir ci-dessous). Dans la démonstration, un badge **Simulé** s'ajoute quand la valeur vient d'un capteur simulé Sous la pastille, le **nom de la source** qui donne la valeur ; si un capteur en service ne parle pas, une ligne le dit : « Capteur jamais reçu » ou « Capteur muet depuis 3 h ». |
-| **Alertes** | les bascules et dérives en cours (voir [Origine de la valeur](wiki:sources)) ; les autres alertes (maximum dépassé, hors ouverture…) sont dans [Alertes](wiki:alertes) |
+| **Origine de la valeur** | **Mesurée par un capteur**, **≈ Estimée**, **≈ Mixte** (mesure et estimation sur la période), **Relevé manuel**, **Sans capteur** (pertes, livraisons : pas mesurables directement ; dans la démo le simulateur en fournit la valeur, signalée « Valeur de démo (non mesurée) » dans le panneau de détail de la vue Usine ; l'application ne calcule pas encore de bilan), ou **Aucune source** (voir ci-dessous). Dans la démonstration, un badge **Simulé** s'ajoute quand la valeur vient d'un capteur simulé Sur la même ligne, le **nom de la source** qui donne la valeur ; si un capteur en service ne parle pas, une icône d'avertissement le signale, avec « Capteur jamais reçu » ou « Capteur muet depuis 3 h » au survol. Un flux sans valeur affiche « Aucune valeur », avec « capteur jamais reçu » quand c'est la cause. Le tri par origine met en premier ce qu'il y a à traiter (sans valeur, capteur muet, estimations, relevés) et en dernier les capteurs en ordre. |
+| **Alertes** | (vide quand il n'y en a pas) les bascules et dérives en cours (voir [Origine de la valeur](wiki:sources)) ; les autres alertes (maximum dépassé, hors ouverture…) sont dans [Alertes](wiki:alertes) |
 
-Au-dessus, une recherche (ressource, équipement ou code) et trois filtres : la ressource, **Sans source** et **En alerte**. Ces deux cases affichent leur effectif : on voit d'un coup d'œil combien de flux restent à documenter ou à surveiller.
+Au-dessus, une recherche (ressource, équipement ou code) et un filtre par ressource. Dessous, une ligne de pastilles cliquables donne le compte de ce qui demande de l'attention : **Sans valeur**, **Capteur à vérifier**, **Estimés**, **En alerte**, **Sans source**. Un clic filtre la liste (on peut en combiner plusieurs) ; une pastille à zéro n'est pas affichée.
 
 > **« Aucune source » ne veut pas dire « aucune valeur ».** Un flux sans source déclarée ne reçoit de valeurs que par saisie directe, une heure à la fois (vue **Données** de l'[Administration](wiki:administration)) ; il n'y a pas d'import de fichier. La mention signale que flowmon ne sait pas d'où elles viennent, donc qu'il ne peut ni basculer sur une autre source, ni détecter une dérive. Dans la démonstration, tous les flux mesurés ont une source : un capteur **simulé** (badge **Simulé**), et un flux sans source n'y reçoit aucune valeur.
 

@@ -120,6 +120,14 @@ Consommations : qui consomme, quand, combien (le coût par équipement y est, bo
 - Colonne « Origine de la valeur » : sous la pastille, le nom de la source qui donne la valeur, et si un capteur en service ne parle pas, « Capteur jamais reçu » ou « Capteur muet depuis {durée} » (même règle d'état que la fiche du flux). Rien n'est écrit pour un flux sans capteur.
 - « Jamais reçu » ne vaut que pour un capteur : une estimation ou des relevés manuels qui n'ont encore rien fourni affichent « Aucune valeur », avec la raison au survol (le flux dont l'estimation dépend n'a pas de valeur ; aucun relevé saisi).
 
+## Flux : lisibilité (10/12/2026)
+
+- Liste groupée par ressource (titre « Électricité (8) ») au lieu d'une colonne Ressource ; le tri joue à l'intérieur des groupes.
+- Origine de la valeur sur une seule ligne : pastille, nom de la source (tronqué, nom complet au survol), icône d'avertissement si le capteur est muet ou jamais reçu ; « Aucune valeur · capteur jamais reçu » dans une seule pastille quand il n'y a rien.
+- Résumé en pastilles cliquables (Sans valeur, Capteur à vérifier, Estimés, En alerte, Sans source) à la place des deux cases à cocher ; pastille à 0 masquée sauf si active. Tri par origine : à traiter d'abord.
+- Cellule Alertes vide quand il n'y a rien.
+- Refusé par Victor : fusionner « De → Vers » et « Usage / maximum » dans une même cellule. Les deux colonnes restent séparées.
+
 ## Règles permanentes
 
 - Les secrets (clé DeepL, SMTP, jetons) sont uniquement dans `.env` ou l'environnement, jamais dans le dépôt, la doc ni les exemples.

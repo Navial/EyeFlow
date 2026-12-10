@@ -3,7 +3,7 @@ import type { FlowOverview, FlowSource, SourceEvent } from '../../api/types'
 import { setCurrentLang } from '../../i18n/core'
 import {
   NO_FILTERS, DEFAULT_SORT, alertCount, buildCreateBody, buildPatch, canCompare, comparisonSource, controlRows, descriptionText, draftFrom, filterFlows, findExisting,
-  flowCode, flowCounts, flowEvents, fold, hasFilters, isAlerting, isDirty, isWithoutSource, newFlowProblems, nextSort, originRank, originState, parseStep,
+  flowCode, flowCounts, flowEvents, fold, groupByResource, hasFilters, hasNoValue, hasSensorIssue, isEstimated, isAlerting, isDirty, isWithoutSource, newFlowProblems, nextSort, originRank, originState, parseStep,
   pathLabel, sensorIssueText, sortFlows, toleranceValue, trajetProblems, usageSummary, hasLowPct, isLowPct, lowPctProblems, parseLowPct, type NewFlowDraft,
 } from './model'
 
@@ -74,18 +74,33 @@ describe('résumé d’un flux', () => {
     expect(isWithoutSource(flow('a>b:elec', { mode: 'computed' }))).toBe(false)
     expect(isWithoutSource(flow('a>b:elec', { sources_count: 1 }))).toBe(false)
   })
-  it('rang de l’origine : capteur < relevé < estimation < calculée < en attente < sans source avec données < sans rien', () => {
+  it('rang de l’origine, ce qui est à traiter d’abord : sans valeur < ni source ni mesure < capteur muet < capteur jamais reçu < estimation < relevé < capteur en ordre < calculée < sans source', () => {
     const ranks = [
-      originRank(flow('a>b:elec', { sources_count: 1, reference_kind: 'sensor' })),
-      originRank(flow('a>b:elec', { sources_count: 1, reference_kind: 'manual' })),
-      originRank(flow('a>b:elec', { sources_count: 1, reference_kind: 'estimate' })),
-      originRank(flow('a>b:elec', { mode: 'computed' })),
       originRank(flow('a>b:elec', { sources_count: 1 })),
-      originRank(flow('a>b:elec')),
       originRank(flow('a>b:elec', { has_data: false })),
+      originRank(flow('a>b:elec', { sources_count: 1, reference_kind: 'estimate', sensor_issue: { state: 'silent', hours: 3 } })),
+      originRank(flow('a>b:elec', { sources_count: 1, reference_kind: 'estimate', sensor_issue: { state: 'never', hours: null } })),
+      originRank(flow('a>b:elec', { sources_count: 1, reference_kind: 'estimate' })),
+      originRank(flow('a>b:elec', { sources_count: 1, reference_kind: 'manual' })),
+      originRank(flow('a>b:elec', { sources_count: 1, reference_kind: 'sensor' })),
+      originRank(flow('a>b:elec', { mode: 'computed' })),
+      originRank(flow('a>b:elec')),
     ]
     expect(ranks).toEqual([...ranks].sort((a, b) => a - b))
-    expect(new Set(ranks).size).toBe(7)
+    expect(new Set(ranks).size).toBe(9)
+  })
+  it('sans valeur, capteur à vérifier, estimé : les trois pastilles du résumé', () => {
+    const waiting = flow('a>b:elec', { sources_count: 1, sensor_issue: { state: 'never', hours: null } })
+    const estimated = flow('c>d:elec', { sources_count: 1, reference_kind: 'estimate', sensor_issue: { state: 'silent', hours: 5 } })
+    const fine = flow('e>f:elec', { sources_count: 1, reference_kind: 'sensor' })
+    expect([waiting, estimated, fine].map(hasNoValue)).toEqual([true, false, false])
+    expect([waiting, estimated, fine].map(hasSensorIssue)).toEqual([true, true, false])
+    expect([waiting, estimated, fine].map(isEstimated)).toEqual([false, true, false])
+    const all = [waiting, estimated, fine]
+    expect(codes(filterFlows(all, { ...NO_FILTERS, noValue: true }))).toEqual(['a>b:elec'])
+    expect(codes(filterFlows(all, { ...NO_FILTERS, sensorIssue: true }))).toEqual(['a>b:elec', 'c>d:elec'])
+    expect(codes(filterFlows(all, { ...NO_FILTERS, estimated: true, sensorIssue: true }))).toEqual(['c>d:elec'])
+    expect(hasFilters({ ...NO_FILTERS, estimated: true })).toBe(true)
   })
 })
 
@@ -122,14 +137,14 @@ describe('filtres de la liste', () => {
     expect(fold('Électricité À Ça')).toBe('electricite a ca')
   })
   it('effectifs des cases à cocher : sur l’ensemble, avant filtre', () => {
-    expect(flowCounts(FLOWS)).toEqual({ total: 7, noSource: 2, alerting: 2 })
+    expect(flowCounts(FLOWS)).toEqual({ total: 7, noSource: 2, alerting: 2, noValue: 1, sensorIssue: 0, estimated: 1 })
   })
 })
 
 // ----------------------------------------------------------------------------- tri
 describe('tri de la liste', () => {
-  it('par défaut : ressource croissante, égalités par trajet', () => {
-    expect(DEFAULT_SORT).toEqual({ key: 'resource', dir: 'asc' })
+  it('par défaut : flux groupés par ressource croissante, puis par trajet', () => {
+    expect(DEFAULT_SORT).toEqual({ key: 'path', dir: 'asc' })
     const sorted = sortFlows(FLOWS, DEFAULT_SORT, rn, 'fr')
     expect(sorted.map((f) => f.resource)).toEqual(['air', 'elec', 'elec', 'elec', 'elec', 'pse', 'vapeur'])
     expect(codes(sorted).slice(1, 5)).toEqual(['res>tab:elec', 'tab>comp:elec', 'tab>osmo:elec', 'tab>prem:elec'])
@@ -139,10 +154,11 @@ describe('tri de la liste', () => {
     sortFlows(FLOWS, { key: 'path', dir: 'desc' })
     expect(codes(FLOWS)).toEqual(before)
   })
-  it('décroissant = l’inverse du croissant', () => {
-    const asc = codes(sortFlows(FLOWS, { key: 'path', dir: 'asc' }, rn, 'fr'))
-    const desc = codes(sortFlows(FLOWS, { key: 'path', dir: 'desc' }, rn, 'fr'))
-    expect(desc).toEqual([...asc].reverse())
+  it('décroissant : les groupes gardent leur ordre, l’ordre s’inverse à l’intérieur de chaque groupe', () => {
+    const asc = sortFlows(FLOWS, { key: 'path', dir: 'asc' }, rn, 'fr')
+    const desc = sortFlows(FLOWS, { key: 'path', dir: 'desc' }, rn, 'fr')
+    expect(desc.map((f) => f.resource)).toEqual(asc.map((f) => f.resource))
+    expect(codes(desc).slice(1, 5)).toEqual([...codes(asc).slice(1, 5)].reverse())
   })
   it('par usage : consommation, transit, stockage, perte', () => {
     const rows = [flow('a>b:elec', { loss: true }), flow('c>d:elec', { usage: 'storage' }), flow('e>f:elec', { usage: 'transit' }), flow('g>h:elec')]
@@ -152,22 +168,26 @@ describe('tri de la liste', () => {
     const rows = [flow('a>b:elec'), flow('c>d:elec', { max: 50 }), flow('e>f:elec', { max: 10 })]
     expect(codes(sortFlows(rows, { key: 'usage', dir: 'asc' }))).toEqual(['e>f:elec', 'c>d:elec', 'a>b:elec'])
   })
-  it('par origine : capteur d’abord, sans source en dernier', () => {
+  it('par origine : à l’intérieur d’une ressource, le plus à traiter d’abord, sans source en dernier', () => {
     const sorted = sortFlows(FLOWS, { key: 'origin', dir: 'asc' }, rn, 'fr')
-    expect(sorted[0].reference_kind).toBe('sensor')
-    expect(codes(sorted).slice(-2)).toEqual(['tab>prem:elec', 'form>dech:pse'])
+    expect(codes(sorted)).toEqual(['comp>air:air', 'tab>osmo:elec', 'res>tab:elec', 'tab>comp:elec', 'tab>prem:elec', 'form>dech:pse', 'chaud>form:vapeur'])
+  })
+  it('groupByResource : un groupe par ressource, dans l’ordre du tri', () => {
+    const groups = groupByResource(sortFlows(FLOWS, DEFAULT_SORT, rn, 'fr'))
+    expect(groups.map((g) => [g.resource, g.rows.length])).toEqual([['air', 1], ['elec', 4], ['pse', 1], ['vapeur', 1]])
+    expect(groupByResource([])).toEqual([])
   })
   it('par alertes : les plus nombreuses d’abord en un clic', () => {
     const next = nextSort(DEFAULT_SORT, 'alerts')
     expect(next).toEqual({ key: 'alerts', dir: 'desc' })
     const sorted = sortFlows(FLOWS, next, rn, 'fr')
-    expect(codes(sorted).slice(0, 2).sort()).toEqual(['res>tab:elec', 'tab>comp:elec'])
-    expect(alertCount(sorted[2])).toBe(0)
+    expect(codes(sorted).slice(1, 3).sort()).toEqual(['res>tab:elec', 'tab>comp:elec'])
+    expect(alertCount(sorted[3])).toBe(0)
   })
   it('clic sur l’en-tête : même colonne = on inverse, autre colonne = croissant', () => {
-    expect(nextSort({ key: 'resource', dir: 'asc' }, 'resource')).toEqual({ key: 'resource', dir: 'desc' })
-    expect(nextSort({ key: 'resource', dir: 'desc' }, 'resource')).toEqual({ key: 'resource', dir: 'asc' })
-    expect(nextSort({ key: 'resource', dir: 'desc' }, 'path')).toEqual({ key: 'path', dir: 'asc' })
+    expect(nextSort({ key: 'origin', dir: 'asc' }, 'origin')).toEqual({ key: 'origin', dir: 'desc' })
+    expect(nextSort({ key: 'origin', dir: 'desc' }, 'origin')).toEqual({ key: 'origin', dir: 'asc' })
+    expect(nextSort({ key: 'origin', dir: 'desc' }, 'path')).toEqual({ key: 'path', dir: 'asc' })
   })
 })
 

@@ -60,6 +60,11 @@ export function sensorIssueText(issue: FlowOverview['sensor_issue']): string | n
   if (issue.state === 'never') return translate('flows.origin.sensor.never')
   return issue.hours ? translate('flows.origin.sensor.silentFor', { d: hoursLabel(issue.hours) }) : translate('flows.origin.sensor.silent')
 }
+/** Même phrase commençant par une minuscule, pour la suivre dans une pastille : « Aucune valeur · capteur jamais reçu ». */
+export const sensorIssueInline = (issue: FlowOverview['sensor_issue']): string | null => {
+  const text = sensorIssueText(issue)
+  return text ? text.charAt(0).toLowerCase() + text.slice(1) : null
+}
 
 /** « 5 h », « 2 j 4 h », « 3 j » (mêmes textes que la durée des alertes). */
 function hoursLabel(hours: number): string {
@@ -68,13 +73,29 @@ function hoursLabel(hours: number): string {
   return h === 0 ? translate('alerts.dur.d', { d }) : translate('alerts.dur.dh', { d, h })
 }
 
-/** Rang de tri de l'origine : capteur, relevé manuel, estimation, calculée, en attente, aucune source. */
-export function originRank(f: Pick<FlowOverview, 'mode' | 'sources_count' | 'reference_kind' | 'has_data'>): number {
+type OriginFields = Pick<FlowOverview, 'mode' | 'sources_count' | 'reference_kind' | 'has_data'> & Partial<Pick<FlowOverview, 'sensor_issue'>>
+
+/** « Sans valeur » : des sources mais aucune valeur (`waiting`), ou ni source ni mesure. */
+export const hasNoValue = (f: OriginFields): boolean => {
+  const state = originState(f)
+  return state === 'waiting' || (state === 'none' && !f.has_data)
+}
+/** Un capteur en service qui ne parle pas (jamais reçu ou muet). */
+export const hasSensorIssue = (f: Pick<FlowOverview, 'sensor_issue'>): boolean => !!f.sensor_issue
+/** La valeur vient d'une estimation. */
+export const isEstimated = (f: OriginFields): boolean => originState(f) === 'value' && f.reference_kind === 'estimate'
+
+/**
+ * Rang de tri de l'origine : ce qui est à traiter d'abord. Sans valeur, capteur muet, capteur jamais reçu (une autre source donne la valeur),
+ * puis estimation, relevé manuel, capteur en ordre, calculée, flux sans source (valeurs enregistrées directement).
+ */
+export function originRank(f: OriginFields): number {
+  if (hasNoValue(f)) return originState(f) === 'waiting' ? 0 : 1
+  if (f.sensor_issue && originState(f) !== 'computed' && originState(f) !== 'none') return f.sensor_issue.state === 'silent' ? 2 : 3
   switch (originState(f)) {
-    case 'value': return f.reference_kind === 'sensor' ? 0 : f.reference_kind === 'manual' ? 1 : 2
-    case 'computed': return 3
-    case 'waiting': return 4
-    default: return f.has_data ? 5 : 6
+    case 'value': return f.reference_kind === 'estimate' ? 4 : f.reference_kind === 'manual' ? 5 : 6
+    case 'computed': return 7
+    default: return 8
   }
 }
 
@@ -85,9 +106,14 @@ export interface FlowFilters {
   text: string
   noSource: boolean
   alerting: boolean
+  /** Sans valeur / capteur à vérifier / valeur estimée : les pastilles de la ligne de résumé. */
+  noValue: boolean
+  sensorIssue: boolean
+  estimated: boolean
 }
-export const NO_FILTERS: FlowFilters = { resource: '', text: '', noSource: false, alerting: false }
-export const hasFilters = (f: FlowFilters): boolean => f.resource !== '' || f.text.trim() !== '' || f.noSource || f.alerting
+export const NO_FILTERS: FlowFilters = { resource: '', text: '', noSource: false, alerting: false, noValue: false, sensorIssue: false, estimated: false }
+export const hasFilters = (f: FlowFilters): boolean =>
+  f.resource !== '' || f.text.trim() !== '' || f.noSource || f.alerting || f.noValue || f.sensorIssue || f.estimated
 
 /** Minuscules sans accents : « electricite » trouve « Électricité ». */
 export function fold(s: string): string {
@@ -104,23 +130,29 @@ export function filterFlows(rows: readonly FlowOverview[], filters: FlowFilters,
     if (filters.resource && f.resource !== filters.resource) return false
     if (filters.noSource && !isWithoutSource(f)) return false
     if (filters.alerting && !isAlerting(f)) return false
+    if (filters.noValue && !hasNoValue(f)) return false
+    if (filters.sensorIssue && !hasSensorIssue(f)) return false
+    if (filters.estimated && !isEstimated(f)) return false
     if (words.length === 0) return true
     const hay = fold([resourceName(f.resource), fromName(f), toName(f), f.code, f.description ?? ''].join(' '))
     return words.every((w) => hay.includes(w))
   })
 }
 
-export interface FlowCounts { total: number; noSource: number; alerting: number }
-/** Effectifs affichés à côté des cases « Sans source » et « En alerte » (sur l'ensemble des flux, avant filtre). */
+export interface FlowCounts { total: number; noSource: number; alerting: number; noValue: number; sensorIssue: number; estimated: number }
+/** Effectifs de la ligne de résumé (sur l'ensemble des flux, avant filtre). */
 export function flowCounts(rows: readonly FlowOverview[]): FlowCounts {
-  return { total: rows.length, noSource: rows.filter(isWithoutSource).length, alerting: rows.filter(isAlerting).length }
+  return {
+    total: rows.length, noSource: rows.filter(isWithoutSource).length, alerting: rows.filter(isAlerting).length,
+    noValue: rows.filter(hasNoValue).length, sensorIssue: rows.filter(hasSensorIssue).length, estimated: rows.filter(isEstimated).length,
+  }
 }
 
 // ----------------------------------------------------------------------------- tri
-export type SortKey = 'resource' | 'path' | 'usage' | 'origin' | 'alerts'
+export type SortKey = 'path' | 'usage' | 'origin' | 'alerts'
 export type SortDir = 'asc' | 'desc'
 export interface Sort { key: SortKey; dir: SortDir }
-export const DEFAULT_SORT: Sort = { key: 'resource', dir: 'asc' }
+export const DEFAULT_SORT: Sort = { key: 'path', dir: 'asc' }
 
 /** Clic sur un en-tête : même colonne = on inverse ; autre colonne = ordre croissant (décroissant pour les alertes : les plus nombreuses d'abord). */
 export function nextSort(current: Sort, key: SortKey): Sort {
@@ -138,7 +170,6 @@ export function sortFlows(rows: readonly FlowOverview[], sort: Sort, resourceNam
   const byResource = (a: FlowOverview, b: FlowOverview) => cmp(resourceName(a.resource), resourceName(b.resource))
   const primary = (a: FlowOverview, b: FlowOverview): number => {
     switch (sort.key) {
-      case 'resource': return byResource(a, b)
       case 'path': return byPath(a, b)
       case 'usage': return usageRank(a) - usageRank(b) || (a.max ?? Infinity) - (b.max ?? Infinity)
       case 'origin': return originRank(a) - originRank(b)
@@ -146,7 +177,8 @@ export function sortFlows(rows: readonly FlowOverview[], sort: Sort, resourceNam
     }
   }
   const sign = sort.dir === 'asc' ? 1 : -1
-  return [...rows].sort((a, b) => sign * primary(a, b) || byResource(a, b) || byPath(a, b) || a.code.localeCompare(b.code))
+  // Les flux restent groupés par ressource (ordre alphabétique) ; la colonne choisie ordonne les flux à l'intérieur de chaque groupe.
+  return [...rows].sort((a, b) => byResource(a, b) || sign * primary(a, b) || byPath(a, b) || a.code.localeCompare(b.code))
 }
 
 // ----------------------------------------------------------------------------- étapes de la fiche
@@ -308,4 +340,16 @@ export function flowEvents(events: readonly SourceEvent[], sources: readonly Pic
       gapPct: e.gap_pct ?? null, tolerancePct: e.tolerance_pct ?? null, startedAt: e.started_at, endedAt: e.ended_at,
     }))
     .sort((a, b) => Number(b.open) - Number(a.open) || Date.parse(b.startedAt) - Date.parse(a.startedAt) || b.id - a.id)
+}
+
+export interface FlowGroup { resource: string; rows: FlowOverview[] }
+/** Regroupe des flux triés par ressource (`sortFlows` les met déjà côte à côte) : un groupe par ressource, dans l'ordre reçu. */
+export function groupByResource(rows: readonly FlowOverview[]): FlowGroup[] {
+  const groups: FlowGroup[] = []
+  for (const f of rows) {
+    const last = groups[groups.length - 1]
+    if (last && last.resource === f.resource) last.rows.push(f)
+    else groups.push({ resource: f.resource, rows: [f] })
+  }
+  return groups
 }

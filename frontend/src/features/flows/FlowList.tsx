@@ -2,19 +2,26 @@ import { ArrowDown, ArrowUp, ArrowUpDown, Plus, Search } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useFlowsOverview } from '../../api/flows'
 import { useResources } from '../../api/queries'
-import type { FlowOverview, Resource } from '../../api/types'
+import type { FlowOverview } from '../../api/types'
 import { ErrorText } from '../../components/ErrorText'
 import { Icon } from '../../components/Icon'
 import { useLang, useT, type TKey } from '../../i18n'
 import { routeHref } from '../../state/route'
 import { useCanEdit } from '../edit/useCanEdit'
 import {
-  DEFAULT_SORT, NO_FILTERS, filterFlows, flowCounts, hasFilters, nextSort, pathLabel, sortFlows, usageSummary, type FlowFilters, type Sort, type SortKey,
+  DEFAULT_SORT, NO_FILTERS, filterFlows, flowCounts, groupByResource, hasFilters, nextSort, pathLabel, sortFlows, usageSummary, type FlowFilters, type Sort, type SortKey,
 } from './model'
 import { AlertPills, OriginBadge, ResourceLabel } from './parts'
 
+const CHIPS: { key: 'noValue' | 'sensorIssue' | 'estimated' | 'alerting' | 'noSource'; label: TKey }[] = [
+  { key: 'noValue', label: 'flows.chip.noValue' },
+  { key: 'sensorIssue', label: 'flows.chip.sensor' },
+  { key: 'estimated', label: 'flows.chip.estimated' },
+  { key: 'alerting', label: 'flows.chip.alerting' },
+  { key: 'noSource', label: 'flows.chip.noSource' },
+]
+
 const COLUMNS: { key: SortKey; label: TKey }[] = [
-  { key: 'resource', label: 'flows.col.resource' },
   { key: 'path', label: 'flows.col.path' },
   { key: 'usage', label: 'flows.col.usage' },
   { key: 'origin', label: 'flows.col.origin' },
@@ -43,6 +50,7 @@ export function FlowList() {
     const used = new Set((rows ?? []).map((f) => f.resource))
     return [...used].map((code) => ({ code, name: resources.get(code)?.name ?? code })).sort((a, b) => a.name.localeCompare(b.name, lang))
   }, [rows, resources, lang])
+  const groups = useMemo(() => groupByResource(shown), [shown])
   const set = (patch: Partial<FlowFilters>) => setFilters((f) => ({ ...f, ...patch }))
 
   const newButton = canEdit ? <a className="btn btn-solid" href={routeHref('flux', { new: '1' })}><Icon icon={Plus} size={16} />{t('flows.new')}</a> : null
@@ -88,9 +96,13 @@ export function FlowList() {
                 {resourceChoices.map((r) => <option key={r.code} value={r.code}>{r.name}</option>)}
               </select>
             </label>
-            <label className="check"><input type="checkbox" checked={filters.noSource} onChange={(e) => set({ noSource: e.target.checked })} />{t('flows.filter.noSource', { n: counts.noSource })}</label>
-            <label className="check"><input type="checkbox" checked={filters.alerting} onChange={(e) => set({ alerting: e.target.checked })} />{t('flows.filter.alerting', { n: counts.alerting })}</label>
             {hasFilters(filters) && <button type="button" className="link-btn" onClick={() => setFilters(NO_FILTERS)}>{t('flows.filter.clear')}</button>}
+          </div>
+
+          <div className="fx-summary" role="group" aria-label={t('flows.chip.label')}>
+            {CHIPS.filter((c) => counts[c.key] > 0 || filters[c.key]).map((c) => (
+              <button key={c.key} type="button" className="fx-chip" aria-pressed={filters[c.key]} onClick={() => set({ [c.key]: !filters[c.key] })}>{t(c.label, { n: counts[c.key] })}</button>
+            ))}
           </div>
 
           <p className="muted fx-count" role="status" aria-live="polite">{t('flows.shown', { n: shown.length, total: rows.length })}</p>
@@ -119,9 +131,14 @@ export function FlowList() {
                     })}
                   </tr>
                 </thead>
-                <tbody>
-                  {shown.map((f) => <FlowRow key={f.code} flow={f} resource={resources.get(f.resource)} />)}
-                </tbody>
+                {groups.map((g) => (
+                  <tbody key={g.resource}>
+                    <tr className="fx-group">
+                      <th scope="colgroup" colSpan={COLUMNS.length}><ResourceLabel resource={resources.get(g.resource)} code={g.resource} /><span className="fx-count">({g.rows.length})</span></th>
+                    </tr>
+                    {g.rows.map((f) => <FlowRow key={f.code} flow={f} />)}
+                  </tbody>
+                ))}
               </table>
             </div>
           )}
@@ -131,7 +148,7 @@ export function FlowList() {
   )
 }
 
-function FlowRow({ flow: f, resource }: { flow: FlowOverview; resource: Resource | undefined }) {
+function FlowRow({ flow: f }: { flow: FlowOverview }) {
   const href = routeHref('flux', { flow: f.code })
   // Toute la ligne est cliquable à la souris ; au clavier, c'est le lien du trajet (un seul arrêt de tabulation par ligne).
   const open = (e: React.MouseEvent) => {
@@ -140,7 +157,6 @@ function FlowRow({ flow: f, resource }: { flow: FlowOverview; resource: Resource
   }
   return (
     <tr className="fx-row" onClick={open}>
-      <td><ResourceLabel resource={resource} code={f.resource} /></td>
       <td><a className="fx-open" href={href}>{pathLabel(f)}</a></td>
       <td className="fx-usage">{usageSummary(f)}</td>
       <td><OriginBadge flow={f} detail /></td>

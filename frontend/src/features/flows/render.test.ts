@@ -89,7 +89,9 @@ describe('liste des flux (rendu)', () => {
   })
   it('colonnes demandées', () => {
     const out = list()
-    for (const col of ['Ressource', 'De → Vers', 'Usage / maximum', 'Origine de la valeur', 'Alertes']) expect(out, col).toContain(col)
+    for (const col of ['De → Vers', 'Usage / maximum', 'Origine de la valeur', 'Alertes']) expect(out, col).toContain(col)
+    expect(out.slice(out.indexOf('<thead>'), out.indexOf('</thead>'))).not.toContain('Ressource')                  // la ressource est un titre de groupe, plus une colonne
+    expect(out).toContain('fx-group')
   })
   it('origine : capteur, estimation, « aucune source », calculée', () => {
     const out = list()
@@ -109,10 +111,11 @@ describe('liste des flux (rendu)', () => {
   it('alerte : la dérive en cours est dite dans la ligne', () => {
     expect(list()).toMatch(/1 dérive/)
   })
-  it('effectifs à côté des cases à cocher', () => {
+  it('résumé en pastilles : seulement celles qui ont des flux', () => {
     const out = list()
-    expect(out).toContain('Sans source (1)')
-    expect(out).toContain('En alerte (1)')
+    expect(out).toContain('Sans source : 1')
+    expect(out).toContain('En alerte : 1')
+    expect(out).not.toContain('Capteur à vérifier')              // aucun capteur muet : pas de pastille à 0
   })
   it('« Nouveau flux » seulement avec le droit de modifier', () => {
     expect(list()).toContain('href="#/flux?new=1"')
