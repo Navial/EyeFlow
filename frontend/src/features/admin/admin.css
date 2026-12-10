@@ -56,3 +56,17 @@
   .audit-detail-row { margin-bottom: 8px; display: block; }
   .audit-detail-row td { border: 1px solid var(--line); border-top: 0; border-radius: 0 0 10px 10px; }
 }
+
+/* capteurs et jetons d'envoi */
+.sn-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; }
+.sn-url { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-left: 4px; }
+.sn-url code, .sn-table code { font-size: 13px; overflow-wrap: anywhere; }
+.sn-code { font-weight: 600; overflow-wrap: anywhere; }
+.sn-model { display: block; font-size: 12.5px; }
+.sn-state.is-warn { border-color: var(--warn); border-style: dashed; background: var(--warn-soft); color: var(--warn); gap: 4px; }
+.sn-state.is-ok { border-color: var(--line-strong); color: var(--ink); }
+.sn-state.is-muted { color: var(--muted); }
+.sn-revoked td { color: var(--muted); }
+.sn-revoked .sn-state { margin-left: 8px; }
+.sn-new { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; }
+.sn-new .form-field { flex: 1 1 240px; max-width: 360px; }

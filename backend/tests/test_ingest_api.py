@@ -383,13 +383,15 @@ def test_sensors_list_keeps_its_fields_and_adds_the_reception_state(admin, anon,
                 "last_ts", "last_origin", "hours_since_last"}
     new_keys = {"unit", "nature", "factor", "rollover", "max_gap_minutes", "ingestable", "last_reading", "reading_count", "last_hour", "state", "source_code",
                 "kind"}
-    assert old_keys | new_keys == set(rows["cpt_idx"])
+    names_keys = {"from_name", "from_names", "to_name", "to_names", "level_entity_name", "level_entity_names"}
+    assert old_keys | new_keys | names_keys == set(rows["cpt_idx"])
     idx = rows["cpt_idx"]
     assert idx["flow_code"] == F4 and idx["unit"] == "kWh" and idx["nature"] == "index" and idx["factor"] == 2 and idx["rollover"] is None
     assert idx["max_gap_minutes"] == 15 and idx["ingestable"] is True and idx["state"] == "ok" and idx["source_code"] == "cpt_idx"
     assert idx["reading_count"] >= 5 and idx["last_reading"]["value"] == 1040.0 and idx["last_reading"]["ts"].startswith("2026-10-28T13:34")
     assert idx["last_reading"]["received_at"].startswith("2026-10-28T13:30")
     assert idx["last_hour"].startswith("2026-10-28T12:00")                                           # heure locale (UTC+1) : la dernière heure agrégée est 11 h UTC
+    assert idx["from_name"] and idx["to_name"] and idx["level_entity_name"] is None       # le capteur d'un flux dit entre quels équipements il mesure
     assert rows["cpt_never"]["state"] == "never" and rows["cpt_never"]["reading_count"] == 0 and rows["cpt_never"]["last_reading"] is None
     assert rows["cpt_never"]["last_hour"] is None and rows["cpt_never"]["nature"] == "rate"
     assert rows["cpt_silent"]["state"] == "silent"                                                    # 7 h, il y a plus de 2 h (stale_after_hours de sa source)
@@ -397,6 +399,7 @@ def test_sensors_list_keeps_its_fields_and_adds_the_reception_state(admin, anon,
     assert sim["ingestable"] is False and sim["state"] is None and sim["last_reading"] is None
     level = next(r for r in rows.values() if r["level_entity"])
     assert level["ingestable"] is False and level["state"] is None and level["nature"] is None and level["flow_code"] is None
+    assert level["level_entity_name"] and level["from_name"] is None and level["to_name"] is None       # un capteur de niveau dit de quel stock il vient
     assert level["kind"] == "level" and idx["kind"] == "flow" and level["factor"] is None                  # capteur de niveau simulé : rien à régler
     CLOCK[0] = NOW
 

@@ -23,6 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from .. import audit, ingest
 from ..live import utc_now
 from .auth_deps import ApiError, IngestSession, ingest_session, require_permission
+from .i18n import Names, get_names
 from .util import get_conn, get_site, local_iso
 
 router = APIRouter(tags=["Capteurs"])
@@ -55,13 +56,15 @@ def post_readings(body: ReadingsIn, request: Request, session: IngestSession = D
 # --------------------------------------------------------------------------- état des capteurs
 SENSORS_SQL = """
     SELECT s.code, s.model, s.protocol, s.status, s.installed_at, s.notes, f.code AS flow_code, f.measurement_mode,
-           s.entity_code AS level_entity, s.resource_code AS level_resource, lm.last_ts, lm.last_origin,
+           s.entity_code AS level_entity, s.resource_code AS level_resource, e.name AS level_entity_name,
+           f.from_entity, f.to_entity, ef.name AS from_name, et.name AS to_name, lm.last_ts, lm.last_origin,
            s.flow_id, COALESCE(f.active, FALSE) AS flow_active, COALESCE(e.active, FALSE) AS entity_active, s.nature, s.factor, s.rollover, s.max_gap_minutes, r.unit,
            lr.ts AS reading_ts, lr.value AS reading_value, lr.received_at AS reading_received_at, COALESCE(rc.n, 0) AS reading_count,
            src.code AS source_code, src.stale_after_hours, agg.last_hour,
            COALESCE((SELECT array_agg(fs.source_id) FROM flow_source fs
                      WHERE fs.sensor_id = s.sensor_id AND fs.kind = 'sensor' AND fs.status <> 'retired'), '{}') AS source_ids
     FROM sensor s LEFT JOIN flow f ON f.flow_id = s.flow_id LEFT JOIN entity e ON e.code = s.entity_code
+    LEFT JOIN entity ef ON ef.code = f.from_entity LEFT JOIN entity et ON et.code = f.to_entity
     LEFT JOIN resource r ON r.code = COALESCE(f.resource_code, s.resource_code)
     LEFT JOIN LATERAL (
         (SELECT ts AS last_ts, origin AS last_origin FROM measurement WHERE flow_id = s.flow_id ORDER BY ts DESC LIMIT 1)
@@ -81,7 +84,7 @@ SENSORS_SQL = """
 
 
 @router.get("/sensors", summary="Capteurs : statut, protocole, dernière valeur, et pour un capteur réel : réglages, dernière lecture reçue, état")
-def sensors(request: Request, conn=Depends(get_conn), site=Depends(get_site)):
+def sensors(request: Request, conn=Depends(get_conn), site=Depends(get_site), names: Names = Depends(get_names)):
     """`kind` : `flow` (capteur d'un flux, `flow_code`) ou `level` (capteur de niveau d'un stock : `level_entity` + `level_resource`).
     `last_ts` / `last_origin` / `hours_since_last` : dernière valeur HORAIRE du flux (ou relevé de niveau). `ingestable` : le capteur reçoit des lectures
     (pas un capteur simulé ou retiré). Pour lui seulement : `nature`, `factor`, `rollover`, `max_gap_minutes`, `last_reading`
@@ -96,6 +99,9 @@ def sensors(request: Request, conn=Depends(get_conn), site=Depends(get_site)):
                                              "flow_active": r["flow_active"], "entity_code": r["level_entity"],
                                              "entity_active": r["entity_active"]}) is None
         r["kind"] = "flow" if r["flow_id"] is not None else "level"
+        from_entity, to_entity = r.pop("from_entity"), r.pop("to_entity")
+        r["from_names"], r["to_names"] = (names.of("entity", from_entity), names.of("entity", to_entity)) if from_entity else (None, None)   # à quoi sert le capteur,
+        r["level_entity_names"] = names.of("entity", r["level_entity"]) if r["level_entity"] else None                                       # noms traduits comme /flows/overview
         r["installed_at"] = r["installed_at"].isoformat() if r["installed_at"] else None
         r["hours_since_last"] = None if r["last_ts"] is None else max(0.0, round((db_now - r["last_ts"]).total_seconds() / 3600, 1))
         r["last_ts"] = local_iso(r["last_ts"], tz)

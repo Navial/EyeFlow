@@ -67,7 +67,7 @@ export const sensorIssueInline = (issue: FlowOverview['sensor_issue']): string |
 }
 
 /** « 5 h », « 2 j 4 h », « 3 j » (mêmes textes que la durée des alertes). */
-function hoursLabel(hours: number): string {
+export function hoursLabel(hours: number): string {
   if (hours < 24) return translate('alerts.dur.h', { h: hours })
   const d = Math.floor(hours / 24), h = hours % 24
   return h === 0 ? translate('alerts.dur.d', { d }) : translate('alerts.dur.dh', { d, h })

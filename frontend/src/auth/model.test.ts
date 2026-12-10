@@ -81,11 +81,11 @@ describe('permissions', () => {
       expect(f({ kind: 'must_change', user: user({ permissions: ['users.manage', 'audit.read', 'data.correct'] }) })).toBe(false)
     }
   })
-  it('sections autorisées dans l’ordre des onglets : l’administrateur voit trois sections, le gestionnaire seulement « Données »', () => {
-    const admin3 = { kind: 'ready', user: user({ role: 'admin', permissions: ['data.read', 'users.manage', 'audit.read', 'data.correct'] }) } as const
+  it('sections autorisées dans l’ordre des onglets : l’administrateur voit quatre sections, le gestionnaire « Capteurs » et « Données »', () => {
+    const admin3 = { kind: 'ready', user: user({ role: 'admin', permissions: ['data.read', 'users.manage', 'config.edit', 'audit.read', 'data.correct'] }) } as const
     const manager = { kind: 'ready', user: user({ role: 'manager', permissions: ['data.read', 'data.correct', 'config.edit'] }) } as const
-    expect(allowedAdminSections(admin3)).toEqual(['accounts', 'audit', 'data'])
-    expect(allowedAdminSections(manager)).toEqual(['data'])
+    expect(allowedAdminSections(admin3)).toEqual(['accounts', 'sensors', 'audit', 'data'])
+    expect(allowedAdminSections(manager)).toEqual(['sensors', 'data'])
     expect(allowedAdminSections({ kind: 'ready', user: user() })).toEqual([])
     expect(allowedAdminSections({ kind: 'off' })).toEqual([])
   })
@@ -93,6 +93,7 @@ describe('permissions', () => {
     expect(parseAdminSection('audit')).toBe('audit')
     expect(parseAdminSection('accounts')).toBe('accounts')
     expect(parseAdminSection('data')).toBe('data')
+    expect(parseAdminSection('sensors')).toBe('sensors')
     expect(parseAdminSection('autre')).toBeNull()
     expect(parseAdminSection('')).toBeNull()
     expect(parseAdminSection(null)).toBeNull()

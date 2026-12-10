@@ -128,6 +128,14 @@ Consommations : qui consomme, quand, combien (le coût par équipement y est, bo
 - Cellule Alertes vide quand il n'y a rien.
 - Refusé par Victor : fusionner « De → Vers » et « Usage / maximum » dans une même cellule. Les deux colonnes restent séparées.
 
+## Administration > Capteurs (10/12/2026)
+
+- Nouvel onglet « Capteurs » (droit de modifier la configuration : administrateur et responsable), entre Comptes et Journal : encadré « Brancher un collecteur » (adresse de flowmon, jeton, code du capteur), liste des capteurs avec ce qu'ils mesurent, leur état et leur dernière lecture, jetons d'envoi.
+- États affichés : En ordre, Jamais reçu, Muet depuis {durée}, Prévu / En défaut / Retiré / Relié à rien (ne reçoit rien), Simulé. Jamais de dernière lecture inventée quand rien n'est arrivé. Pastilles Muets / Jamais reçus / Hors service ; tri : les muets depuis le plus longtemps d'abord.
+- Jeton : le secret n'est affiché qu'une fois, dans une fenêtre, jamais conservé dans le navigateur ; la liste montre seulement son début ; révocation avec confirmation ; création et révocation au Journal.
+- Lecture seule pour les réglages d'un capteur (facteur, écart maximal) : pas demandé par Victor.
+- `/sensors` renvoie en plus les noms traduits (`from_name(s)`, `to_name(s)`, `level_entity_name(s)`).
+
 ## Règles permanentes
 
 - Les secrets (clé DeepL, SMTP, jetons) sont uniquement dans `.env` ou l'environnement, jamais dans le dépôt, la doc ni les exemples.

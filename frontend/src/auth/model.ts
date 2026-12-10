@@ -61,8 +61,8 @@ export function hasPermission(user: Pick<AuthUser, 'permissions'> | null | undef
 
 export type AdminAccess = 'allowed' | 'denied' | 'auth-off'
 /** Sections de l'écran Administration (`#/admin?section=...`), dans l'ordre des onglets. */
-export type AdminSection = 'accounts' | 'audit' | 'data'
-export const ADMIN_SECTIONS: readonly AdminSection[] = ['accounts', 'audit', 'data']
+export type AdminSection = 'accounts' | 'sensors' | 'audit' | 'data'
+export const ADMIN_SECTIONS: readonly AdminSection[] = ['accounts', 'sensors', 'audit', 'data']
 
 const readyWith = (state: AuthState, permission: string): boolean => state.kind === 'ready' && hasPermission(state.user, permission)
 
@@ -73,9 +73,12 @@ export const canReadAudit = (state: AuthState): boolean => readyWith(state, 'aud
 /** Section Données (corriger une valeur horaire) : permission `data.correct` (admin et gestionnaire). */
 export const canCorrectData = (state: AuthState): boolean => readyWith(state, 'data.correct')
 
+/** Section Capteurs (jetons d'envoi, état des capteurs) : permission `config.edit` (admin, gestionnaire) ; le serveur ouvre tout sans authentification, mais l'Administration n'y existe pas. */
+export const canManageSensors = (state: AuthState): boolean => readyWith(state, 'config.edit')
+
 /** Sections ouvertes à l'utilisateur, dans l'ordre des onglets (vide : aucune). */
 export function allowedAdminSections(state: AuthState): AdminSection[] {
-  return ADMIN_SECTIONS.filter((s) => (s === 'accounts' ? canManageAccounts(state) : s === 'audit' ? canReadAudit(state) : canCorrectData(state)))
+  return ADMIN_SECTIONS.filter((s) => (s === 'accounts' ? canManageAccounts(state) : s === 'sensors' ? canManageSensors(state) : s === 'audit' ? canReadAudit(state) : canCorrectData(state)))
 }
 
 /** Section demandée par `?section=` ; null si absente ou inconnue (on prend alors la première section autorisée). */

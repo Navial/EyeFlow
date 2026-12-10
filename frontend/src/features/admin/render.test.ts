@@ -24,6 +24,10 @@ vi.mock('./AuditSection', async () => {
   const React = await import('react')
   return { AuditSection: ({ timezone }: { timezone: string }) => React.createElement('div', { 'data-testid': 'audit-section' }, timezone) }
 })
+vi.mock('./sensors/SensorsSection', async () => {
+  const React = await import('react')
+  return { SensorsSection: ({ timezone }: { timezone: string }) => React.createElement('div', { 'data-testid': 'sensors-section' }, timezone) }
+})
 vi.mock('./data/DataSection', async () => {
   const React = await import('react')
   return { DataSection: ({ timezone }: { timezone: string }) => React.createElement('div', { 'data-testid': 'data-section' }, timezone) }
@@ -35,7 +39,7 @@ import { AdminShell } from './AdminShell'
 import { ADMIN_ROLES_KEY, ADMIN_USERS_KEY, adminSessionsKey } from './hooks'
 
 const person = (permissions: string[]): TestState => ({ kind: 'ready', user: { id: 1, email: 'ada@x.be', display_name: 'Ada', permissions } })
-const admin = person(['data.read', 'users.manage', 'audit.read', 'data.correct'])
+const admin = person(['data.read', 'users.manage', 'config.edit', 'audit.read', 'data.correct'])
 const manager = person(['data.read', 'data.correct', 'config.edit'])
 const auditor = person(['data.read', 'audit.read'])
 const viewer = person(['data.read'])
@@ -89,30 +93,31 @@ describe('Administration : conteneur', () => {
     authState = { kind: 'anonymous' }
     expect(shell()).toContain('Access denied')
   })
-  it('administrateur : trois onglets dans l’ordre, de vrais liens ; Comptes par défaut', () => {
+  it('administrateur : quatre onglets dans l’ordre, de vrais liens ; Comptes par défaut', () => {
     authState = admin
     const out = shell()
-    expect([...out.matchAll(/href="#\/admin\?section=(\w+)"/g)].map((m) => m[1])).toEqual(['accounts', 'audit', 'data'])
+    expect([...out.matchAll(/href="#\/admin\?section=(\w+)"/g)].map((m) => m[1])).toEqual(['accounts', 'sensors', 'audit', 'data'])
     expect(out).toMatch(/href="#\/admin\?section=accounts" aria-current="page"/)
     expect(out).toContain('Bob Leroy')                                  // la section Comptes est affichée
     expect(out).not.toContain('data-testid="audit-section"')
   })
-  it('?section=audit et ?section=data : la bonne section, avec le fuseau de l’usine', () => {
+  it('?section=sensors, audit et data : la bonne section, avec le fuseau de l’usine', () => {
     authState = admin
     const audit = shell('section=audit')
     expect(audit).toContain('<div data-testid="audit-section">Europe/Brussels</div>')
     expect(audit).toMatch(/href="#\/admin\?section=audit" aria-current="page"/)
     expect(shell('section=data')).toContain('<div data-testid="data-section">Europe/Brussels</div>')
+    expect(shell('section=sensors')).toContain('<div data-testid="sensors-section">Europe/Brussels</div>')
   })
   it('section inconnue : retour à la première autorisée', () => {
     authState = admin
     expect(shell('section=nimporte')).toMatch(/href="#\/admin\?section=accounts" aria-current="page"/)
   })
-  it('gestionnaire : seulement « Données », par défaut ; Comptes et Journal demandés à la main = accès refusé', () => {
+  it('gestionnaire : « Capteurs » et « Données », Capteurs par défaut ; Comptes et Journal demandés à la main = accès refusé', () => {
     authState = manager
     const out = shell()
-    expect([...out.matchAll(/href="#\/admin\?section=(\w+)"/g)].map((m) => m[1])).toEqual(['data'])
-    expect(out).toContain('data-testid="data-section"')
+    expect([...out.matchAll(/href="#\/admin\?section=(\w+)"/g)].map((m) => m[1])).toEqual(['sensors', 'data'])
+    expect(out).toContain('data-testid="sensors-section"')
     for (const s of ['accounts', 'audit']) {
       const denied = shell(`section=${s}`)
       expect(denied).toContain('Access denied')
@@ -129,7 +134,7 @@ describe('Administration : conteneur', () => {
   })
   it('trois langues : intitulés des onglets', () => {
     authState = admin
-    for (const [lang, labels] of [['en', ['Accounts', 'Activity log', 'Data']], ['fr', ['Comptes', 'Journal', 'Données']], ['it', ['Account', 'Registro', 'Dati']]] as const) {
+    for (const [lang, labels] of [['en', ['Accounts', 'Sensors', 'Activity log', 'Data']], ['fr', ['Comptes', 'Capteurs', 'Journal', 'Données']], ['it', ['Account', 'Sensori', 'Registro', 'Dati']]] as const) {
       setCurrentLang(lang)
       const out = shell()
       for (const l of labels) expect(out, `${lang} ${l}`).toContain(`>${l}`)
