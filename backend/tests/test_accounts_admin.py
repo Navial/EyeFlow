@@ -186,8 +186,7 @@ def test_every_new_route_needs_users_manage(client, admin):
               ("PATCH", f"/admin/users/{target}", {"display_name": "Zed"}),
               ("DELETE", f"/admin/users/{target}?confirm=viewer@example.test", None),
               ("GET", f"/admin/users/{target}/sessions", None), ("DELETE", f"/admin/users/{target}/sessions", None),
-              ("DELETE", f"/admin/users/{target}/sessions/abc", None),
-              ("PUT", f"/users/{target}/alert-notifications", {"alert_email": True})]
+              ("DELETE", f"/admin/users/{target}/sessions/abc", None)]
     for email in ("viewer@example.test", "manager@example.test"):
         c = logged_in(client.app, email)
         for method, path, body in routes:
@@ -204,7 +203,7 @@ def test_without_authentication_the_new_routes_say_auth_disabled():
         for method, path, body in [("POST", "/admin/users", {"email": "z@example.test", "display_name": "Z", "role": "viewer"}),
                                    ("PATCH", "/admin/users/1", {"display_name": "Zed"}), ("DELETE", "/admin/users/1?confirm=a@b.c", None),
                                    ("GET", "/admin/users/1/sessions", None), ("DELETE", "/admin/users/1/sessions", None),
-                                   ("DELETE", "/admin/users/1/sessions/x", None), ("PUT", "/users/1/alert-notifications", {"alert_email": True})]:
+                                   ("DELETE", "/admin/users/1/sessions/x", None)]:
             assert code(c.request(method, u(path), json=body), 403) == "auth_disabled", (method, path)
 
 
@@ -394,16 +393,10 @@ def test_other_account_actions_are_journaled(client, admin):
     r = admin.post(u(f"/admin/users/{q}/reset-password"))
     temp = r.json()["temporary_password"]
     assert code(admin.post(u("/admin/users/99999/reset-password")), 404) == "not_found"
-    r = admin.put(u(f"/users/{q}/alert-notifications"), json={"alert_email": True, "alert_min_severity": "critical"})
-    assert r.status_code == 200
-    assert admin.put(u(f"/users/{q}/alert-notifications"), json={"alert_email": True}).status_code == 200          # rien de changé : rien d'écrit
-    assert code(admin.put(u("/users/99999/alert-notifications"), json={"alert_email": True}), 404) == "not_found"
     got = {a["action"]: a for a in audit_rows()}
-    assert list(got) == ["account.reject", "account.role_change", "account.reset_password", "account.alert_settings"]
+    assert list(got) == ["account.reject", "account.role_change", "account.reset_password"]
     assert got["account.reject"]["target_label"] == "p@example.test" and got["account.reject"]["details"] == {}
     assert got["account.role_change"]["details"] == {"changes": {"role": ["viewer", "ouvrier"]}}
-    assert got["account.alert_settings"]["details"]["changes"]["alert_email"] == [False, True]
-    assert got["account.alert_settings"]["details"]["changes"]["alert_min_severity"][1] == "critical"
     assert all(x["actor_email"] == "boss@example.test" and x["project_code"] is None and x["target_code"] in (str(p), str(q))
                for x in got.values())
     dump = json.dumps(audit_rows(), default=str).lower()

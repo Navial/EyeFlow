@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { setCurrentLang } from '../i18n'
 import { fetchAudit, fetchAuditFacets } from './audit'
-import { createUser, deleteUser, listSessions, patchUser, putUserAlertNotifications, revokeAllSessions, revokeSession } from './auth'
+import { createUser, deleteUser, listSessions, patchUser, revokeAllSessions, revokeSession } from './auth'
 import { ApiError, setCurrentProject } from './client'
 
 const fetchMock = vi.fn()
@@ -30,13 +30,6 @@ describe('comptes', () => {
     await patchUser(5, { display_name: 'Ada L.', email: 'n@x.be', role: 'manager' })
     expect(last()).toMatchObject({ method: 'PATCH', body: { display_name: 'Ada L.', email: 'n@x.be', role: 'manager' } })
     expect(last().url).toBe('/api/v1/admin/users/5')
-  })
-  it('alertes d’un autre compte : PUT /users/{id}/alert-notifications, champs absents non envoyés', async () => {
-    fetchMock.mockResolvedValue(json(200, { alert_email: true, alert_min_severity: 'critical', smtp_configured: false }))
-    const res = await putUserAlertNotifications(5, { alert_min_severity: 'critical' })
-    expect(res.smtp_configured).toBe(false)
-    expect(last()).toMatchObject({ method: 'PUT', body: { alert_min_severity: 'critical' } })
-    expect(last().url).toContain('/api/v1/users/5/alert-notifications')
   })
   it('suppression : DELETE avec l’e-mail en paramètre (encodé), sans projet', async () => {
     fetchMock.mockResolvedValue(json(204))

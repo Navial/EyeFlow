@@ -68,6 +68,9 @@ def conn(cfg):
         with c.transaction():
             apply_config(c, cfg)
         yield c
+        for (schema,) in c.execute("SELECT schema_name FROM information_schema.schemata WHERE schema_name LIKE 'p\\_%'").fetchall():
+            c.execute(f'DROP SCHEMA "{schema}" CASCADE')                 # ne laisse pas l'usine de test aux tests suivants
+        c.execute("DELETE FROM project")
 
 
 def flow_id(conn, code):
@@ -104,7 +107,9 @@ def simulate(conn, cfg, sim):
     user = create_user(conn, email="purge-viewer@example.test", password="purge-password-1", display_name="Purge", role="viewer", status="active")
     alert = conn.execute("""INSERT INTO alert (rule, severity, flow_id, started_at, last_seen_at, dedupe_key) VALUES ('no_data', 'warning', %s, %s, %s, 'purge-test')
                             RETURNING alert_id""", (flow_id(conn, "stock_sel>adoucisseur:sel"), START, END)).fetchone()[0]
-    conn.execute("INSERT INTO alert_notification (alert_id, user_id, status) VALUES (%s, %s, 'skipped')", (alert, user["id"]))
+    code = next(p["code"] for p in projects.list_projects(conn) if p["is_default"])
+    recipient = conn.execute("INSERT INTO alert_recipient (project, user_id) VALUES (%s, %s) RETURNING recipient_id", (code, user["id"])).fetchone()[0]
+    conn.execute("INSERT INTO alert_notification (alert_id, recipient_id, status) VALUES (%s, %s, 'skipped')", (alert, recipient))
     conn.execute("""INSERT INTO flow_source_event (flow_id, source_id, kind, started_at) VALUES (%s, %s, 'fallback', %s)""",
                  (flow_id(conn, "stock_sel>adoucisseur:sel"), source_id(conn, "cpt_sel_adoucisseur"), START))
 

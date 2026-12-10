@@ -113,7 +113,7 @@ Consommations : qui consomme, quand, combien (le coût par équipement y est, bo
 - Chaque alerte non résolue dit quoi faire : une phrase d'action et un bouton selon la règle (flux, consommations de l'équipement, stock). Aucune action pour une alerte résolue ou d'une règle inconnue.
 - Liste : déjà triée (ouvertes, acquittées, résolues ; dans chaque groupe, gravité puis date), inchangé.
 - Onglet Règles : une ligne par règle (nom, gravité ou « Désactivée », réglage principal), dépliée pour modifier ; « Modifications non enregistrées » reste visible si la ligne est repliée.
-- « Mes notifications » reste en bas de l'onglet Règles jusqu'à l'étape 6 (Administration > Notifications), pour ne laisser personne sans réglage entre-temps.
+- « Mes notifications » est resté en bas de l'onglet Règles jusqu'à l'étape 6, puis a été remplacé par Administration > Notifications (voir plus bas).
 
 ## Page Flux (10/12/2026)
 
@@ -135,6 +135,15 @@ Consommations : qui consomme, quand, combien (le coût par équipement y est, bo
 - Jeton : le secret n'est affiché qu'une fois, dans une fenêtre, jamais conservé dans le navigateur ; la liste montre seulement son début ; révocation avec confirmation ; création et révocation au Journal.
 - Lecture seule pour les réglages d'un capteur (facteur, écart maximal) : pas demandé par Victor.
 - `/sensors` renvoie en plus les noms traduits (`from_name(s)`, `to_name(s)`, `level_entity_name(s)`).
+
+## Administration > Notifications (10/12/2026)
+
+- Nouvel onglet « Notifications » (administrateur), entre Capteurs et Journal : la liste de ceux qui reçoivent par e-mail les alertes de l'usine affichée. Une liste par usine.
+- Un destinataire est un compte actif (langue du compte) ou une adresse libre (langue au choix, français par défaut), chacun avec sa gravité minimale. Ajout, changement de gravité ou de langue, retrait avec confirmation ; tout est inscrit au Journal.
+- Plus de « Mes notifications » dans l'onglet Règles, plus de réglage d'alertes dans la fiche d'un compte : seuls les administrateurs gèrent les destinataires (réponses de Victor : oui / non / ok). Les administrateurs voient dans l'onglet Règles un renvoi vers Administration > Notifications.
+- Les anciens réglages par compte sont repris à la mise à jour : chaque compte qui recevait des alertes devient destinataire de chaque usine, avec sa gravité minimale.
+- Un compte désactivé reste dans la liste (signalé) mais ne reçoit rien ; un compte supprimé en sort. Avertissement en haut de l'onglet quand le serveur n'a pas de serveur d'envoi.
+- Sans authentification il n'y a pas de comptes : la liste n'est pas gérable (403 `auth_disabled`).
 
 ## Règles permanentes
 

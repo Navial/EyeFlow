@@ -156,7 +156,7 @@ def reference(conn):
 @needs_db
 def test_a_silent_sensor_falls_back_and_opens_one_alert_and_one_notification(conn):
     create_user(conn, email="sched-admin@example.test", password="sched-admin-password", role="admin", status="active")
-    conn.execute("UPDATE app_user SET alert_email = TRUE, alert_min_severity = 'info'")
+    conn.execute("INSERT INTO alert_recipient (project, user_id, min_severity) SELECT %s, id, 'info' FROM app_user", (default_code(conn),))
     last = dt.datetime(2026, 11, 20, 2, tzinfo=UTC)                # le capteur se tait à 2 h ; la passe a lieu à 12 h
     silent_sensor(conn, last)
     code = default_code(conn)
@@ -176,7 +176,7 @@ def test_a_silent_sensor_falls_back_and_opens_one_alert_and_one_notification(con
     before = conn.execute("SELECT alert_id, rule FROM alert ORDER BY alert_id").fetchall()
     assert not [a for a in before if a["rule"] == "no_data"]           # 9 h, 10 h, 11 h : en attente (le relais les comblera), pas absentes
     assert result["alerts"]["created"] == len(before)
-    notified = conn.execute("SELECT alert_id, user_id, status FROM alert_notification ORDER BY alert_id").fetchall()
+    notified = conn.execute("SELECT alert_id, recipient_id, status FROM alert_notification ORDER BY alert_id").fetchall()
 
     # deuxième passe à la même heure, puis à l'heure suivante : toujours UNE alerte, UNE notification
     scheduler.run_pass(conn, now=NOW, project=code)
@@ -185,7 +185,7 @@ def test_a_silent_sensor_falls_back_and_opens_one_alert_and_one_notification(con
     assert conn.execute("SELECT alert_id, rule FROM alert ORDER BY alert_id").fetchall() == before
     notes = conn.execute("SELECT a.rule, n.status FROM alert_notification n JOIN alert a USING (alert_id) WHERE a.rule = 'source_fallback'").fetchall()
     assert [(n["rule"], n["status"]) for n in notes] == [("source_fallback", "skipped")]       # SMTP absent : journalisée une fois, jamais renvoyée
-    assert conn.execute("SELECT alert_id, user_id, status FROM alert_notification ORDER BY alert_id").fetchall() == notified
+    assert conn.execute("SELECT alert_id, recipient_id, status FROM alert_notification ORDER BY alert_id").fetchall() == notified
     assert {ts for ts, r in reference(conn).items() if r["source"] == "est_sched"} == {last + i * H for i in range(0, 8)}
 
 

@@ -577,6 +577,34 @@ CREATE TABLE IF NOT EXISTS ingest_token (
 );
 CREATE INDEX IF NOT EXISTS ingest_token_prefix_idx  ON ingest_token (prefix);
 CREATE INDEX IF NOT EXISTS ingest_token_project_idx ON ingest_token (project, created_at DESC);
+-- Destinataires des alertes par e-mail (Administration > Notifications) : une liste PAR USINE (`project` = code du projet), tenue par un administrateur. Un destinataire est
+-- soit un COMPTE (`user_id` : son nom, son adresse et sa langue sont ceux du compte ; un compte désactivé ne reçoit rien), soit une ADRESSE LIBRE (`email` + `language`).
+-- `min_severity` : gravité minimale des alertes reçues. Supprimer le compte, l'usine ou la ligne supprime le destinataire (et l'historique de ses envois).
+-- Reprend les anciens réglages personnels (`app_user.alert_email` / `alert_min_severity`, supprimés ensuite) pour chaque usine existante, une seule fois (les colonnes n'existent plus après).
+CREATE TABLE IF NOT EXISTS alert_recipient (
+    recipient_id INTEGER     GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    project      TEXT        NOT NULL REFERENCES project(code) ON DELETE CASCADE,
+    user_id      INTEGER     REFERENCES app_user(id) ON DELETE CASCADE,
+    email        TEXT        CHECK (email IS NULL OR (email = lower(btrim(email)) AND length(email) BETWEEN 3 AND 254 AND position('@' IN email) > 1)),
+    language     TEXT        CHECK (language IN ('fr', 'en', 'it')),
+    min_severity TEXT        NOT NULL DEFAULT 'warning' CHECK (min_severity IN ('info', 'warning', 'critical')),
+    created_by   INTEGER     REFERENCES app_user(id) ON DELETE SET NULL,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CHECK ((user_id IS NULL) <> (email IS NULL))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS alert_recipient_user_idx  ON alert_recipient (project, user_id) WHERE user_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS alert_recipient_email_idx ON alert_recipient (project, email) WHERE email IS NOT NULL;
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'app_user' AND column_name = 'alert_email') THEN
+        EXECUTE 'INSERT INTO alert_recipient (project, user_id, min_severity)
+                 SELECT p.code, u.id, u.alert_min_severity FROM app_user u CROSS JOIN project p WHERE u.alert_email
+                 ON CONFLICT DO NOTHING';
+        ALTER TABLE app_user DROP COLUMN alert_email;
+        ALTER TABLE app_user DROP COLUMN IF EXISTS alert_min_severity;
+    END IF;
+END
+$$;
 -- Qui a fait quoi, quand, sur quelle usine, avec l'ancienne et la nouvelle valeur. Table COMMUNE à tous les projets, en AJOUT SEUL : le déclencheur
 -- ci-dessous refuse UPDATE et DELETE (TRUNCATE reste possible : nettoyage des bases de test). Un superutilisateur PostgreSQL peut le contourner : c'est une
 -- protection contre l'erreur et l'abus applicatif, pas contre un administrateur de base.
@@ -919,18 +947,15 @@ CREATE TABLE IF NOT EXISTS alert_rule (
 );
 
 -- Notifications par e-mail : une ligne par (alerte, destinataire) ; `skipped` = pas d'envoi (SMTP non configuré, rejeu d'historique) ; `failed` est retenté.
+-- Le destinataire (`alert_recipient`, table COMMUNE : un compte ou une adresse libre, par usine) est choisi dans Administration > Notifications (migration 026).
 CREATE TABLE IF NOT EXISTS alert_notification (
-    alert_id INTEGER     NOT NULL REFERENCES alert(alert_id) ON DELETE CASCADE,
-    user_id  INTEGER     NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
-    sent_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
-    status   TEXT        NOT NULL CHECK (status IN ('sent', 'failed', 'skipped')),
-    error    TEXT,
-    PRIMARY KEY (alert_id, user_id)
+    alert_id     INTEGER     NOT NULL REFERENCES alert(alert_id) ON DELETE CASCADE,
+    recipient_id INTEGER     NOT NULL REFERENCES public.alert_recipient(recipient_id) ON DELETE CASCADE,
+    sent_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    status       TEXT        NOT NULL CHECK (status IN ('sent', 'failed', 'skipped')),
+    error        TEXT,
+    PRIMARY KEY (alert_id, recipient_id)
 );
-
--- Destinataires : chaque utilisateur choisit s'il reçoit les alertes par e-mail et à partir de quelle gravité (table COMMUNE à tous les projets).
-ALTER TABLE public.app_user ADD COLUMN IF NOT EXISTS alert_email BOOLEAN NOT NULL DEFAULT FALSE;
-ALTER TABLE public.app_user ADD COLUMN IF NOT EXISTS alert_min_severity TEXT NOT NULL DEFAULT 'warning' CHECK (alert_min_severity IN ('info', 'warning', 'critical'));
 
 -- =====================================================================
 -- SECTION 11 — DESCRIPTION DE L'USINE (identique à db/migrations/018_site_description.sql ; voir NOTES_N.md §2)

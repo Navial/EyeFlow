@@ -6,12 +6,13 @@ import { routeHref } from '../../state/route'
 import { AccountsSection } from './AccountsSection'
 import { AuditSection } from './AuditSection'
 import { DataSection } from './data/DataSection'
+import { NotificationsSection } from './notifications/NotificationsSection'
 import { usePendingCount } from './hooks'
 import { SensorsSection } from './sensors/SensorsSection'
 import { resolveSection } from './model'
 
-const SECTION_TITLE: Record<AdminSection, TKey> = { accounts: 'admin.section.accounts', sensors: 'admin.section.sensors', audit: 'admin.section.audit', data: 'admin.section.data' }
-const SECTION_DESC: Record<AdminSection, TKey> = { accounts: 'admin.section.accounts.desc', sensors: 'admin.section.sensors.desc', audit: 'admin.section.audit.desc', data: 'admin.section.data.desc' }
+const SECTION_TITLE: Record<AdminSection, TKey> = { accounts: 'admin.section.accounts', sensors: 'admin.section.sensors', notifications: 'admin.section.notifications', audit: 'admin.section.audit', data: 'admin.section.data' }
+const SECTION_DESC: Record<AdminSection, TKey> = { accounts: 'admin.section.accounts.desc', sensors: 'admin.section.sensors.desc', notifications: 'admin.section.notifications.desc', audit: 'admin.section.audit.desc', data: 'admin.section.data.desc' }
 
 function Denied() {
   const t = useT()
@@ -25,8 +26,8 @@ function Denied() {
 }
 
 /**
- * Écran « Administration » (`#/admin?section=accounts|sensors|audit|data`) : un onglet par section, visible selon les droits
- * (`users.manage` : Comptes, `config.edit` : Capteurs, `audit.read` : Journal, `data.correct` : Données). Sans `section` : la première section autorisée.
+ * Écran « Administration » (`#/admin?section=accounts|sensors|notifications|audit|data`) : un onglet par section, visible selon les droits
+ * (`users.manage` : Comptes et Notifications, `config.edit` : Capteurs, `audit.read` : Journal, `data.correct` : Données). Sans `section` : la première section autorisée.
  * Section interdite ou aucun droit : texte d'accès refusé. Sans authentification : message « administration indisponible ».
  */
 export function AdminShell({ params, timezone }: { params: URLSearchParams; timezone: string }) {
@@ -74,6 +75,7 @@ export function AdminShell({ params, timezone }: { params: URLSearchParams; time
           <p className="muted admin-section-desc">{t(SECTION_DESC[section])}</p>
           {section === 'accounts' && <AccountsSection timezone={timezone} />}
           {section === 'sensors' && <SensorsSection timezone={timezone} />}
+          {section === 'notifications' && <NotificationsSection />}
           {section === 'audit' && <AuditSection timezone={timezone} />}
           {section === 'data' && <DataSection timezone={timezone} />}
         </>

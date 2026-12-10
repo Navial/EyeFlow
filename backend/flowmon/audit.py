@@ -39,6 +39,7 @@ ACTIONS: dict[str, str] = {code: code.split(".", 1)[0] for code in (
     "config.refill_price", "config.refill_dismiss", "config.project_create", "config.project_delete",
     "config.timezone_change",
     "config.ingest_token_create", "config.ingest_token_revoke",
+    "config.alert_recipient_add", "config.alert_recipient_edit", "config.alert_recipient_remove",
     # data : corrections de valeurs horaires (avec le code du projet) ; purge des données simulées (ligne de commande : acteur NULL, source « cli »)
     "data.correct", "data.restore", "data.purge_simulated",
 )}

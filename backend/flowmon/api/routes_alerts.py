@@ -5,9 +5,8 @@ Lecture (`data.read`, rangée dans la boucle de `app.py`) :
 * GET  /alerts/summary    {open, by_severity (NON acquittées), unacknowledged} pour la pastille
 * GET  /alerts/rules      réglages effectifs de chaque règle + schéma des paramètres
 * GET  /site/schedule     horaires hebdomadaires et fermetures (heures locales du site)
-* GET  /me/alert-notifications (+ PUT : chacun règle les siennes ; refusé sans authentification, il n'y a alors aucun compte)
-Écriture : `alerts.ack` (POST /alerts/{id}/ack et /unack), `config.edit` (PUT /alerts/rules/{rule}, PUT /site/schedule), `users.manage`
-(PUT /users/{id}/alert-notifications). Chaque route porte sa permission en plus de `data.read`.
+Écriture : `alerts.ack` (POST /alerts/{id}/ack et /unack), `config.edit` (PUT /alerts/rules/{rule}, PUT /site/schedule). Destinataires des e-mails (liste de l'usine) :
+`users.manage` (GET, POST /alert-recipients, PATCH et DELETE /alert-recipients/{id}). Chaque route porte sa permission en plus de `data.read`.
 
 Les messages ne sont jamais du texte : `message = {"key": "alerts.msg.<variante>", "params": {...}}` (voir `alerts.message_of`) ; l'interface les traduit.
 """
@@ -217,55 +216,114 @@ def put_schedule(body: ScheduleBody, request: Request, conn=Depends(get_conn), u
     return saved.to_api()
 
 
-# --------------------------------------------------------------------------- notifications par e-mail
-class NotifyBody(BaseModel):
+# --------------------------------------------------------------------------- destinataires des e-mails d'alerte (Administration > Notifications)
+Severity = Literal["info", "warning", "critical"]
+Language = Literal["fr", "en", "it"]
+EMAIL_MAX = 254
+
+
+class RecipientIn(BaseModel):
+    """Un compte (`user_id`) OU une adresse libre (`email`, avec sa `language`, `fr` par défaut) ; `min_severity` : `warning` par défaut."""
     model_config = ConfigDict(extra="forbid")
-    alert_email: bool | None = Field(None, description="recevoir les nouvelles alertes par e-mail ; absent = inchangé")
-    alert_min_severity: Literal["info", "warning", "critical"] | None = Field(None, description="gravité minimale ; absente = inchangée")
+    user_id: int | None = Field(None, description="compte actif de l'application")
+    email: str | None = Field(None, max_length=EMAIL_MAX, description="adresse libre (sans compte)")
+    language: Language | None = Field(None, description="langue des e-mails d'une adresse libre (défaut fr) ; refusée pour un compte, qui a la sienne")
+    min_severity: Severity = "warning"
 
 
-def _notifications(conn, user_id: int) -> dict:
-    row = conn.execute("SELECT alert_email, alert_min_severity FROM app_user WHERE id = %s", (user_id,)).fetchone()
+class RecipientPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    min_severity: Severity | None = None
+    language: Language | None = Field(None, description="adresse libre seulement")
+
+
+def _clean_email(raw: str) -> str:
+    email = raw.strip().lower()
+    if not (3 <= len(email) <= EMAIL_MAX) or email.count("@") != 1 or " " in email or email.startswith("@") or email.endswith("@") or "." not in email.split("@")[1]:
+        raise ApiError(422, "invalid_email", "The e-mail address is not valid")
+    return email
+
+
+RECIPIENT_SQL = """SELECT r.recipient_id AS id, r.user_id, u.display_name AS name, COALESCE(u.email, r.email) AS email, u.status AS account_status,
+                          COALESCE(u.language, r.language) AS language, r.min_severity
+                   FROM public.alert_recipient r LEFT JOIN public.app_user u ON u.id = r.user_id"""
+
+
+def _recipient(row: dict) -> dict:
+    """Forme d'un destinataire : `kind` = `account` (nom, adresse et langue du compte ; `account_status` ≠ `active` : il ne reçoit rien) ou `email` (adresse libre)."""
+    return {"id": row["id"], "kind": "account" if row["user_id"] is not None else "email", "user_id": row["user_id"], "name": row["name"], "email": row["email"],
+            "account_status": row["account_status"], "language": row["language"], "min_severity": row["min_severity"]}
+
+
+def _by_id(conn, project: str, recipient_id: int) -> dict:
+    row = conn.execute(RECIPIENT_SQL + " WHERE r.recipient_id = %s AND r.project = %s", (recipient_id, project)).fetchone()
     if row is None:
-        raise ApiError(404, "not_found", f"User {user_id} not found")
-    return {"alert_email": row["alert_email"], "alert_min_severity": row["alert_min_severity"],
-            "smtp_configured": notify.smtp_settings() is not None}
+        raise ApiError(404, "unknown_recipient", f"Unknown recipient {recipient_id}")
+    return _recipient(row)
 
 
-def _save_notifications(conn, user_id: int, body: NotifyBody) -> dict:
+
+@router.get("/alert-recipients", summary="Destinataires des e-mails d'alerte de l'usine (permission users.manage)")
+def list_recipients(request: Request, conn=Depends(get_conn), user: dict | None = Depends(require_permission("users.manage"))):
+    project = audit.project_code(request, conn)
+    rows = conn.execute(RECIPIENT_SQL + " WHERE r.project = %s ORDER BY r.recipient_id", (project,)).fetchall()
+    return {"recipients": [_recipient(r) for r in rows], "smtp_configured": notify.smtp_settings() is not None}
+
+
+@router.post("/alert-recipients", status_code=201, summary="Ajouter un destinataire : un compte actif ou une adresse libre (permission users.manage)")
+def add_recipient(body: RecipientIn, request: Request, conn=Depends(get_conn), actor: dict | None = Depends(require_permission("users.manage"))):
+    if (body.user_id is None) == (body.email is None):
+        raise ApiError(422, "recipient_invalid", "Give either a user_id or an email, not both and not neither")
+    if body.user_id is not None and body.language is not None:
+        raise ApiError(422, "recipient_invalid", "An account has its own language")
+    project = audit.project_code(request, conn)
+    with conn.transaction():
+        if body.user_id is not None:
+            account = conn.execute("SELECT status FROM public.app_user WHERE id = %s", (body.user_id,)).fetchone()
+            if account is None:
+                raise ApiError(404, "unknown_user", f"User {body.user_id} not found")
+            if account["status"] != "active":
+                raise ApiError(422, "user_not_active", "Only an active account can receive alerts")
+            email, language = None, None
+        else:
+            email, language = _clean_email(body.email or ""), body.language or "fr"
+        taken = conn.execute("SELECT 1 FROM public.alert_recipient WHERE project = %s AND (user_id = %s OR email = %s)", (project, body.user_id, email)).fetchone()
+        if taken:
+            raise ApiError(409, "already_recipient", "This recipient is already in the list")
+        made = conn.execute("""INSERT INTO public.alert_recipient (project, user_id, email, language, min_severity, created_by) VALUES (%s, %s, %s, %s, %s, %s)
+                               RETURNING recipient_id""", (project, body.user_id, email, language, body.min_severity, actor["id"] if actor else None)).fetchone()
+        out = _by_id(conn, project, made["recipient_id"])
+        audit.record(conn, actor, "config.alert_recipient_add", project=project, target=("alert_recipient", out["id"], out["name"] or out["email"]), request=request,
+                     details={"kind": out["kind"], "min_severity": out["min_severity"]})
+    return out
+
+
+@router.patch("/alert-recipients/{recipient_id}", summary="Changer la gravité minimale (et la langue d'une adresse libre) d'un destinataire (permission users.manage)")
+def patch_recipient(recipient_id: int, body: RecipientPatch, request: Request, conn=Depends(get_conn),
+                    actor: dict | None = Depends(require_permission("users.manage"))):
+    project = audit.project_code(request, conn)
     changes = body.model_dump(exclude_none=True)
-    _notifications(conn, user_id)                                 # 404 si le compte n'existe pas
-    if changes:
-        sets = ", ".join(f"{k} = %s" for k in changes)
-        conn.execute(f"UPDATE app_user SET {sets} WHERE id = %s", (*changes.values(), user_id))
-    return _notifications(conn, user_id)
-
-
-def _me(user: dict | None) -> int:
-    if user is None:
-        raise ApiError(403, "auth_disabled", "Notification settings belong to an account: unavailable while authentication is turned off")
-    return user["id"]
-
-
-@router.get("/me/alert-notifications", summary="Mes notifications d'alertes par e-mail")
-def get_my_notifications(conn=Depends(get_conn), user: dict | None = Depends(require_permission("data.read"))):
-    return _notifications(conn, _me(user))
-
-
-@router.put("/me/alert-notifications", summary="Régler mes notifications d'alertes par e-mail")
-def put_my_notifications(body: NotifyBody, conn=Depends(get_conn), user: dict | None = Depends(require_permission("data.read"))):
-    return _save_notifications(conn, _me(user), body)
-
-
-@router.put("/users/{user_id}/alert-notifications", summary="Régler les notifications d'alertes d'un compte (permission users.manage)")
-def put_user_notifications(user_id: int, body: NotifyBody, request: Request, conn=Depends(get_conn), actor: dict | None = Depends(require_permission("users.manage"))):
-    from .. import audit                              # import local : cette fonction est la seule de ce fichier tenue par accounts-back
-    with conn.transaction():                          # réglage + journal dans la même transaction
-        before = _notifications(conn, user_id)        # 404 si le compte n'existe pas
-        after = _save_notifications(conn, user_id, body)
-        changes = {k: [before[k], after[k]] for k in ("alert_email", "alert_min_severity") if before[k] != after[k]}
-        if changes:                                   # `account.alert_settings` : seulement si quelque chose a VRAIMENT changé
-            who = conn.execute("SELECT email FROM app_user WHERE id = %s", (user_id,)).fetchone()
-            audit.record(conn, actor, "account.alert_settings", target=("user", str(user_id), who["email"]),
-                         details={"changes": changes}, request=request)
+    with conn.transaction():
+        before = _by_id(conn, project, recipient_id)
+        if "language" in changes and before["kind"] != "email":
+            raise ApiError(422, "recipient_invalid", "An account has its own language")
+        changes = {k: v for k, v in changes.items() if before[k] != v}
+        if not changes:
+            return before
+        column = {"min_severity": "min_severity", "language": "language"}
+        sets = ", ".join(f"{column[k]} = %s" for k in changes)
+        conn.execute(f"UPDATE public.alert_recipient SET {sets} WHERE recipient_id = %s", (*changes.values(), recipient_id))
+        after = _by_id(conn, project, recipient_id)
+        audit.record(conn, actor, "config.alert_recipient_edit", project=project, target=("alert_recipient", recipient_id, before["name"] or before["email"]), request=request,
+                     details={"changes": {k: [before[k], after[k]] for k in changes}})
     return after
+
+
+@router.delete("/alert-recipients/{recipient_id}", status_code=204, summary="Retirer un destinataire (permission users.manage)")
+def remove_recipient(recipient_id: int, request: Request, conn=Depends(get_conn), actor: dict | None = Depends(require_permission("users.manage"))):
+    project = audit.project_code(request, conn)
+    with conn.transaction():
+        before = _by_id(conn, project, recipient_id)
+        conn.execute("DELETE FROM public.alert_recipient WHERE recipient_id = %s", (recipient_id,))
+        audit.record(conn, actor, "config.alert_recipient_remove", project=project, target=("alert_recipient", recipient_id, before["name"] or before["email"]), request=request,
+                     details={"kind": before["kind"], "min_severity": before["min_severity"]})

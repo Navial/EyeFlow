@@ -102,6 +102,9 @@ const ACTION_KEYS: Record<string, Record<string, TKey>> = {
     site_edit: 'audit.action.config.site_edit',
     schedule_edit: 'audit.action.config.schedule_edit',
     alert_rule_edit: 'audit.action.config.alert_rule_edit',
+    alert_recipient_add: 'audit.action.config.alert_recipient_add',
+    alert_recipient_edit: 'audit.action.config.alert_recipient_edit',
+    alert_recipient_remove: 'audit.action.config.alert_recipient_remove',
     source_add: 'audit.action.config.source_add',
     source_edit: 'audit.action.config.source_edit',
     source_delete: 'audit.action.config.source_delete',
@@ -196,7 +199,7 @@ const FIELD_KEYS: Record<string, TKey> = {
   weekly: 'audit.field.weekly', closures: 'audit.field.closures', enabled: 'audit.field.enabled', severity: 'audit.field.severity',
   quantity: 'audit.field.quantity', kind: 'audit.field.kind', method: 'audit.field.method', params: 'audit.field.params',
   priority: 'audit.field.priority', stale_after_hours: 'audit.field.stale_after_hours', alert_email: 'audit.field.alert_email',
-  alert_min_severity: 'audit.field.alert_min_severity', language: 'audit.field.language', timezone: 'audit.field.timezone',
+  alert_min_severity: 'audit.field.alert_min_severity', min_severity: 'audit.field.alert_min_severity', language: 'audit.field.language', timezone: 'audit.field.timezone',
 }
 
 const humanizeField = (key: string): string => key.replace(/[_-]+/g, ' ').trim()
@@ -219,7 +222,7 @@ export function fmtValue(field: string, value: unknown, t: TFunction): string {
   if (typeof value === 'string') {
     if (field === 'role') return roleLabel(t, value)
     if (field === 'status' && STATUS_KEYS[value]) return t(STATUS_KEYS[value])
-    if ((field === 'severity' || field === 'alert_min_severity') && SEVERITY_KEYS[value]) return t(SEVERITY_KEYS[value])
+    if ((field === 'severity' || field === 'alert_min_severity' || field === 'min_severity') && SEVERITY_KEYS[value]) return t(SEVERITY_KEYS[value])
     return clip(value)
   }
   if (typeof value === 'number') return Number.isInteger(value) || !Number.isFinite(value) ? String(value) : new Intl.NumberFormat(getLocale(), { maximumFractionDigits: 3 }).format(value)

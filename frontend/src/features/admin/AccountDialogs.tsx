@@ -8,14 +8,14 @@ import { MAX_NAME } from '../../auth/model'
 import { Dialog } from '../../components/Dialog'
 import { Notice, TextField } from '../../components/Form'
 import { Icon } from '../../components/Icon'
-import { LANGS, LANG_NAMES, useT, type Lang, type TKey } from '../../i18n'
+import { LANGS, LANG_NAMES, useT, type Lang } from '../../i18n'
 import { copyText, selectContents } from '../../lib/clipboard'
 import {
   useAccountSessions, useCreateAccount, useDeleteAccount, useRevokeSessions, useSaveAccount,
 } from './hooks'
 import {
-  accountProblems, buildAccountPatch, buildAlertBody, canDeleteAccount, deleteConfirmMatches, fmtInstant, needsSelfDemotionConfirm, parseUserAgent,
-  revokesOwnSession, sortSessions, type AccountDraft, type AlertChoice, type SeverityChoice,
+  accountProblems, buildAccountPatch, canDeleteAccount, deleteConfirmMatches, fmtInstant, needsSelfDemotionConfirm, parseUserAgent,
+  revokesOwnSession, sortSessions, type AccountDraft,
 } from './model'
 
 // ----------------------------------------------------------------------------- mot de passe temporaire (affiché une seule fois)
@@ -126,11 +126,6 @@ export function CreateAccountDialog({ roles, onClose, onCreated }: {
 }
 
 // ----------------------------------------------------------------------------- modifier un compte
-const ALERT_EMAIL_LABEL: Record<AlertChoice, TKey> = { keep: 'admin.edit.alerts.keep', on: 'admin.edit.alerts.on', off: 'admin.edit.alerts.off' }
-const SEVERITY_LABEL: Record<SeverityChoice, TKey> = {
-  keep: 'admin.edit.severity.keep', info: 'alerts.severity.info', warning: 'alerts.severity.warning', critical: 'alerts.severity.critical',
-}
-
 export function EditAccountDialog({ user, roles, onClose, onSaved, onDeleted }: {
   user: AdminUser
   roles: RoleInfo[]
@@ -143,14 +138,11 @@ export function EditAccountDialog({ user, roles, onClose, onSaved, onDeleted }: 
   const me = auth.user
   const save = useSaveAccount()
   const [draft, setDraft] = useState<AccountDraft>({ email: user.email, name: user.display_name, role: user.role })
-  const [alertEmail, setAlertEmail] = useState<AlertChoice>('keep')
-  const [severity, setSeverity] = useState<SeverityChoice>('keep')
   const [attempted, setAttempted] = useState(false)
   const [askDemote, setAskDemote] = useState(false)
   const problems = accountProblems(draft, MAX_NAME)
   const patch = buildAccountPatch(user, draft)
-  const alerts = buildAlertBody(alertEmail, severity)
-  const dirty = Object.keys(patch).length > 0 || alerts !== null
+  const dirty = Object.keys(patch).length > 0
   const demotesSelf = patch.role !== undefined && needsSelfDemotionConfirm(me?.id, user, patch.role)
 
   function submit(e: FormEvent) {
@@ -158,7 +150,7 @@ export function EditAccountDialog({ user, roles, onClose, onSaved, onDeleted }: 
     setAttempted(true)
     if (problems.length > 0 || !dirty || save.isPending) return
     if (demotesSelf && !askDemote) { setAskDemote(true); return }
-    save.mutate({ id: user.id, patch, alerts }, {
+    save.mutate({ id: user.id, patch }, {
       onSuccess: async () => {
         if (me && me.id === user.id) await auth.refresh()           // son propre rôle ou nom a pu changer
         if (demotesSelf) window.location.hash = '/usine'             // plus administrateur : la page se ferme
@@ -178,17 +170,6 @@ export function EditAccountDialog({ user, roles, onClose, onSaved, onDeleted }: 
         <SelectField label={t('admin.col.role')} value={draft.role} onChange={(role) => { setDraft((d) => ({ ...d, role })); setAskDemote(false) }}>
           <RoleOptions roles={roles} current={user.role} />
         </SelectField>
-
-        <fieldset className="admin-fieldset">
-          <legend>{t('admin.edit.alerts.title')}</legend>
-          <p className="muted field-hint">{t('admin.edit.alerts.note')}</p>
-          <SelectField label={t('admin.edit.alerts.email')} value={alertEmail} onChange={(v) => setAlertEmail(v as AlertChoice)}>
-            {(['keep', 'on', 'off'] as const).map((c) => <option key={c} value={c}>{t(ALERT_EMAIL_LABEL[c])}</option>)}
-          </SelectField>
-          <SelectField label={t('admin.edit.alerts.severity')} value={severity} onChange={(v) => setSeverity(v as SeverityChoice)}>
-            {(['keep', 'info', 'warning', 'critical'] as const).map((c) => <option key={c} value={c}>{t(SEVERITY_LABEL[c])}</option>)}
-          </SelectField>
-        </fieldset>
 
         {askDemote && demotesSelf && <Notice tone="error">{t('admin.confirm.demoteSelf')}</Notice>}
         <ServerNotice error={save.error} />

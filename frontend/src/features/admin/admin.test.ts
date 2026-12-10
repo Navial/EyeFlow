@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import type { AdminUser } from '../../api/authTypes'
 import { setCurrentLang } from '../../i18n'
 import {
-  accountProblems, buildAccountPatch, buildAlertBody, canDeleteAccount, countPending, deleteConfirmMatches, filterUsers, fmtInstant, needsSelfDemotionConfirm,
+  accountProblems, buildAccountPatch, canDeleteAccount, countPending, deleteConfirmMatches, filterUsers, fmtInstant, needsSelfDemotionConfirm,
   normalizeEmail, parseUserAgent, pendingUsers, resolveSection, revokesOwnSession, sortSessions, sortUsers, statusCounts,
 } from './model'
 
@@ -119,13 +119,6 @@ describe('comptes : formulaires', () => {
     expect(buildAccountPatch(user, { email: 'ADA@x.be ', name: ' Ada ', role: 'viewer' })).toEqual({})
     expect(buildAccountPatch(user, { email: 'ada@x.be', name: 'Ada L.', role: 'viewer' })).toEqual({ display_name: 'Ada L.' })
     expect(buildAccountPatch(user, { email: 'nouvelle@x.be', name: 'Ada', role: 'manager' })).toEqual({ email: 'nouvelle@x.be', role: 'manager' })
-  })
-  it('alertes d’un autre compte : on n’envoie que ce qui est choisi (l’API ne permet pas de lire ses réglages)', () => {
-    expect(buildAlertBody('keep', 'keep')).toBeNull()
-    expect(buildAlertBody('on', 'keep')).toEqual({ alert_email: true })
-    expect(buildAlertBody('off', 'keep')).toEqual({ alert_email: false })
-    expect(buildAlertBody('keep', 'critical')).toEqual({ alert_min_severity: 'critical' })
-    expect(buildAlertBody('on', 'warning')).toEqual({ alert_email: true, alert_min_severity: 'warning' })
   })
   it('suppression : seulement un compte DÉSACTIVÉ qui n’est pas soi-même', () => {
     expect(canDeleteAccount({ id: 5, status: 'disabled' }, 1)).toBe(true)

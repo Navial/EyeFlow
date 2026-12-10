@@ -24,7 +24,7 @@ import yaml
 from psycopg.rows import dict_row
 
 # Scripts de db/migrations qui concernent les tables communes : exécutés une seule fois, dans `public`.
-GLOBAL_MIGRATIONS = frozenset({"002_auth.sql", "006_projects.sql", "008_wiki_extensions.sql", "010_wiki_images.sql", "019_audit_log.sql", "020_account_admin.sql", "025_ingest_token.sql"})
+GLOBAL_MIGRATIONS = frozenset({"002_auth.sql", "006_projects.sql", "008_wiki_extensions.sql", "010_wiki_images.sql", "019_audit_log.sql", "020_account_admin.sql", "025_ingest_token.sql", "026_alert_recipient.sql"})
 CODE_RE = re.compile(r"^[a-z][a-z0-9_]{0,29}$")
 DEFAULT_TIMEZONE = "Europe/Brussels"
 ROOT = Path(__file__).resolve().parents[2]

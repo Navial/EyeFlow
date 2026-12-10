@@ -24,6 +24,10 @@ vi.mock('./AuditSection', async () => {
   const React = await import('react')
   return { AuditSection: ({ timezone }: { timezone: string }) => React.createElement('div', { 'data-testid': 'audit-section' }, timezone) }
 })
+vi.mock('./notifications/NotificationsSection', async () => {
+  const React = await import('react')
+  return { NotificationsSection: () => React.createElement('div', { 'data-testid': 'notifications-section' }, 'notif') }
+})
 vi.mock('./sensors/SensorsSection', async () => {
   const React = await import('react')
   return { SensorsSection: ({ timezone }: { timezone: string }) => React.createElement('div', { 'data-testid': 'sensors-section' }, timezone) }
@@ -93,10 +97,10 @@ describe('Administration : conteneur', () => {
     authState = { kind: 'anonymous' }
     expect(shell()).toContain('Access denied')
   })
-  it('administrateur : quatre onglets dans l’ordre, de vrais liens ; Comptes par défaut', () => {
+  it('administrateur : cinq onglets dans l’ordre, de vrais liens ; Comptes par défaut', () => {
     authState = admin
     const out = shell()
-    expect([...out.matchAll(/href="#\/admin\?section=(\w+)"/g)].map((m) => m[1])).toEqual(['accounts', 'sensors', 'audit', 'data'])
+    expect([...out.matchAll(/href="#\/admin\?section=(\w+)"/g)].map((m) => m[1])).toEqual(['accounts', 'sensors', 'notifications', 'audit', 'data'])
     expect(out).toMatch(/href="#\/admin\?section=accounts" aria-current="page"/)
     expect(out).toContain('Bob Leroy')                                  // la section Comptes est affichée
     expect(out).not.toContain('data-testid="audit-section"')
@@ -108,6 +112,7 @@ describe('Administration : conteneur', () => {
     expect(audit).toMatch(/href="#\/admin\?section=audit" aria-current="page"/)
     expect(shell('section=data')).toContain('<div data-testid="data-section">Europe/Brussels</div>')
     expect(shell('section=sensors')).toContain('<div data-testid="sensors-section">Europe/Brussels</div>')
+    expect(shell('section=notifications')).toContain('data-testid="notifications-section"')
   })
   it('section inconnue : retour à la première autorisée', () => {
     authState = admin
@@ -167,13 +172,13 @@ describe('Comptes : fenêtres', () => {
     for (const l of ['English', 'Français', 'Italiano']) expect(out).toContain(l)
     expect(out).toContain('temporary password')
   })
-  it('modification d’un compte ACTIF : champs et alertes, pas de zone de suppression', () => {
+  it('modification d’un compte ACTIF : champs (plus de réglage d’alertes), pas de zone de suppression', () => {
     authState = admin
     const out = html(createElement(EditAccountDialog, { user: USERS[0], roles: ROLES, onClose: noop, onSaved: noop, onDeleted: noop }))
     expect(out).toContain('Edit the account of Ada Lovelace')
     expect(out).toContain('value="ada@x.be"')
-    expect(out).toContain('Alert emails')
-    expect(out).toContain('Unchanged')
+    expect(out).not.toContain('Alert emails')
+    expect(out).not.toContain('Unchanged')
     expect(out).toMatch(/<button type="submit" class="btn btn-primary" disabled="">Save</)      // rien n'a changé : désactivé
     expect(out).not.toContain('Delete this account')
   })

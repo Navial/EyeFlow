@@ -88,4 +88,3 @@ export interface SiteSchedule {
 export interface SiteScheduleBody { weekly: Record<string, DayIntervals>; closures: Omit<ScheduleClosure, 'id'>[] }
 
 /** GET/PUT /me/alert-notifications (noms de colonnes de `app_user`). */
-export interface AlertNotifications { alert_email: boolean; alert_min_severity: AlertSeverity }

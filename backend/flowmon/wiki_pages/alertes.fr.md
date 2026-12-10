@@ -56,7 +56,7 @@ La règle « hors ouverture » a besoin de savoir **quand l'usine tourne**. Les 
 
 ## Recevoir les alertes par e-mail
 
-Dans l'onglet **Règles**, section **Mes notifications** : cocher la réception des alertes par e-mail et choisir la gravité minimale. Chaque personne règle les siennes.
+Les destinataires se règlent par les administrateurs, usine par usine, dans [Administration > Notifications](wiki:administration) : un compte ou une adresse libre, chacun avec sa gravité minimale. Il n'y a pas de réglage personnel.
 
 - Un **seul e-mail** regroupe les nouvelles alertes (jamais un e-mail par alerte), dans la langue de la personne, avec un lien vers l'écran Alertes.
 - Une alerte **acquittée** ou déjà notifiée n'est pas renvoyée.

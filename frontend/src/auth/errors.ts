@@ -29,6 +29,10 @@ const BY_CODE: Record<string, TKey> = {
   invalid_role: 'admin.error.invalid_role',
   confirm_mismatch: 'admin.error.confirm_mismatch',
   self_delete: 'admin.error.self_delete',
+  unknown_user: 'admin.error.not_found',
+  unknown_recipient: 'admin.notif.error.gone',
+  already_recipient: 'admin.notif.error.already',
+  user_not_active: 'admin.notif.error.notActive',
 }
 
 /** Clé du message d'une erreur : par `code` si le contrat le connaît, sinon par statut HTTP (réseau, serveur...). */

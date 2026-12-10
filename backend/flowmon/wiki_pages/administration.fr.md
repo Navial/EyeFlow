@@ -3,7 +3,7 @@ title: Administration
 parent: guide
 order: 40
 ---
-L'écran **Administration** regroupe quatre sections, affichées selon vos droits : **Comptes** (administrateurs), **Capteurs** (administrateurs et responsables), **Journal** (administrateurs) et **Données** (administrateurs et responsables). Une section qui ne vous est pas ouverte n'apparaît pas dans les onglets.
+L'écran **Administration** regroupe cinq sections, affichées selon vos droits : **Comptes** (administrateurs), **Capteurs** (administrateurs et responsables), **Notifications** (administrateurs), **Journal** (administrateurs) et **Données** (administrateurs et responsables). Une section qui ne vous est pas ouverte n'apparaît pas dans les onglets.
 
 ![La section Comptes de l'Administration](img:administration.png)
 
@@ -19,7 +19,7 @@ Toute personne peut demander un compte depuis l'écran de connexion ; il reste *
 
 Recherche par nom ou e-mail, filtre par statut (en attente, actif, désactivé). Pour chaque compte :
 
-- **Modifier** : nom affiché, e-mail, rôle, et la réception des alertes par e-mail (case et gravité minimale ; « Inchangé » laisse le réglage actuel). Changer l'e-mail **déconnecte la personne partout** : elle se reconnecte avec la nouvelle adresse.
+- **Modifier** : nom affiché, e-mail, rôle. Changer l'e-mail **déconnecte la personne partout** : elle se reconnecte avec la nouvelle adresse.
 - **Sessions** : les navigateurs où la personne est connectée (navigateur et système reconnus simplement, adresse IP, dernière activité). On peut **déconnecter** une session ou toutes. Déconnecter sa propre session vous déconnecte aussi.
 - **Désactiver** / **Activer** : désactiver déconnecte la personne immédiatement.
 - **Réinitialiser le mot de passe** : le mot de passe est **temporaire** et affiché **une seule fois**, avec un bouton Copier. La personne devra en choisir un nouveau à sa prochaine connexion.
@@ -45,6 +45,17 @@ Pour les administrateurs et les responsables. Cette section sert à **brancher u
   Les capteurs à traiter sont en tête (muets, puis jamais reçus). Les pastilles du haut (**Muets**, **Jamais reçus**, **Hors service**) filtrent la liste ; une pastille à zéro n'est pas affichée. La page se met à jour chaque minute.
 - **Les jetons d'envoi** autorisent un collecteur à envoyer des lectures : on en crée un par collecteur. **Le jeton complet n'est affiché qu'une seule fois**, à sa création : copiez-le tout de suite dans le réglage du collecteur, et nulle part ailleurs. La liste ne garde que son début, pour le reconnaître, avec sa date de création et son dernier usage. Un jeton perdu ou devenu inutile se **révoque** (avec confirmation) : le collecteur qui l'utilise est refusé aussitôt, et le jeton reste dans la liste, marqué révoqué. La création et la révocation sont inscrites au Journal.
 
+## Notifications
+
+Réservé aux administrateurs. Cette section dit **qui reçoit par e-mail les nouvelles alertes de l'usine affichée** : chaque usine a sa propre liste.
+
+- Un destinataire est soit un **compte** actif (le message part dans la langue du compte), soit une **adresse e-mail libre** (un service, un prestataire : on choisit alors la langue du message).
+- Chaque destinataire a une **gravité minimale** (Information, Avertissement ou Critique) : les alertes moins graves ne lui sont pas envoyées. Elle se change directement dans la liste.
+- **Ajouter** : choisir un compte actif ou saisir une adresse. Une même personne ou adresse ne figure qu'une fois. **Retirer** demande une confirmation.
+- Un compte **désactivé** reste dans la liste, signalé, mais ne reçoit rien ; un compte supprimé disparaît de la liste.
+- Si le serveur n'a **pas de serveur d'envoi** configuré, la liste s'enregistre mais rien ne part : un avertissement le dit en haut de la section.
+- Ajouts, changements et retraits sont inscrits au [journal](#journal). Le contenu des e-mails est décrit dans la page [Alertes](wiki:alertes).
+
 ## Journal
 
 Réservé aux administrateurs. Le journal répond à « qui a fait quoi, quand, sur quelle usine ». Une entrée ne peut **jamais être modifiée ni supprimée** : c'est volontaire, c'est ce qui la rend fiable en cas de litige.
@@ -56,7 +67,7 @@ Chaque ligne indique la date et l'heure (dans le fuseau de l'usine affichée), l
 Ce qui est enregistré :
 - **Connexions** : connexions réussies, tentatives avec un mauvais mot de passe **sur un compte existant**, connexions refusées (compte en attente ou désactivé), changements de mot de passe. Une tentative sur une adresse inconnue n'écrit rien, sinon n'importe qui pourrait remplir le journal.
 - **Comptes** : inscription, création, approbation, refus, modification, changement de rôle, désactivation, activation, réinitialisation du mot de passe, sessions coupées, suppression.
-- **Configuration** de chaque usine : équipements, zones, ressources, flux, ordre d'affichage, paramètres de l'usine, horaires, règles d'alerte, sources de valeur et relevés d'index, prix, livraisons, relevés de jauge, création et suppression d'une usine.
+- **Configuration** de chaque usine : équipements, zones, ressources, flux, ordre d'affichage, paramètres de l'usine, horaires, règles d'alerte, destinataires des e-mails d'alerte, sources de valeur et relevés d'index, prix, livraisons, relevés de jauge, création et suppression d'une usine.
 - **Données** : corrections de valeurs horaires et leur annulation.
 
 Ce qui n'est **pas** enregistré : les consultations, la déconnexion, l'acquittement d'une alerte (déjà inscrit sur l'alerte elle-même), les pages de documentation (elles ont leur propre historique de versions) et les réglages de son propre profil. Jamais un mot de passe, un jeton ou un identifiant technique n'est écrit dans le journal.
@@ -82,7 +93,7 @@ Limites à connaître :
 
 | Rôle | Peut |
 |---|---|
-| Administrateur | tout : comptes, capteurs et jetons, journal, corrections de données, configuration, coûts, documentation |
+| Administrateur | tout : comptes, capteurs et jetons, destinataires des alertes, journal, corrections de données, configuration, coûts, documentation |
 | Responsable | consulter, voir les coûts, saisir un prix de plein, ajouter et modifier l'usine, écrire la documentation, **corriger des valeurs horaires** (section Données), **gérer les capteurs et leurs jetons d'envoi** (section Capteurs) |
 | Lecteur | consulter les données et les coûts |
 | Ouvrier | consulter les données (pas les montants en euros) et acquitter les alertes |

@@ -79,16 +79,3 @@ export interface PatchUserInput {
 }
 
 export type AlertSeverityLevel = 'info' | 'warning' | 'critical'
-
-/** Corps de PUT /users/{id}/alert-notifications : un champ absent est inchangé. */
-export interface UserAlertNotificationsInput {
-  alert_email?: boolean
-  alert_min_severity?: AlertSeverityLevel
-}
-
-/** Réponse de PUT /users/{id}/alert-notifications (réglages du compte après l'écriture). */
-export interface UserAlertNotifications {
-  alert_email: boolean
-  alert_min_severity: AlertSeverityLevel
-  smtp_configured: boolean
-}

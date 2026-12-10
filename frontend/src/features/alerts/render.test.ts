@@ -6,8 +6,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createElement, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { AlertNotifications, AlertRow, AlertRuleInfo, AlertsResponse, AlertsSummary, SiteSchedule } from '../../api/alertTypes'
-import { alertsKey, myNotificationsKey, rulesKey, scheduleKey, summaryKey } from '../../api/alerts'
+import type { AlertRow, AlertRuleInfo, AlertsResponse, AlertsSummary, SiteSchedule } from '../../api/alertTypes'
+import { alertsKey, rulesKey, scheduleKey, summaryKey } from '../../api/alerts'
 import type { FlowOverview, Resource, TreeNodeDto } from '../../api/types'
 import { setCurrentLang } from '../../i18n/core'
 
@@ -20,10 +20,11 @@ import { AlertsTab, AlertDetail, AlertItem } from './AlertsTab'
 import { AlertsView } from './AlertsView'
 import { DEFAULT_FILTERS, toQuery } from './model'
 import { HoursTab } from './HoursTab'
-import { NotificationsCard, RulesTab } from './RulesTab'
+import { RulesTab } from './RulesTab'
 
 const TZ = 'Europe/Brussels'
 const viewer: TestState = { kind: 'ready', user: { email: 'lea@exemple.be', permissions: ['data.read'] } }
+const admin: TestState = { kind: 'ready', user: { email: 'ada@exemple.be', permissions: ['data.read', 'config.edit', 'users.manage'] } }
 const worker: TestState = { kind: 'ready', user: { email: 'lea@exemple.be', permissions: ['data.read', 'alerts.ack'] } }
 const manager: TestState = { kind: 'ready', user: { email: 'lea@exemple.be', permissions: ['data.read', 'alerts.ack', 'config.edit'] } }
 
@@ -63,7 +64,6 @@ interface Seed {
   alerts?: AlertsResponse | null
   rules?: AlertRuleInfo[] | null
   schedule?: SiteSchedule | null
-  mine?: AlertNotifications | null
   summary?: AlertsSummary | null
 }
 function client(seed: Seed): QueryClient {
@@ -78,7 +78,6 @@ function client(seed: Seed): QueryClient {
   if (rules) qc.setQueryData(rulesKey, rules)
   const schedule = seed.schedule === undefined ? SCHEDULE : seed.schedule
   if (schedule) qc.setQueryData(scheduleKey, schedule)
-  if (seed.mine) qc.setQueryData(myNotificationsKey, seed.mine)
   if (seed.summary) qc.setQueryData(summaryKey, seed.summary)
   return qc
 }
@@ -273,34 +272,21 @@ describe('onglet Règles', () => {
   })
 })
 
-describe('Mes notifications', () => {
-  const card = (seed: Seed = {}) => html(createElement(NotificationsCard), seed)
-  it('connecté : case e-mail, adresse, gravité minimale (de la moins grave à la plus grave), enregistrer', () => {
-    authState = worker
-    const out = card({ mine: { alert_email: true, alert_min_severity: 'warning' } })
-    expect(out).toContain('Recevoir les alertes par e-mail')
-    expect(out).toContain('checked=""')
-    expect(out).toContain('Envoyé à lea@exemple.be')
-    expect(out.indexOf('Information')).toBeLessThan(out.indexOf('Critique'))
-    expect(out).toContain('<option value="warning" selected="">')
-    expect(out).toContain('Enregistrer')
+describe('Notifications par e-mail (déplacées dans l’administration)', () => {
+  const rulesTab = () => html(createElement(RulesTab))
+  it('plus de « Mes notifications » dans l’onglet Règles, pour personne', () => {
+    for (const st of [worker, viewer, manager, admin]) {
+      authState = st
+      expect(rulesTab()).not.toContain('Mes notifications')
+    }
   })
-  it('case décochée : la gravité minimale est grisée', () => {
-    authState = worker
-    expect(card({ mine: { alert_email: false, alert_min_severity: 'warning' } })).toContain('disabled=""')
-  })
-  it('réglage personnel : disponible aussi pour le lecteur (pas de droit particulier)', () => {
-    authState = viewer
-    expect(card({ mine: { alert_email: false, alert_min_severity: 'info' } })).toContain('Recevoir les alertes par e-mail')
-  })
-  it('sans comptes (serveur sans authentification) : explication, pas de formulaire', () => {
-    const out = card()
-    expect(out).toContain('rien à régler ici')
-    expect(out).not.toContain('<form')
-  })
-  it('en attente des réglages : message', () => {
-    authState = worker
-    expect(card()).toContain('Chargement de vos réglages')
+  it('un administrateur voit un renvoi vers l’onglet Notifications ; les autres, rien', () => {
+    authState = admin
+    expect(rulesTab()).toContain('href="#/admin?section=notifications"')
+    for (const st of [worker, viewer, manager]) {
+      authState = st
+      expect(rulesTab()).not.toContain('section=notifications')
+    }
   })
 })
 

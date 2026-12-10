@@ -2,9 +2,9 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tansta
 import { fetchAudit, fetchAuditFacets } from '../../api/audit'
 import type { AuditQuery } from '../../api/auditTypes'
 import {
-  createUser, deleteUser, listRoles, listSessions, listUsers, patchUser, putUserAlertNotifications, revokeAllSessions, revokeSession,
+  createUser, deleteUser, listRoles, listSessions, listUsers, patchUser, revokeAllSessions, revokeSession,
 } from '../../api/auth'
-import type { CreateUserInput, PatchUserInput, UserAlertNotificationsInput } from '../../api/authTypes'
+import type { CreateUserInput, PatchUserInput } from '../../api/authTypes'
 import { PAGE_SIZE } from './auditModel'
 import { countPending } from './model'
 
@@ -86,15 +86,14 @@ export function useCreateAccount() {
   return useMutation({ mutationFn: (input: CreateUserInput) => createUser(input), onSettled: refresh })
 }
 
-export interface SaveAccountInput { id: number; patch: PatchUserInput; alerts: UserAlertNotificationsInput | null }
+export interface SaveAccountInput { id: number; patch: PatchUserInput }
 
-/** Enregistre la fiche : d'abord nom / e-mail / rôle (PATCH), puis les alertes (PUT). Si le second appel échoue, le premier reste fait : la liste est relue. */
+/** Enregistre la fiche (nom, e-mail, rôle) ; la liste est relue ensuite. */
 export function useSaveAccount() {
   const refresh = useRefreshAccounts()
   return useMutation({
-    mutationFn: async ({ id, patch, alerts }: SaveAccountInput) => {
+    mutationFn: async ({ id, patch }: SaveAccountInput) => {
       if (Object.keys(patch).length > 0) await patchUser(id, patch)
-      if (alerts) await putUserAlertNotifications(id, alerts)
     },
     onSettled: refresh,
   })

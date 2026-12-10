@@ -110,20 +110,6 @@ export function buildAccountPatch(user: Pick<AdminUser, 'email' | 'display_name'
   return out
 }
 
-export type AlertChoice = 'keep' | 'on' | 'off'
-export type SeverityChoice = 'keep' | 'info' | 'warning' | 'critical'
-
-/**
- * Corps de PUT /users/{id}/alert-notifications. L'API ne permet pas de LIRE les réglages d'un autre compte : le formulaire part de « inchangé »
- * et n'envoie que ce que l'administrateur choisit. Corps vide = rien à envoyer (null).
- */
-export function buildAlertBody(email: AlertChoice, severity: SeverityChoice): { alert_email?: boolean; alert_min_severity?: 'info' | 'warning' | 'critical' } | null {
-  const body: { alert_email?: boolean; alert_min_severity?: 'info' | 'warning' | 'critical' } = {}
-  if (email !== 'keep') body.alert_email = email === 'on'
-  if (severity !== 'keep') body.alert_min_severity = severity
-  return Object.keys(body).length > 0 ? body : null
-}
-
 /** La zone « Supprimer » n'apparaît que pour un compte DÉSACTIVÉ qui n'est pas soi-même (le serveur refuse sinon : `invalid_state`, `self_delete`). */
 export const canDeleteAccount = (user: Pick<AdminUser, 'id' | 'status'>, meId: number | undefined): boolean => user.status === 'disabled' && user.id !== meId
 

@@ -1,8 +1,8 @@
 /** Appels de l'API d'authentification et d'administration des comptes. Les erreurs sont des `ApiError` avec leur `code` (voir auth/errors.ts). */
 import type { Lang } from '../i18n/core'
-import { ApiError, apiError, apiUrl, deleteJson, getJson, patchJson, postJson, putJson } from './client'
+import { ApiError, apiError, apiUrl, deleteJson, getJson, patchJson, postJson } from './client'
 import type {
-  AdminSession, AdminUser, AuthUser, CreateUserInput, HealthInfo, PatchUserInput, RoleInfo, UserAlertNotifications, UserAlertNotificationsInput,
+  AdminSession, AdminUser, AuthUser, CreateUserInput, HealthInfo, PatchUserInput, RoleInfo,
 } from './authTypes'
 
 /**
@@ -105,9 +105,4 @@ export function revokeSession(userId: number, sessionId: string): Promise<void> 
 /** Force la déconnexion du compte : supprime TOUTES ses sessions. 204 sans corps. */
 export function revokeAllSessions(userId: number): Promise<void> {
   return deleteJson(`/admin/users/${userId}/sessions`)
-}
-
-/** Règle l'e-mail d'alerte et la gravité minimale d'un compte (permission users.manage) ; les champs absents ne changent pas. */
-export function putUserAlertNotifications(id: number, body: UserAlertNotificationsInput): Promise<UserAlertNotifications> {
-  return putJson<UserAlertNotifications>(`/users/${id}/alert-notifications`, body)
 }

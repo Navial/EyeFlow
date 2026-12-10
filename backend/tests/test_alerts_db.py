@@ -182,7 +182,9 @@ def test_migration_is_idempotent_and_creates_the_model(conn):
     tables = {r[0] for r in conn.execute("SELECT tablename FROM pg_tables WHERE schemaname = 'public'").fetchall()}
     assert {"site_hours", "site_closure", "alert", "alert_rule", "alert_notification"} <= tables
     cols = {r[0] for r in conn.execute("SELECT column_name FROM information_schema.columns WHERE table_name = 'app_user'").fetchall()}
-    assert {"alert_email", "alert_min_severity"} <= cols
+    assert not {"alert_email", "alert_min_severity"} & cols                              # les anciens réglages personnels n'existent plus (migration 026)
+    notif = {r[0] for r in conn.execute("SELECT column_name FROM information_schema.columns WHERE table_name = 'alert_notification'").fetchall()}
+    assert "recipient_id" in notif and "user_id" not in notif                               # migration 027
     with pytest.raises(psycopg.errors.CheckViolation):                                  # `resolved` <=> `ended_at` renseigné
         conn.execute("INSERT INTO alert (rule, severity, started_at, last_seen_at, status, dedupe_key) VALUES ('no_data', 'info', now(), now(), 'resolved', 'k')")
 
@@ -272,9 +274,9 @@ def test_changing_rule_parameters_changes_the_outcome(setup, conn, mutates):
 
 
 # ============================================================================ API : lecture
-ROUTES = [("GET", "/alerts"), ("GET", "/alerts/summary"), ("GET", "/alerts/rules"), ("GET", "/site/schedule"), ("GET", "/me/alert-notifications"),
-          ("POST", "/alerts/1/ack"), ("POST", "/alerts/1/unack"), ("PUT", "/alerts/rules/no_data"), ("PUT", "/site/schedule"), ("PUT", "/me/alert-notifications"),
-          ("PUT", "/users/1/alert-notifications")]
+ROUTES = [("GET", "/alerts"), ("GET", "/alerts/summary"), ("GET", "/alerts/rules"), ("GET", "/site/schedule"), ("GET", "/alert-recipients"),
+          ("POST", "/alerts/1/ack"), ("POST", "/alerts/1/unack"), ("PUT", "/alerts/rules/no_data"), ("PUT", "/site/schedule"), ("POST", "/alert-recipients"),
+          ("PATCH", "/alert-recipients/1"), ("DELETE", "/alert-recipients/1")]
 
 
 @pytest.mark.parametrize("method,url", ROUTES)
@@ -477,43 +479,105 @@ def test_file_schedule_is_reloaded_while_its_origin_is_file(setup, conn):
     assert call(setup["viewer"], "GET", "/site/schedule")["weekly"]["7"] == []
 
 
-# ============================================================================ notifications par e-mail : réglages
-def test_my_notification_settings(setup):
-    assert call(setup["manager"], "GET", "/me/alert-notifications") == {"alert_email": False, "alert_min_severity": "warning", "smtp_configured": False}
-    saved = call(setup["manager"], "PUT", "/me/alert-notifications", {"alert_email": True, "alert_min_severity": "critical"})
-    assert saved["alert_email"] is True and saved["alert_min_severity"] == "critical"
-    assert call(setup["manager"], "PUT", "/me/alert-notifications", {"alert_email": False})["alert_min_severity"] == "critical"      # partiel : le reste est inchangé
-    assert call(setup["viewer"], "GET", "/me/alert-notifications")["alert_email"] is False                                           # propre à chacun
-    for body in ({"alert_min_severity": "grave"}, {"alert_email": "oui"}, {"inconnu": 1}):
-        assert setup["manager"].put("/api/v1/me/alert-notifications", json=body).status_code == 422
-    call(setup["manager"], "PUT", "/me/alert-notifications", {"alert_email": False, "alert_min_severity": "warning"})
+# ============================================================================ notifications par e-mail : destinataires
+def project_code() -> str:
+    return sql("SELECT code FROM project WHERE is_default")[0]["code"]
 
 
-def test_admin_sets_the_notifications_of_another_user(setup):
-    target = sql("SELECT id FROM app_user WHERE email = %s", (USERS["viewer"][0],))[0]["id"]
-    assert setup["manager"].put(f"/api/v1/users/{target}/alert-notifications", json={"alert_email": True}).json()["code"] == "forbidden"
-    assert setup["viewer"].put(f"/api/v1/users/{target}/alert-notifications", json={"alert_email": True}).json()["code"] == "forbidden"
-    got = call(setup["admin"], "PUT", f"/users/{target}/alert-notifications", {"alert_email": True, "alert_min_severity": "info"})
-    assert got["alert_email"] is True and got["alert_min_severity"] == "info"
-    assert call(setup["viewer"], "GET", "/me/alert-notifications")["alert_min_severity"] == "info"
-    assert setup["admin"].put("/api/v1/users/99999/alert-notifications", json={"alert_email": True}).json()["code"] == "not_found"
-    call(setup["admin"], "PUT", f"/users/{target}/alert-notifications", {"alert_email": False, "alert_min_severity": "warning"})
+def user_id(who: str) -> int:
+    return sql("SELECT id FROM app_user WHERE email = %s", (USERS[who][0],))[0]["id"]
 
 
-def test_notification_routes_without_authentication_say_there_is_no_account(setup, conn, mutates):
-    app = create_app(URL, auth=AuthSettings(enabled=False))
+def clear_recipients(setup):
+    call(setup["admin"], "GET", "/alert-recipients")                                      # enregistre le projet par défaut s'il ne l'est pas encore
+    sql("DELETE FROM alert_recipient WHERE project = %s", (project_code(),))
+
+
+def test_the_recipient_list_is_managed_by_an_administrator(setup, mutates):
+    clear_recipients(setup)
+    admin = setup["admin"]
+    assert call(admin, "GET", "/alert-recipients") == {"recipients": [], "smtp_configured": False}
+    for who in ("manager", "viewer", "ouvrier"):                                                   # users.manage seulement : aucun autre rôle
+        assert setup[who].get("/api/v1/alert-recipients").json()["code"] == "forbidden"
+        assert setup[who].post("/api/v1/alert-recipients", json={"email": "x@example.test"}).json()["code"] == "forbidden"
+    account = call(admin, "POST", "/alert-recipients", {"user_id": user_id("manager"), "min_severity": "critical"}, 201)
+    assert account["kind"] == "account" and account["email"] == USERS["manager"][0] and account["name"] == "Manager" and account["language"] == "en"
+    assert account["min_severity"] == "critical" and account["account_status"] == "active"
+    free = call(admin, "POST", "/alert-recipients", {"email": "  Atelier@Example.TEST "}, 201)
+    assert free["kind"] == "email" and free["email"] == "atelier@example.test" and free["language"] == "fr" and free["min_severity"] == "warning" and free["user_id"] is None
+    listed = call(admin, "GET", "/alert-recipients")["recipients"]
+    assert [r["id"] for r in listed] == [account["id"], free["id"]]
+
+
+def test_a_recipient_is_refused_when_it_is_wrong_or_already_there(setup, mutates):
+    clear_recipients(setup)
+    admin = setup["admin"]
+    manager = user_id("manager")
+    for body, code, status in (({}, "recipient_invalid", 422), ({"user_id": manager, "email": "a@example.test"}, "recipient_invalid", 422),
+                               ({"user_id": manager, "language": "fr"}, "recipient_invalid", 422), ({"user_id": 99999}, "unknown_user", 404),
+                               ({"email": "pas une adresse"}, "invalid_email", 422), ({"email": "a@b"}, "invalid_email", 422), ({"email": "@example.test"}, "invalid_email", 422)):
+        r = admin.post("/api/v1/alert-recipients", json=body)
+        assert r.status_code == status and r.json()["code"] == code, (body, r.text)
+    for body in ({"user_id": manager, "min_severity": "grave"}, {"email": "a@example.test", "language": "de"}, {"email": "a@example.test", "inconnu": 1}):
+        assert admin.post("/api/v1/alert-recipients", json=body).status_code == 422, body
+    call(admin, "POST", "/alert-recipients", {"user_id": manager}, 201)
+    call(admin, "POST", "/alert-recipients", {"email": "a@example.test"}, 201)
+    assert admin.post("/api/v1/alert-recipients", json={"user_id": manager}).json()["code"] == "already_recipient"
+    assert admin.post("/api/v1/alert-recipients", json={"email": "A@example.test"}).json()["code"] == "already_recipient"       # sans tenir compte de la casse
+    sql("UPDATE app_user SET status = 'disabled' WHERE id = %s", (user_id("viewer"),))
+    try:
+        assert admin.post("/api/v1/alert-recipients", json={"user_id": user_id("viewer")}).json()["code"] == "user_not_active"
+    finally:
+        sql("UPDATE app_user SET status = 'active' WHERE id = %s", (user_id("viewer"),))
+
+
+def test_a_recipient_can_change_its_severity_and_an_address_its_language(setup, mutates):
+    clear_recipients(setup)
+    admin = setup["admin"]
+    account = call(admin, "POST", "/alert-recipients", {"user_id": user_id("manager")}, 201)
+    free = call(admin, "POST", "/alert-recipients", {"email": "a@example.test"}, 201)
+    assert call(admin, "PATCH", f"/alert-recipients/{account['id']}", {"min_severity": "info"})["min_severity"] == "info"
+    changed = call(admin, "PATCH", f"/alert-recipients/{free['id']}", {"min_severity": "critical", "language": "it"})
+    assert changed["min_severity"] == "critical" and changed["language"] == "it"
+    assert admin.patch(f"/api/v1/alert-recipients/{account['id']}", json={"language": "fr"}).json()["code"] == "recipient_invalid"        # un compte a sa langue
+    assert admin.patch("/api/v1/alert-recipients/99999", json={"min_severity": "info"}).json()["code"] == "unknown_recipient"
+    assert admin.patch(f"/api/v1/alert-recipients/{free['id']}", json={"min_severity": "grave"}).status_code == 422
+    assert call(admin, "PATCH", f"/alert-recipients/{free['id']}", {}) == changed                                                          # rien à changer : rien d'écrit
+    call(admin, "DELETE", f"/alert-recipients/{free['id']}", None, 204)
+    assert admin.delete(f"/api/v1/alert-recipients/{free['id']}", headers=JSON).json()["code"] == "unknown_recipient"
+    assert [r["id"] for r in call(admin, "GET", "/alert-recipients")["recipients"]] == [account["id"]]
+
+
+def test_the_list_belongs_to_one_factory_and_follows_its_accounts(setup, mutates):
+    clear_recipients(setup)
+    admin = setup["admin"]
+    call(admin, "POST", "/alert-recipients", {"user_id": user_id("viewer")}, 201)
+    call(admin, "POST", "/alert-recipients", {"email": "a@example.test"}, 201)
+    sql("INSERT INTO project (code, name, schema_name) VALUES ('autre', 'Autre', 'p_autre') ON CONFLICT DO NOTHING")
+    try:
+        sql("INSERT INTO alert_recipient (project, email) VALUES ('autre', 'ailleurs@example.test')")
+        assert [r["email"] for r in call(admin, "GET", "/alert-recipients")["recipients"]] == [USERS["viewer"][0], "a@example.test"]           # pas celle d'une autre usine
+        other = sql("SELECT recipient_id FROM alert_recipient WHERE project = 'autre'")[0]["recipient_id"]
+        assert admin.delete(f"/api/v1/alert-recipients/{other}", headers=JSON).json()["code"] == "unknown_recipient"                                    # ni modifiable d'ici
+    finally:
+        sql("DELETE FROM project WHERE code = 'autre'")                                                                                    # supprime aussi ses destinataires
+    assert sql("SELECT count(*) AS n FROM alert_recipient WHERE project = 'autre'")[0]["n"] == 0
+    with psycopg.connect(URL, autocommit=True) as c2:
+        create_user(c2, email="temporaire@example.test", password="temporaire-password", display_name="Temporaire", role="viewer", status="active", language="en")
+    temp = sql("SELECT id FROM app_user WHERE email = 'temporaire@example.test'")[0]["id"]
+    call(admin, "POST", "/alert-recipients", {"user_id": temp}, 201)
+    assert len(call(admin, "GET", "/alert-recipients")["recipients"]) == 3
+    sql("DELETE FROM app_user WHERE id = %s", (temp,))                                                                                     # un compte supprimé quitte la liste
+    assert [r["email"] for r in call(admin, "GET", "/alert-recipients")["recipients"]] == [USERS["viewer"][0], "a@example.test"]
+
+
+def test_recipient_routes_without_authentication_say_auth_disabled(setup, conn, mutates):
+    app = create_app(URL, auth=AuthSettings(enabled=False))                                   # sans authentification, pas de comptes : la liste n'est pas gérable
     with TestClient(app) as client:
-        r = client.get("/api/v1/me/alert-notifications")
-        assert r.status_code == 403 and r.json()["code"] == "auth_disabled"
-        assert client.get("/api/v1/alerts/summary").status_code == 200 and client.put("/api/v1/users/1/alert-notifications", json={}).json()["code"] == "auth_disabled"
-        schedule_put = client.put("/api/v1/site/schedule", json={"weekly": {"1": [["06:00", "22:00"]]}, "closures": []})        # tout est ouvert comme les autres routes
-        assert schedule_put.status_code == 200
-        acked = client.post(f"/api/v1/alerts/{client.get('/api/v1/alerts?status=open').json()['rows'][0]['id']}/ack", json={"comment": "local"})
-        assert acked.status_code == 200 and acked.json()["ack"]["user"] is None and acked.json()["ack"]["comment"] == "local"
-    assert sql("SELECT schedule_origin FROM site")[0]["schedule_origin"] == "app"
-    conn.execute("UPDATE site SET schedule_origin = 'file'")                                  # remet les horaires du fichier d'usine pour la suite
-    with conn.transaction():
-        apply_config(conn, read_config(setup["path"]))
+        for method, path, body in [("GET", "/alert-recipients", None), ("POST", "/alert-recipients", {"email": "a@example.test"}),
+                                   ("PATCH", "/alert-recipients/1", {"min_severity": "info"}), ("DELETE", "/alert-recipients/1", None)]:
+            r = client.request(method, "/api/v1" + path, json=body, headers=JSON)
+            assert r.status_code == 403 and r.json()["code"] == "auth_disabled", (method, path)
 
 
 # ============================================================================ notifications par e-mail : envoi
@@ -553,10 +617,12 @@ def mail(setup, conn, monkeypatch):
     monkeypatch.setattr(notify.smtplib, "SMTP", FakeSMTP)
     conn.execute("UPDATE alert SET notified_at = NULL")
     conn.execute("DELETE FROM alert_notification")
-    conn.execute("UPDATE app_user SET alert_email = (email = %s OR email = %s), alert_min_severity = CASE WHEN email = %s THEN 'info' ELSE 'critical' END",
-                 (USERS["admin"][0], USERS["manager"][0], USERS["admin"][0]))
+    conn.execute("DELETE FROM alert_recipient")
+    conn.execute("""INSERT INTO alert_recipient (project, user_id, min_severity)
+                    SELECT (SELECT code FROM project WHERE is_default), id, CASE WHEN email = %s THEN 'info' ELSE 'critical' END FROM app_user WHERE email = %s OR email = %s""",
+                 (USERS["admin"][0], USERS["admin"][0], USERS["manager"][0]))
     yield conn
-    conn.execute("UPDATE app_user SET alert_email = FALSE, alert_min_severity = 'warning'")
+    conn.execute("DELETE FROM alert_recipient")
 
 
 def test_one_grouped_mail_per_recipient_for_recent_open_alerts(mail):
@@ -620,11 +686,33 @@ def test_a_failed_mail_is_retried_and_never_leaks_the_password(mail, caplog):
 
 
 def test_a_recipient_language_decides_the_text(mail):
-    mail.execute("UPDATE app_user SET alert_min_severity = 'info' WHERE email = %s", (USERS["manager"][0],))
+    mail.execute("UPDATE alert_recipient SET min_severity = 'info' WHERE user_id = (SELECT id FROM app_user WHERE email = %s)", (USERS["manager"][0],))
     notify.notify_new_alerts(mail, END, mode="send", env=ENV)
     by_to = {m["To"]: m for m in FakeSMTP.sent}
     assert "Bonjour" in by_to[USERS["admin"][0]].get_content() and "Hello," in by_to[USERS["manager"][0]].get_content()
     assert by_to[USERS["manager"][0]]["Subject"].startswith("[flowmon] 3 new alert(s)")
+
+
+def test_a_free_address_gets_the_mail_in_its_language_and_a_disabled_account_gets_nothing(mail):
+    mail.execute("DELETE FROM alert_recipient")
+    code = mail.execute("SELECT code FROM project WHERE is_default").fetchone()[0]
+    mail.execute("INSERT INTO alert_recipient (project, email, language, min_severity) VALUES (%s, 'atelier@example.test', 'it', 'info'), (%s, 'bureau@example.test', 'fr', 'critical')",
+                 (code, code))
+    mail.execute("INSERT INTO alert_recipient (project, user_id, min_severity) SELECT %s, id, 'info' FROM app_user WHERE email = %s", (code, USERS["viewer"][0]))
+    mail.execute("UPDATE app_user SET status = 'disabled' WHERE email = %s", (USERS["viewer"][0],))
+    try:
+        result = notify.notify_new_alerts(mail, END, mode="send", env=ENV)
+    finally:
+        mail.execute("UPDATE app_user SET status = 'active' WHERE email = %s", (USERS["viewer"][0],))
+    assert result["sent"] == 1 and [m["To"] for m in FakeSMTP.sent] == ["atelier@example.test"]            # bureau : critique seulement ; le compte désactivé : rien
+    assert "Buongiorno" in FakeSMTP.sent[0].get_content()
+    assert mail.execute("SELECT count(*) FROM alert_notification n JOIN alert_recipient r USING (recipient_id) WHERE r.email = 'atelier@example.test' AND n.status = 'sent'").fetchone()[0] == 3
+
+
+def test_removing_a_recipient_removes_its_history_and_nobody_is_mailed_without_recipients(mail):
+    mail.execute("DELETE FROM alert_recipient")
+    assert notify.notify_new_alerts(mail, END, mode="send", env=ENV)["sent"] == 0 and not FakeSMTP.sent
+    assert mail.execute("SELECT count(*) FROM alert_notification").fetchone()[0] == 0
 
 
 def test_evaluate_triggers_the_notifications(mail, monkeypatch):

@@ -5,7 +5,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getJson, postJson, putJson } from './client'
 import type {
-  AlertNotifications, AlertRow, AlertRuleBody, AlertRuleInfo, AlertSeverity, AlertStatus, AlertsResponse, AlertsSummary, SiteSchedule, SiteScheduleBody,
+  AlertRow, AlertRuleBody, AlertRuleInfo, AlertSeverity, AlertStatus, AlertsResponse, AlertsSummary, SiteSchedule, SiteScheduleBody,
 } from './alertTypes'
 
 const MINUTE = 60_000
@@ -101,21 +101,4 @@ export function useSiteSchedule() {
 export function useSaveSiteSchedule() {
   const done = useAfterWrite()
   return useMutation({ mutationFn: (body: SiteScheduleBody) => putJson<SiteSchedule | void>('/site/schedule', body), onSuccess: done })
-}
-
-export const myNotificationsKey = [ALERTS_KEY, 'mine'] as const
-
-/** Réglages d'e-mail du compte connecté. `enabled` faux (serveur sans comptes) : aucune requête. */
-export function useMyAlertNotifications(enabled = true) {
-  return useQuery({
-    queryKey: myNotificationsKey,
-    queryFn: ({ signal }) => getJson<AlertNotifications>('/me/alert-notifications', undefined, signal),
-    enabled,
-    staleTime: 30_000,
-  })
-}
-
-export function useSaveMyAlertNotifications() {
-  const done = useAfterWrite()
-  return useMutation({ mutationFn: (body: AlertNotifications) => putJson<AlertNotifications | void>('/me/alert-notifications', body), onSuccess: done })
 }

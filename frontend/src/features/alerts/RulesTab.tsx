@@ -1,9 +1,9 @@
 import { ChevronDown, ChevronRight, RotateCcw } from 'lucide-react'
 import { useId, useMemo, useState, type FormEvent } from 'react'
-import { useAlertRules, useMyAlertNotifications, useSaveAlertRule, useSaveMyAlertNotifications } from '../../api/alerts'
-import type { AlertNotifications, AlertRuleInfo, AlertSeverity, RuleParamSchema } from '../../api/alertTypes'
+import { useAlertRules, useSaveAlertRule } from '../../api/alerts'
+import type { AlertRuleInfo, AlertSeverity, RuleParamSchema } from '../../api/alertTypes'
 import { useAuth } from '../../auth/AuthContext'
-import { canEditConfig, userOf } from '../../auth/model'
+import { canEditConfig, canManageAccounts } from '../../auth/model'
 import { ErrorText } from '../../components/ErrorText'
 import { Icon } from '../../components/Icon'
 import { RichText, useT, type TKey } from '../../i18n'
@@ -20,10 +20,12 @@ const PROBLEM_KEY: Record<ParamProblem, TKey> = {
   required: 'alerts.problem.required', number: 'alerts.problem.number', integer: 'alerts.problem.integer', min: 'alerts.problem.min', max: 'alerts.problem.max',
 }
 
-/** Onglet « Règles » : une ligne par règle, qui se déplie pour la lire ou la modifier (modification avec `config.edit`), puis « Mes notifications ». */
+/** Onglet « Règles » : une ligne par règle, qui se déplie pour la lire ou la modifier (modification avec `config.edit`),  */
 export function RulesTab() {
   const t = useT()
-  const canEdit = canEditConfig(useAuth().state)
+  const { state } = useAuth()
+  const canEdit = canEditConfig(state)
+  const canManage = canManageAccounts(state)
   const q = useAlertRules()
   const rules = useMemo(() => sortRules(q.data ?? [], RULE_ORDER), [q.data])
   return (
@@ -43,7 +45,7 @@ export function RulesTab() {
       <ul className="al-rules">
         {rules.map((r) => <li key={r.rule}><RuleCard rule={r} canEdit={canEdit} /></li>)}
       </ul>
-      <NotificationsCard />
+      {canManage && <p className="muted fx-note"><RichText k="alerts.rules.notifPointer" values={{ link: <a href={routeHref('admin', { section: 'notifications' })}>{t('alerts.rules.notifLink')}</a> }} /></p>}
     </div>
   )
 }
@@ -160,65 +162,5 @@ function ParamField({ schema, value, defaultValue, problem, onChange }: {
       </span>
       {problem && <span className="field-error" role="alert">{t(PROBLEM_KEY[problem], { min: fmtNumber(schema.min ?? 0), max: fmtNumber(schema.max ?? 0) })}</span>}
     </div>
-  )
-}
-
-// ----------------------------------------------------------------------------- mes notifications
-/**
- * « Mes notifications » : recevoir les alertes par e-mail et la gravité minimale. Réglage personnel : pas de droit particulier.
- * Sans comptes (serveur lancé sans authentification) il n'y a personne à qui écrire : une explication remplace le formulaire.
- */
-export function NotificationsCard() {
-  const t = useT()
-  const { state } = useAuth()
-  const user = userOf(state)
-  const q = useMyAlertNotifications(state.kind === 'ready')
-  return (
-    <section className="fx-card al-notif" aria-labelledby="al-notif-title">
-      <h3 id="al-notif-title">{t('alerts.notif.title')}</h3>
-      <p className="muted fx-note">{t('alerts.notif.intro')}</p>
-      {state.kind !== 'ready' ? (
-        <p className="fx-inline-empty">{t('alerts.notif.noAuth')}</p>
-      ) : q.isError && !q.data ? (
-        <div role="alert"><p className="form-error"><ErrorText error={q.error} /></p><button type="button" className="btn" onClick={() => { void q.refetch() }}>{t('auth.retry')}</button></div>
-      ) : !q.data ? (
-        <p className="muted">{t('alerts.notif.loading')}</p>
-      ) : (
-        <NotificationsForm saved={q.data} email={user?.email ?? ''} />
-      )}
-    </section>
-  )
-}
-
-function NotificationsForm({ saved, email }: { saved: AlertNotifications; email: string }) {
-  const t = useT()
-  const save = useSaveMyAlertNotifications()
-  const [draft, setDraft] = useState<AlertNotifications>(saved)
-  const signature = `${saved.alert_email}:${saved.alert_min_severity}`
-  const [seen, setSeen] = useState(signature)
-  if (signature !== seen) { setSeen(signature); setDraft(saved) }          // le serveur a changé : le brouillon repart de ce qu'il a
-  const dirty = draft.alert_email !== saved.alert_email || draft.alert_min_severity !== saved.alert_min_severity
-  return (
-    <form className="fx-form al-notif-form" onSubmit={(e) => { e.preventDefault(); if (dirty) save.mutate(draft) }}>
-      <div className="fx-fields">
-        <div className="ffield">
-          <span className="ffield-label">{t('alerts.notif.email')}</span>
-          <label className="check"><input type="checkbox" checked={draft.alert_email} onChange={(e) => setDraft((d) => ({ ...d, alert_email: e.target.checked }))} />{t('alerts.notif.emailLabel')}</label>
-          {email && <span className="ffield-hint">{t('alerts.notif.to', { email })}</span>}
-        </div>
-        <label className="ffield">
-          <span className="ffield-label">{t('alerts.notif.min')}</span>
-          <select value={draft.alert_min_severity} disabled={!draft.alert_email} onChange={(e) => setDraft((d) => ({ ...d, alert_min_severity: e.target.value as AlertSeverity }))}>
-            {[...SEVERITIES].reverse().map((s) => <option key={s} value={s}>{t(SEVERITY_KEY[s])}</option>)}
-          </select>
-          <span className="ffield-hint">{t('alerts.notif.minHint')}</span>
-        </label>
-      </div>
-      <ServerError error={save.error} />
-      <div className="fx-actions">
-        <button type="submit" className="btn btn-solid" disabled={save.isPending || !dirty}>{save.isPending ? t('edit.saving') : t('edit.save')}</button>
-        {!dirty && save.isSuccess && <span className="fx-saved" role="status">{t('alerts.rule.saved')}</span>}
-      </div>
-    </form>
   )
 }

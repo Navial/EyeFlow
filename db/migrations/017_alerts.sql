@@ -75,15 +75,12 @@ CREATE TABLE IF NOT EXISTS alert_rule (
 );
 
 -- Notifications par e-mail : une ligne par (alerte, destinataire) ; `skipped` = pas d'envoi (SMTP non configuré, rejeu d'historique) ; `failed` est retenté.
+-- Le destinataire (`alert_recipient`, table COMMUNE : un compte ou une adresse libre, par usine) est choisi dans Administration > Notifications (migration 026).
 CREATE TABLE IF NOT EXISTS alert_notification (
-    alert_id INTEGER     NOT NULL REFERENCES alert(alert_id) ON DELETE CASCADE,
-    user_id  INTEGER     NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
-    sent_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
-    status   TEXT        NOT NULL CHECK (status IN ('sent', 'failed', 'skipped')),
-    error    TEXT,
-    PRIMARY KEY (alert_id, user_id)
+    alert_id     INTEGER     NOT NULL REFERENCES alert(alert_id) ON DELETE CASCADE,
+    recipient_id INTEGER     NOT NULL REFERENCES public.alert_recipient(recipient_id) ON DELETE CASCADE,
+    sent_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    status       TEXT        NOT NULL CHECK (status IN ('sent', 'failed', 'skipped')),
+    error        TEXT,
+    PRIMARY KEY (alert_id, recipient_id)
 );
-
--- Destinataires : chaque utilisateur choisit s'il reçoit les alertes par e-mail et à partir de quelle gravité (table COMMUNE à tous les projets).
-ALTER TABLE public.app_user ADD COLUMN IF NOT EXISTS alert_email BOOLEAN NOT NULL DEFAULT FALSE;
-ALTER TABLE public.app_user ADD COLUMN IF NOT EXISTS alert_min_severity TEXT NOT NULL DEFAULT 'warning' CHECK (alert_min_severity IN ('info', 'warning', 'critical'));

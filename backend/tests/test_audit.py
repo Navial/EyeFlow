@@ -84,14 +84,15 @@ AUDITED_ROUTES: dict[tuple[str, str], tuple[str, ...]] = {
     ("POST", "/storage/refills/{refill_id}/dismiss"): ("config.refill_dismiss",),
     ("POST", "/projects"): ("config.project_create",),
     ("POST", "/projects/{code}/delete"): ("config.project_delete",),
-    ("PUT", "/users/{user_id}/alert-notifications"): ("account.alert_settings",),       # route de routes_alerts.py, journalisée par accounts-back
+    ("POST", "/alert-recipients"): ("config.alert_recipient_add",),
+    ("PATCH", "/alert-recipients/{recipient_id}"): ("config.alert_recipient_edit",),
+    ("DELETE", "/alert-recipients/{recipient_id}"): ("config.alert_recipient_remove",),
 }
 
 # Routes d'écriture volontairement NON journalisées, avec la raison (NOTES_N §7.2 : « NON journalisés »).
 NOT_AUDITED_ROUTES: dict[tuple[str, str], str] = {
     ("POST", "/alerts/{alert_id}/ack"): "acquitter une alerte : déjà stocké sur l'alerte (ack_user, ack_at)",
     ("POST", "/alerts/{alert_id}/unack"): "annuler un acquittement : même raison que l'acquittement",
-    ("PUT", "/me/alert-notifications"): "réglage de SES propres notifications d'alertes",
     ("POST", "/wiki/pages"): "documentation : l'historique de versions existe (wiki_translation.rev, updated_by)",
     ("PUT", "/wiki/pages/{page_id}/versions/{lang}"): "documentation : historique de versions",
     ("DELETE", "/wiki/pages/{page_id}/versions/{lang}"): "documentation : historique de versions",
@@ -144,7 +145,8 @@ def _write_routes(app) -> set[tuple[str, str]]:
 # ============================================================================ outils
 def rows(sql, params=()):
     with psycopg.connect(URL, autocommit=True, row_factory=dict_row) as conn:
-        return conn.execute(sql, params).fetchall()
+        cur = conn.execute(sql, params)
+        return cur.fetchall() if cur.description else []
 
 
 def execute(sql, params=()):
@@ -276,7 +278,7 @@ def test_migration_019_and_the_global_block_of_schema_sql_are_identical():
 
 
 def test_the_catalogue_is_complete_and_categories_follow_the_prefix():
-    assert len(audit.ACTIONS) == 58 and all(code.split(".")[0] == cat for code, cat in audit.ACTIONS.items())
+    assert len(audit.ACTIONS) == 61 and all(code.split(".")[0] == cat for code, cat in audit.ACTIONS.items())
     assert set(audit.ACTIONS.values()) == {"auth", "account", "config", "data"}
     for code in ("auth.login", "auth.login_failed", "auth.login_blocked", "auth.password_change", "account.register", "account.session_revoke",
                  "account.alert_settings", "config.resource_add", "config.order", "config.price_values_edit", "config.refill_dismiss",
@@ -580,11 +582,22 @@ def test_deliveries_gauges_and_refills(env, admin, viewer, default_project):
 
 
 @needs_db
-def test_alert_settings_of_another_account(env, admin, default_project):
+def test_alert_recipients(env, admin, default_project):
+    P = default_project
+    rows("DELETE FROM alert_recipient WHERE project = %s", (P,))
     other = rows("SELECT id FROM app_user WHERE email = %s", (VIEWER[0],))[0]["id"]
-    e = act(admin, "PUT", "/users/{user_id}/alert-notifications", f"/users/{other}/alert-notifications", {"alert_email": True}, 200, "account.alert_settings",
-            project=None, target=("user", str(other)))
-    assert e["details"]["changes"]["alert_email"] == [False, True] and e["target_label"] == VIEWER[0]
+    e = act(admin, "POST", "/alert-recipients", "/alert-recipients", {"user_id": other, "min_severity": "critical"}, 201, "config.alert_recipient_add", project=P)
+    assert e["target_type"] == "alert_recipient" and e["target_label"] == "Viewer" and e["details"] == {"kind": "account", "min_severity": "critical"}
+    rid = rows("SELECT recipient_id FROM alert_recipient WHERE project = %s", (P,))[0]["recipient_id"]
+    e = act(admin, "PATCH", "/alert-recipients/{recipient_id}", f"/alert-recipients/{rid}", {"min_severity": "info"}, 200, "config.alert_recipient_edit", project=P,
+            target=("alert_recipient", str(rid)))
+    assert e["details"]["changes"] == {"min_severity": ["critical", "info"]}
+    mark = last_id()
+    assert admin.patch(f"{API}/alert-recipients/{rid}", json={"min_severity": "info"}).status_code == 200
+    assert since(mark) == []                                                                                    # rien de changé : rien de journalisé
+    e = act(admin, "DELETE", "/alert-recipients/{recipient_id}", f"/alert-recipients/{rid}", None, 204, "config.alert_recipient_remove", project=P,
+            target=("alert_recipient", str(rid)))
+    assert e["details"] == {"kind": "account", "min_severity": "info"}
 
 
 @needs_db

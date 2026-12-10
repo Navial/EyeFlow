@@ -4,7 +4,8 @@
   `FLOWMON_SMTP_HOST`, `FLOWMON_SMTP_PORT` (défaut 587), `FLOWMON_SMTP_USER`, `FLOWMON_SMTP_PASSWORD`, `FLOWMON_SMTP_FROM`,
   `FLOWMON_SMTP_STARTTLS` (défaut oui ; `off` pour couper), et `FLOWMON_PUBLIC_URL` (adresse de l'application, pour le lien « voir les alertes »).
   Sans `FLOWMON_SMTP_HOST` : aucune erreur, chaque envoi est journalisé (« notification non envoyée : SMTP non configuré ») et marqué `skipped`.
-* Destinataires : les comptes actifs avec `app_user.alert_email`, à partir de leur gravité minimale (`alert_min_severity`).
+* Destinataires : la liste de l'usine (`alert_recipient`, tenue dans Administration > Notifications) : des comptes actifs et des adresses libres, chacun à partir de sa
+  gravité minimale (`min_severity`).
 * UN e-mail par évaluation et par destinataire, qui regroupe les NOUVELLES alertes (jamais notifiées) de gravité suffisante : sujet « [flowmon] N nouvelle(s)
   alerte(s) — <site> », corps en texte simple dans la langue du destinataire (`app_user.language`, sinon anglais), alertes groupées par équipement.
 * Pas de renvoi : une alerte n'est traitée qu'une fois (`alert.notified_at`) ; une alerte acquittée ou résolue entre-temps n'est pas envoyée ; un envoi `failed`
@@ -236,10 +237,21 @@ def _q(conn, sql, params=None) -> list[dict]:
         return cur.execute(sql, params).fetchall()
 
 
-def _upsert_row(conn, alert_id: int, user_id: int, status: str, error: str | None) -> None:
-    conn.execute("""INSERT INTO alert_notification (alert_id, user_id, sent_at, status, error) VALUES (%s, %s, now(), %s, %s)
-                    ON CONFLICT (alert_id, user_id) DO UPDATE SET sent_at = now(), status = EXCLUDED.status, error = EXCLUDED.error""",
-                 (alert_id, user_id, status, error))
+def _upsert_row(conn, alert_id: int, recipient_id: int, status: str, error: str | None) -> None:
+    conn.execute("""INSERT INTO alert_notification (alert_id, recipient_id, sent_at, status, error) VALUES (%s, %s, now(), %s, %s)
+                    ON CONFLICT (alert_id, recipient_id) DO UPDATE SET sent_at = now(), status = EXCLUDED.status, error = EXCLUDED.error""",
+                 (alert_id, recipient_id, status, error))
+
+
+def recipients(conn) -> list[dict]:
+    """Destinataires de l'usine de `conn` (schéma courant) : `id` (= `recipient_id`), `email`, `language` (None : anglais), `alert_min_severity`.
+    Un compte désactivé ou en attente ne reçoit rien ; une adresse libre reçoit toujours."""
+    return _q(conn, """SELECT r.recipient_id AS id, COALESCE(u.email, r.email) AS email, COALESCE(u.language, r.language) AS language,
+                              r.min_severity AS alert_min_severity
+                       FROM public.alert_recipient r LEFT JOIN public.app_user u ON u.id = r.user_id
+                       WHERE r.project = (SELECT code FROM public.project WHERE schema_name = current_schema())
+                         AND (r.user_id IS NULL OR u.status = 'active')
+                       ORDER BY r.recipient_id""")
 
 
 def notify_new_alerts(conn, as_of: dt.datetime, *, mode: str = "send", env=None) -> dict:
@@ -252,8 +264,7 @@ def notify_new_alerts(conn, as_of: dt.datetime, *, mode: str = "send", env=None)
                           FROM alert a LEFT JOIN flow f ON f.flow_id = a.flow_id WHERE a.notified_at IS NULL ORDER BY a.started_at, a.alert_id""")
     if not pending:
         return result
-    users = _q(conn, """SELECT id, email, display_name, language, alert_min_severity FROM app_user
-                        WHERE status = 'active' AND alert_email ORDER BY id""")
+    users = recipients(conn)
     settings = smtp_settings(env) if mode == "send" else None
     site = _q(conn, "SELECT name, timezone FROM site")
     site_name, tz = (site[0]["name"], ZoneInfo(site[0]["timezone"])) if site else ("flowmon", UTC)
@@ -261,7 +272,7 @@ def notify_new_alerts(conn, as_of: dt.datetime, *, mode: str = "send", env=None)
     i18n = {r["code"]: r["name_i18n"] for r in _q(conn, "SELECT code, name_i18n FROM entity")}
     url = public_url(env)
     recent_limit = as_of - NEW_ALERT_MAX_AGE
-    done = {r["alert_id"]: {x["user_id"]: x["status"] for x in _q(conn, "SELECT user_id, status FROM alert_notification WHERE alert_id = %s", (r["alert_id"],))}
+    done = {r["alert_id"]: {x["recipient_id"]: x["status"] for x in _q(conn, "SELECT recipient_id, status FROM alert_notification WHERE alert_id = %s", (r["alert_id"],))}
             for r in pending}
     retry: set[int] = set()
     batches: dict[int, list[dict]] = {u["id"]: [] for u in users}
