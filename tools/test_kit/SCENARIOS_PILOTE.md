@@ -1,5 +1,7 @@
 # Kit de test de l'usine pilote (Raspberry Pi + Home Assistant)
 
+> **Simulation complète (37 flux, pertes, bascules, 7 jours) : voir `SIMULATION_PILOTE.md`.** Ce fichier décrit l'essai « citerne seule » (tous les autres capteurs silencieux), conservé pour mémoire.
+
 But : vérifier la chaîne **capteur simulé dans Home Assistant → collecteur → flowmon**, sur l'usine `usine_pilote` (l'usine démo sans aucun capteur simulé).
 
 Ce qui parle : **le niveau de la citerne de mazout** (simulé dans HA, `collector/ha-simulation/`). Tous les autres capteurs sont déclarés « installés » mais **silencieux** : flowmon n'invente rien pour eux (« pas de valeur », jamais 0), sauf là où une estimation est déclarée sur le flux.

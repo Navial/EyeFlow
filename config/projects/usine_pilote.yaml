@@ -1,18 +1,20 @@
 # =====================================================================
-# USINE PILOTE : l'usine de démonstration (mêmes équipements, mêmes flux, mêmes sources) branchée sur du MATÉRIEL RÉEL, sans simulation.
+# USINE PILOTE : l'usine de démonstration (mêmes équipements, mêmes flux, mêmes sources) branchée sur des relevés ENVOYÉS comme du matériel réel, sans simulation interne.
 #
 # Fichier du projet `usine_pilote` (dossier config/projects/). Il est dérivé de config/usine_demo.yaml ; seuls changent :
-#   * les capteurs : plus aucun n'est simulé. Ils sont déclarés « installés » (`protocol: other`, `status: installed`) mais NE REÇOIVENT RIEN :
-#     pour flowmon ils sont SILENCIEUX (état « jamais reçu »), sauf le capteur de niveau de la citerne de mazout, alimenté par Home Assistant
-#     (Raspberry Pi + collecteur, voir collector/ha-simulation/). Sans valeur : « pas de valeur », jamais 0.
+#   * les capteurs : plus aucun n'est simulé par flowmon. Tous sont déclarés « installés » (`protocol: other`, `status: installed`) et reçoivent leurs relevés par l'API d'entrée :
+#       - 5 par Home Assistant (Raspberry Pi + collecteur, collector/ha-simulation/) : niveau de la citerne de mazout, débit de mazout, débit de vapeur de la formeuse,
+#         index d'énergie du compresseur, niveau du silo de billes brutes ;
+#       - tous les autres par le script tools/test_kit/simulation_pilote.py (usine cohérente, bilans d'énergie, d'eau et de matière), dont trois capteurs qui se taisent
+#         à des heures fixes de la semaine (le flux passe alors sur son secours ou son estimation : « bascule ») ;
+#       - deux capteurs ne reçoivent rien exprès : le compteur M-Bus de l'eau osmosée (statut « prévu ») et le débitmètre aller du circuit (statut « en défaut »).
 #   * un capteur muet suivi d'une estimation n'attend qu'1 h (`stale_after_hours: 1`) avant que l'estimation prenne le relais (3 h par défaut).
-#   * les valeurs de ce qui n'a pas de capteur viennent des ESTIMATIONS et du relevé manuel déclarés sur chaque flux : la première source utilisable
-#     est la référence (l'ordre des sources = leur priorité). Un capteur qui parlerait puis se tairait ferait basculer le flux sur la source suivante.
+#   * les pertes (fuites d'air, chaleur perdue, déchets) ne sont plus « calculées d'un bilan » (ce bilan n'existe pas encore : un flux `computed` n'aurait aucune valeur) :
+#     elles ont une pesée (rebuts de la formeuse) ou une ESTIMATION déclarée (ratio d'un autre flux, audit des fuites) : affichées comme estimées (≈), jamais comme mesurées.
 #   * les prix : électricité (heures pleines / creuses 2026 puis 2027, injection solaire en revenu), mazout, eau de ville et de pluie,
 #     polystyrène brut, sel. Pas de contrat dynamique : aucune série de prix du marché n'est alimentée.
-#   * un flux d'estimation de plus : consommation de mazout de la chaudière (débit fixe en journée ouvrée), cohérente avec la citerne simulée dans Home Assistant.
-# Mode d'emploi et résultats attendus : tools/test_kit/SCENARIOS_PILOTE.md.
-# Les valeurs numériques (prix, puissances, rendements) restent des EXEMPLES FICTIFS.
+# Mode d'emploi, commandes et résultats attendus : tools/test_kit/SIMULATION_PILOTE.md.
+# Les valeurs numériques (prix, puissances, rendements, ratios) restent des EXEMPLES FICTIFS.
 # =====================================================================
 
 version: 1
@@ -127,7 +129,8 @@ entities:
   # (fournisseur_pse, zone « in »), contrairement à silo_pse ci-dessous, rempli par le prémousseur : celui-là n'a jamais de plein.
   - { code: silo_pse_brut, name: { en: "Raw bead silo", fr: "Silo de billes brutes", it: "Silo di perle grezze" }, zone: production, display: { icon: cylinder },
       description: "Billes brutes livrées par camion, en attente du prémousseur. Capacité 12 000 kg. Capteur de niveau intégré",
-      level_sensor: { code: niv_silo_pse_brut, protocol: other, model: "Pesons de silo (exemple)", status: installed, factor: 100 } }
+      level_sensor: { code: niv_silo_pse_brut, protocol: other, model: "Pesons de silo (Home Assistant : sensor.niveau_silo_billes_brutes, envoie le % de la capacité)", status: installed,
+                      factor: 120, max_gap_minutes: 30 } }
   - { code: silo_pse,    name: { en: "Storage silos", fr: "Silos de stockage", it: "Silos di stoccaggio" }, zone: production, display: { icon: cylinder },
       description: "Billes pré-expansées en attente des formeuses (pas de flux tendu). Capacité 8 000 kg." }
 
@@ -187,7 +190,7 @@ flows:
     resource: elec
     max: 37
     sources:
-      - { code: cpt_compresseur_elec, kind: sensor, protocol: other, model: "Compteur d'énergie Modbus (exemple)", status: installed, nature: index,
+      - { code: cpt_compresseur_elec, kind: sensor, protocol: other, model: "Compteur d'énergie (Home Assistant : sensor.energie_compresseur)", status: installed, nature: index,
           name: { en: "Compressor energy meter", fr: "Compteur d'énergie du compresseur", it: "Contatore di energia del compressore" } }
   - from: tableau_elec
     to: chaudiere
@@ -238,7 +241,7 @@ flows:
     resource: mazout
     max: 60                          # capacité du brûleur (L/h) : seul le pic du lundi matin (remise en température) la dépasse parfois (alerte « maximum dépassé »)
     sources:
-      - { code: debitmetre_mazout, kind: sensor, protocol: other, model: "Débitmètre mazout à impulsions (exemple)", status: installed, nature: rate, stale_after_hours: 1,
+      - { code: debitmetre_mazout, kind: sensor, protocol: other, model: "Débitmètre mazout (Home Assistant : sensor.debit_mazout_chaudiere)", status: installed, nature: rate, stale_after_hours: 1,
           name: { en: "Fuel flow meter (pulses)", fr: "Débitmètre de mazout (impulsions)", it: "Misuratore di portata dell'olio combustibile (impulsi)" } }
       - { code: est_mazout_fixe, kind: estimate, method: fixed_rate,
           name: { en: "Fixed rate during working hours", fr: "Débit fixe pendant les horaires", it: "Portata fissa negli orari di lavoro" },
@@ -247,7 +250,7 @@ flows:
     to: formeuse
     resource: vapeur
     sources:
-      - { code: cpt_vapeur_formeuse, kind: sensor, protocol: other, model: "Débitmètre de vapeur à effet vortex (exemple)", status: installed, nature: rate,
+      - { code: cpt_vapeur_formeuse, kind: sensor, protocol: other, model: "Débitmètre de vapeur (Home Assistant : sensor.debit_vapeur_formeuse)", status: installed, nature: rate,
           name: { en: "Steam flow meter (moulding machine)", fr: "Débitmètre de vapeur (formeuse)", it: "Misuratore di vapore (stampatrice)" } }
   - from: chaudiere
     to: premousseur
@@ -262,10 +265,10 @@ flows:
     sources:
       - { code: est_air_formeuse_ratio, kind: estimate, method: flow_ratio,
           name: { en: "Ratio to moulding-machine electricity", fr: "Ratio de l'électricité de la formeuse", it: "Rapporto con l'elettricità della stampatrice" },
-          params: { flow: "tableau_elec>formeuse:elec", ratio: 3.6 } }
+          params: { flow: "tableau_elec>formeuse:elec", ratio: 5.2 } }
       - { code: est_air_formeuse_fixe, kind: estimate, method: fixed_rate,
           name: { en: "Fixed rate during working hours", fr: "Débit fixe pendant les horaires", it: "Portata fissa negli orari di lavoro" },
-          params: { quantity_per_hour: 145, schedule: [ { days: [1, 2, 3, 4, 5], from: 6, to: 22 }, { days: [6], from: 6, to: 14 } ] } }
+          params: { quantity_per_hour: 115, schedule: [ { days: [1, 2, 3, 4, 5], from: 6, to: 22 } ] } }
   - from: compresseur
     to: premousseur
     resource: air
@@ -275,7 +278,7 @@ flows:
           name: { en: "Air flow meter (fitted 28 Oct)", fr: "Débitmètre d'air (posé le 28/10)", it: "Misuratore d'aria (installato il 28/10)" } }
       - { code: est_air_premousseur_ratio, kind: estimate, method: flow_ratio,
           name: { en: "Ratio to raw beads (old setting)", fr: "Ratio des billes brutes (ancien réglage)", it: "Rapporto con le perle grezze (vecchia taratura)" },
-          params: { flow: "silo_pse_brut>premousseur:polystyrene", ratio: 0.36 } }
+          params: { flow: "silo_pse_brut>premousseur:polystyrene", ratio: 0.35 } }
 
   - from: fournisseur_pse
     to: silo_pse_brut
@@ -320,13 +323,13 @@ flows:
     resource: eau_brute
     sources:
       - { code: rel_eau_ville_index, kind: manual, stale_after_hours: 1,
-          name: { en: "Weekly meter reading", fr: "Relevé hebdomadaire du compteur", it: "Lettura settimanale del contatore" },
+          name: { en: "Meter reading", fr: "Relevé du compteur", it: "Lettura del contatore" },
           params: { distribute: profile,
                     weekday: [0, 0, 0, 0, 1, 1, 4.7, 4.7, 4.7, 4.7, 4.7, 4.7, 4.7, 4.7, 4.7, 4.7, 3.7, 3.7, 3.7, 3.7, 3.7, 3.7, 0, 0],
                     weekend: [0, 0, 0, 0, 0.5, 0.5, 2.3, 2.3, 2.3, 2.3, 1.8, 1.8, 1.8, 1.8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] } }
       - { code: est_eau_ville_fixe, kind: estimate, method: fixed_rate,
           name: { en: "Fixed rate during working hours", fr: "Débit fixe pendant les horaires", it: "Portata fissa negli orari di lavoro" },
-          params: { quantity_per_hour: 0.5, schedule: [ { days: [1, 2, 3, 4, 5], from: 6, to: 22 }, { days: [6], from: 6, to: 14 } ] } }
+          params: { quantity_per_hour: 0.33, schedule: [ { days: [1, 2, 3, 4, 5], from: 4, to: 22 } ] } }
       - { code: est_eau_ville_profil, kind: estimate, method: hourly_profile,
           name: { en: "Profile scaled to the meter readings", fr: "Profil calé sur les relevés", it: "Profilo basato sulle letture" },
           params: { weekday: [0, 0, 0, 0, 1, 1, 4.7, 4.7, 4.7, 4.7, 4.7, 4.7, 4.7, 4.7, 4.7, 4.7, 3.7, 3.7, 3.7, 3.7, 3.7, 3.7, 0, 0],
@@ -414,16 +417,73 @@ flows:
     sources:
       - { code: cpt_rejet_concentrat, kind: sensor, protocol: other, model: "Compteur d'eau électromagnétique (exemple)", status: installed, nature: index,
           name: { en: "Concentrate discharge meter", fr: "Compteur du rejet de concentrat", it: "Contatore dello scarico del concentrato" } }
-  - { from: compresseur, to: fuites_air,     resource: air,     loss: true, mode: computed,
-      description: { en: "Leaky network (normal operation)", fr: "Réseau non étanche (fonctionnement normal)", it: "Rete non a tenuta (funzionamento normale)" } }
-  - { from: compresseur, to: pertes_chaleur, resource: chaleur, loss: true, mode: computed }
-  - { from: chaudiere,   to: pertes_chaleur, resource: chaleur, loss: true, mode: computed }
-  - { from: formeuse,    to: pertes_chaleur, resource: chaleur, loss: true, mode: computed }
-  - { from: premousseur, to: pertes_chaleur, resource: chaleur, loss: true, mode: computed }
-  - { from: premousseur, to: dechets_matiere, resource: polystyrene, loss: true, mode: computed,
-      description: { en: "Dust and discarded beads", fr: "Poussières et billes écartées", it: "Polveri e perle scartate" } }
-  - { from: formeuse,    to: dechets_matiere, resource: polystyrene_preexpanse, loss: true, mode: computed,
-      description: { en: "Moulding rejects", fr: "Rebuts de moulage", it: "Scarti di stampaggio" } }
+  # Pertes : plus de flux « calculé d'un bilan » (le bilan n'existe pas encore : il n'aurait aucune valeur). Une pesée quand il y en a une, sinon une ESTIMATION
+  # déclarée (ratio d'un autre flux ou audit) : elles s'affichent comme estimées (≈) et reposent sur les capteurs des flux dont elles dépendent.
+  - from: compresseur
+    to: fuites_air
+    resource: air
+    loss: true
+    description: { en: "Leaky network (normal operation)", fr: "Réseau non étanche (fonctionnement normal)", it: "Rete non a tenuta (funzionamento normale)" }
+    sources:
+      - { code: est_fuites_audit, kind: estimate, method: fixed_rate,
+          name: { en: "Leak survey (ultrasound audit)", fr: "Audit des fuites (ultrasons)", it: "Verifica delle perdite (ultrasuoni)" },
+          params: { quantity_per_hour: 55 } }
+  - from: compresseur
+    to: pertes_chaleur
+    resource: chaleur
+    loss: true
+    description: { en: "Compressor heat (not recovered)", fr: "Chaleur du compresseur (non récupérée)", it: "Calore del compressore (non recuperato)" }
+    sources:
+      - { code: est_chaleur_compresseur, kind: estimate, method: flow_ratio,
+          name: { en: "90 % of the compressor electricity", fr: "90 % de l'électricité du compresseur", it: "90 % dell'elettricità del compressore" },
+          params: { flow: "tableau_elec>compresseur:elec", ratio: 0.9 } }
+  - from: chaudiere
+    to: pertes_chaleur
+    resource: chaleur
+    loss: true
+    description: { en: "Flue gas and casing", fr: "Fumées et enveloppe", it: "Fumi e involucro" }
+    sources:
+      - { code: est_chaleur_chaudiere, kind: estimate, method: flow_ratio,
+          name: { en: "Ratio to the fuel burnt (12 % of the energy)", fr: "Ratio du mazout brûlé (12 % de l'énergie)", it: "Rapporto con l'olio bruciato (12 % dell'energia)" },
+          params: { flow: "citerne_mazout>chaudiere:mazout", ratio: 1.2 } }
+  - from: formeuse
+    to: pertes_chaleur
+    resource: chaleur
+    loss: true
+    description: { en: "Mould cooling and condensate", fr: "Refroidissement des moules et condensats", it: "Raffreddamento degli stampi e condensa" }
+    sources:
+      - { code: est_chaleur_formeuse, kind: estimate, method: flow_ratio,
+          name: { en: "Ratio to the steam received", fr: "Ratio de la vapeur reçue", it: "Rapporto con il vapore ricevuto" },
+          params: { flow: "chaudiere>formeuse:vapeur", ratio: 0.15 } }
+  - from: premousseur
+    to: pertes_chaleur
+    resource: chaleur
+    loss: true
+    description: { en: "Pre-expansion exhaust", fr: "Rejets de la pré-expansion", it: "Scarichi della preespansione" }
+    sources:
+      - { code: est_chaleur_premousseur, kind: estimate, method: flow_ratio,
+          name: { en: "Ratio to the steam received", fr: "Ratio de la vapeur reçue", it: "Rapporto con il vapore ricevuto" },
+          params: { flow: "chaudiere>premousseur:vapeur", ratio: 0.15 } }
+  - from: premousseur
+    to: dechets_matiere
+    resource: polystyrene
+    loss: true
+    description: { en: "Dust and discarded beads", fr: "Poussières et billes écartées", it: "Polveri e perle scartate" }
+    sources:
+      - { code: est_dechets_premousseur, kind: estimate, method: flow_ratio,
+          name: { en: "1 % of the raw beads", fr: "1 % des billes brutes", it: "1 % delle perle grezze" },
+          params: { flow: "silo_pse_brut>premousseur:polystyrene", ratio: 0.01 } }
+  - from: formeuse
+    to: dechets_matiere
+    resource: polystyrene_preexpanse
+    loss: true
+    description: { en: "Moulding rejects", fr: "Rebuts de moulage", it: "Scarti di stampaggio" }
+    sources:
+      - { code: pesage_rebuts_formeuse, kind: sensor, protocol: other, model: "Pesée des bacs de rebuts (exemple)", status: installed, nature: rate,
+          name: { en: "Reject bin weighing", fr: "Pesée des rebuts", it: "Pesatura degli scarti" } }
+      - { code: est_rebuts_formeuse, kind: estimate, method: flow_ratio,
+          name: { en: "3 % of the beads moulded", fr: "3 % des billes moulées", it: "3 % delle perle stampate" },
+          params: { flow: "silo_pse>formeuse:polystyrene_preexpanse", ratio: 0.03 } }
 
 conversions:
   - { entity: compresseur, input: elec,      output: air,         nominal_ratio: 9.0,  note: "≈ 0,11 kWh par m³ d'air (exemple)" }

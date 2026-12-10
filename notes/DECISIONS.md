@@ -159,6 +159,16 @@ Consommations : qui consomme, quand, combien (le coût par équipement y est, bo
 - Bouton « Réessayer » des cartes d'erreur plus étiré sur toute la largeur.
 - Reste pour plus tard, à la demande de Victor : traduction des noms anglais de l'usine pilote, vocabulaire en/it, cartes restantes du Kanban.
 
+## Simulation de l'usine pilote (10/12/2026)
+
+- Nouveau `tools/test_kit/simulation_pilote.py` : usine cohérente (bilans d'énergie, d'eau, de matière), périodique sur la semaine, jouée par 26 capteurs. 4 viennent de Home Assistant (débit de mazout, débit de vapeur de la formeuse, index d'énergie du compresseur, niveau du silo) avec la citerne déjà en place ; les autres sont simulés par le script, dont 3 « bascules » (le capteur se tait à heures fixes) ; saisies à la main : eau de ville, sel.
+- Les 4 capteurs HA sont des fonctions du temps (paquet `collector/ha-simulation/flowmon_usine.yaml`, généré par `ha-paquet`) : le script rejoue exactement ce que HA enverra, donc 7 jours d'historique sans attendre (`historique --days 7 --avec-ha`).
+- Usine pilote : les 7 flux de perte « calculés » deviennent des flux mesurés, pesés ou estimés (le bilan d'équilibre n'existe pas encore) ; résultat : 36 flux sur 37 avec valeurs, 9 pertes sur 9 ; seule la livraison de mazout attend un plein de la citerne dans HA.
+- Dérive : débitmètre d'air du prémousseur +25 % toute la semaine (flowmon ne juge la dérive que sur les dernières 24 h).
+- `verifier` (module `verifier_pilote.py`) : ≥ 90 % de flux avec valeur, ≥ 2 pertes, bilan électrique à ±1 %, bascules, dérive, alertes, pleins du silo, sel.
+- Limites écrites dans `SIMULATION_PILOTE.md` : `continuer` doit rester allumé ; alertes « hors ouverture » et « anormale » dès la semaine 2 ; une heure sans valeur au passage à l'heure d'été/hiver.
+- `essai_pilote.py` et `SCENARIOS_PILOTE.md` marqués comme remplacés pour la simulation complète.
+
 ## Règles permanentes
 
 - Les secrets (clé DeepL, SMTP, jetons) sont uniquement dans `.env` ou l'environnement, jamais dans le dépôt, la doc ni les exemples.

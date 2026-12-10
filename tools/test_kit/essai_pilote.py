@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Essai de l'usine pilote (Raspberry Pi + Home Assistant) : rejoue l'HISTORIQUE de la citerne simulée par Home Assistant, puis vérifie flowmon.
+"""[REMPLACÉ pour l'usine pilote complète par simulation_pilote.py (voir SIMULATION_PILOTE.md) ; ce fichier reste utilisé pour `simulate`/`show_events` de la citerne, et pour un essai « citerne seule ».]
+Essai de l'usine pilote (Raspberry Pi + Home Assistant) : rejoue l'HISTORIQUE de la citerne simulée par Home Assistant, puis vérifie flowmon.
 
 Usage (PowerShell, depuis la racine du dépôt) :
     python tools\\test_kit\\essai_pilote.py historique --token fmi_... --days 5      # envoie le niveau de la citerne, toutes les 5 minutes
