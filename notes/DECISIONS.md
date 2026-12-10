@@ -145,6 +145,13 @@ Consommations : qui consomme, quand, combien (le coût par équipement y est, bo
 - Un compte désactivé reste dans la liste (signalé) mais ne reçoit rien ; un compte supprimé en sort. Avertissement en haut de l'onglet quand le serveur n'a pas de serveur d'envoi.
 - Sans authentification il n'y a pas de comptes : la liste n'est pas gérable (403 `auth_disabled`).
 
+## Administration > Capteurs : tableau utile (10/12/2026)
+
+- En-têtes triables (Capteur, Mesure, État, Dernière lecture), tri par défaut « à traiter d'abord » ; second clic = ordre inverse.
+- Recherche (code, modèle, ce que le capteur mesure, code du flux ; sans accents ni majuscules), menu Type (flux / niveaux de stock), pastilles d'état dont les chiffres suivent la recherche, « n capteurs affichés sur N », « Effacer les filtres », message quand rien ne correspond.
+- Chaque ligne a un lien : « Régler » ouvre l'onglet Valeur du flux, « Voir le stock » la fiche du stock. Rien si on ne sait pas où le capteur est relié. Les réglages restent hors du tableau (lecture seule, comme décidé).
+- Une phrase explique les états « hors service » (prévu / en défaut / retiré / relié à rien : statut du matériel déclaré dans la configuration, pas une détection) et « simulé ». Pas de phrase pour « Jamais reçu » ni « Muet » : ils se lisent d'eux-mêmes.
+
 ## Règles permanentes
 
 - Les secrets (clé DeepL, SMTP, jetons) sont uniquement dans `.env` ou l'environnement, jamais dans le dépôt, la doc ni les exemples.

@@ -65,6 +65,25 @@ describe('onglet Capteurs', () => {
     const out = html([sensor('cpt_never', { state: 'never', last_reading: null, reading_count: 0 })])
     expect(out).toMatch(/Jamais reçu<\/span><\/td><td>—<\/td>/)
   })
+  it('recherche, filtre de type, nombre affiché, en-têtes triables', () => {
+    const out = html()
+    expect(out).toContain('5 capteurs affichés sur 5')
+    expect(out).toContain('aria-label="Rechercher dans les capteurs"')
+    expect(out).toContain('Niveaux de stock')
+    expect(out.match(/aria-sort="none"/g)).toHaveLength(3)                         // les trois colonnes non triées
+    expect(out).toMatch(/aria-sort="ascending"[^>]*><button[^>]*>État/)            // tri par défaut : à traiter d'abord
+    expect(out).not.toContain('Effacer les filtres')                               // aucun filtre actif
+  })
+  it('chaque ligne explique son état et mène au bon écran', () => {
+    const out = html()
+    expect(out.match(/Matériel prévu/g)).toHaveLength(1)
+    expect(out).not.toContain('aucune lecture n&#x27;est encore arrivée')           // « Jamais reçu » se suffit
+    expect(out).toContain('Matériel prévu')
+    expect(out).toContain('href="#/flux?flow=a%3Eb%3Aelec&amp;step=valeur"')
+    expect(out).toContain('href="#/consommations?entity=citerne"')
+    expect(out.match(/>Régler</g)).toHaveLength(4)
+    expect(out.match(/>Voir le stock</g)).toHaveLength(1)
+  })
   it('aucun capteur : le dit', () => {
     expect(html([])).toContain('Aucun capteur n&#x27;est déclaré')
   })

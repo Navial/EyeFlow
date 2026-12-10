@@ -294,7 +294,7 @@ describe('code source', () => {
     const corpus = nonDictionary.map((f) => readFileSync(f, 'utf8')).join('\n')
     const bases = [...new Set(Object.keys(en).map((k) => k.replace(PLURAL, '')))]
     // familles construites à l'exécution : `attr.${clé}`, `tariff.period.${période}`, `kind.${type}`...
-    const dynamic = /^(admin\.sensors\.(state|off)|attr|tariff\.period|kind|group|zone\.split|gran|layers\.gran|layers\.mode|panel\.measure)\./
+    const dynamic = /^(admin\.sensors\.(state|off|hint)|attr|tariff\.period|kind|group|zone\.split|gran|layers\.gran|layers\.mode|panel\.measure)\./
     const unused = bases.filter((k) => !dynamic.test(k) && !corpus.includes(`'${k}'`) && !corpus.includes(`"${k}"`) && !corpus.includes(`\`${k}\``))
     expect(unused).toEqual([])
   })

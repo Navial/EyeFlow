@@ -36,6 +36,70 @@ export function sensorCounts(rows: readonly SensorRow[]): Record<SensorFilter, n
 export const filterSensors = (rows: readonly SensorRow[], filter: SensorFilter | null): SensorRow[] =>
   filter === null ? [...rows] : rows.filter((s) => sensorView(s) === filter)
 
+// ----------------------------------------------------------------------------- recherche et filtres
+export type SensorKind = 'all' | SensorRow['kind']
+export interface SensorFilters { text: string; kind: SensorKind; view: SensorFilter | null }
+export const NO_SENSOR_FILTERS: SensorFilters = { text: '', kind: 'all', view: null }
+export const hasSensorFilters = (f: SensorFilters): boolean => f.text.trim() !== '' || f.kind !== 'all' || f.view !== null
+
+/** Minuscules sans accents : « niveau » trouve « Niveau », « cle » trouve « Clé ». */
+const plain = (v: string): string => v.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+
+/** Texte cherché : code, modèle, ce que le capteur mesure et code du flux. */
+const haystack = (s: SensorRow): string => plain([s.code, s.model ?? '', sensorTarget(s), s.flow_code ?? ''].join(' '))
+
+/** Capteurs qui passent la recherche (tous les mots, dans n'importe quel ordre), le type et l'état choisis. */
+export function applySensorFilters(rows: readonly SensorRow[], f: SensorFilters): SensorRow[] {
+  const words = plain(f.text).split(/\s+/).filter(Boolean)
+  return rows.filter((s) => {
+    if (f.kind !== 'all' && s.kind !== f.kind) return false
+    if (f.view !== null && sensorView(s) !== f.view) return false
+    if (words.length === 0) return true
+    const h = haystack(s)
+    return words.every((w) => h.includes(w))
+  })
+}
+
+// ----------------------------------------------------------------------------- tri
+export type SensorSortKey = 'sensor' | 'target' | 'state' | 'last'
+export interface SensorSort { key: SensorSortKey; dir: 'asc' | 'desc' }
+/** Par défaut : à traiter d'abord (voir `sortSensors`). */
+export const DEFAULT_SENSOR_SORT: SensorSort = { key: 'state', dir: 'asc' }
+
+/** Clic sur un en-tête : même colonne = on inverse ; autre colonne = ordre croissant. */
+export const nextSensorSort = (current: SensorSort, key: SensorSortKey): SensorSort =>
+  current.key === key ? { key, dir: current.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: 'asc' }
+
+const lastMs = (s: SensorRow): number => (s.last_reading ? Date.parse(s.last_reading.ts) : 0)
+const cmpText = (a: string, b: string): number => a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true })
+
+/** Copie triée selon la colonne. « Dernière lecture » croissante : aucune lecture d'abord, puis la plus ancienne. Égalités : par code. */
+export function sortSensorsBy(rows: readonly SensorRow[], sort: SensorSort): SensorRow[] {
+  const dir = sort.dir === 'asc' ? 1 : -1
+  const primary = (a: SensorRow, b: SensorRow): number => {
+    switch (sort.key) {
+      case 'sensor': return cmpText(a.code, b.code)
+      case 'target': return cmpText(sensorTarget(a), sensorTarget(b))
+      case 'last': return lastMs(a) - lastMs(b)
+      default: return RANK[sensorView(a)] - RANK[sensorView(b)] || lastMs(a) - lastMs(b)
+    }
+  }
+  return [...rows].sort((a, b) => dir * primary(a, b) || cmpText(a.code, b.code))
+}
+
+/** Où régler ce capteur : l'onglet « Valeur » de son flux, ou la fiche du stock qu'il mesure. Rien si on ne sait pas où il est relié. */
+export interface SensorLink { route: 'flux' | 'consommations'; params: Record<string, string>; label: 'admin.sensors.act.flow' | 'admin.sensors.act.level' }
+export function sensorLink(s: Pick<SensorRow, 'kind' | 'flow_code' | 'level_entity'>): SensorLink | null {
+  if (s.kind === 'flow') return s.flow_code ? { route: 'flux', params: { flow: s.flow_code, step: 'valeur' }, label: 'admin.sensors.act.flow' } : null
+  return s.level_entity ? { route: 'consommations', params: { entity: s.level_entity }, label: 'admin.sensors.act.level' } : null
+}
+
+/** Phrase qui explique un état qui ne s'explique pas de lui-même : « hors service » (selon la cause) et « simulé ». Rien pour les autres. */
+export function viewHint(view: SensorView, s: Pick<SensorRow, 'status'>): string | null {
+  if (view === 'off') return translate(`admin.sensors.hint.off.${offReason(s)}`)
+  return view === 'simulated' ? translate('admin.sensors.hint.simulated') : null
+}
+
 /** Heures écoulées depuis la dernière lecture (arrondies vers le bas) ; null si rien n'a été reçu. */
 export function hoursSinceReading(s: Pick<SensorRow, 'last_reading'>, now: number): number | null {
   if (!s.last_reading) return null
@@ -44,10 +108,7 @@ export function hoursSinceReading(s: Pick<SensorRow, 'last_reading'>, now: numbe
 }
 
 /** Capteurs à traiter d'abord, les muets depuis le plus longtemps en tête ; à égalité, par code. */
-export function sortSensors(rows: readonly SensorRow[]): SensorRow[] {
-  const age = (s: SensorRow): number => (s.last_reading ? Date.parse(s.last_reading.ts) : 0)
-  return [...rows].sort((a, b) => RANK[sensorView(a)] - RANK[sensorView(b)] || age(a) - age(b) || a.code.localeCompare(b.code))
-}
+export const sortSensors = (rows: readonly SensorRow[]): SensorRow[] => sortSensorsBy(rows, DEFAULT_SENSOR_SORT)
 
 /** À quoi sert le capteur : « Compresseur → Prémousseur » (flux) ou « Niveau : Citerne » (stock) ; le code à défaut de nom. */
 export function sensorTarget(s: Pick<SensorRow, 'kind' | 'from_name' | 'to_name' | 'flow_code' | 'level_entity' | 'level_entity_name'>): string {

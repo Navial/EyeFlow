@@ -1,4 +1,4 @@
-import { AlertTriangle, Check, Copy, Plus } from 'lucide-react'
+import { AlertTriangle, ArrowDown, ArrowUp, ArrowUpDown, Check, Copy, Plus, Search } from 'lucide-react'
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { useIngestTokens, useCreateToken, useRevokeToken, useSensors, type CreatedToken, type IngestToken } from '../../../api/sensors'
 import { Dialog } from '../../../components/Dialog'
@@ -7,10 +7,12 @@ import { Notice } from '../../../components/Form'
 import { Icon } from '../../../components/Icon'
 import { useT, type TKey } from '../../../i18n'
 import { copyText, selectContents } from '../../../lib/clipboard'
+import { routeHref } from '../../../state/route'
 import { fmtInstant } from '../model'
 import {
-  SENSOR_FILTERS, TOKEN_NAME_MAX, collectorUrl, filterSensors, sensorCounts, sensorTarget, sensorView, sortSensors, sortTokens, tokenName, viewText,
-  type SensorFilter, type SensorView,
+  DEFAULT_SENSOR_SORT, NO_SENSOR_FILTERS, SENSOR_FILTERS, TOKEN_NAME_MAX, applySensorFilters, collectorUrl, hasSensorFilters, nextSensorSort, sensorCounts, sensorLink,
+  sensorTarget, sensorView, sortSensorsBy, sortTokens, tokenName, viewHint, viewText,
+  type SensorFilter, type SensorFilters, type SensorKind, type SensorSort, type SensorSortKey, type SensorView,
 } from './model'
 
 const FILTER_KEYS: Record<SensorFilter, TKey> = { silent: 'admin.sensors.chip.silent', never: 'admin.sensors.chip.never', off: 'admin.sensors.chip.off' }
@@ -58,13 +60,23 @@ function ConnectionCard() {
 }
 
 // ----------------------------------------------------------------------------- liste des capteurs
+const COLUMNS: readonly { key: SensorSortKey; label: TKey }[] = [
+  { key: 'sensor', label: 'admin.sensors.col.sensor' },
+  { key: 'target', label: 'admin.sensors.col.target' },
+  { key: 'state', label: 'admin.sensors.col.state' },
+  { key: 'last', label: 'admin.sensors.col.last' },
+]
+const KIND_KEYS: Record<SensorKind, TKey> = { all: 'admin.sensors.kind.all', flow: 'admin.sensors.kind.flow', level: 'admin.sensors.kind.level' }
+
 function SensorsCard({ timezone }: { timezone: string }) {
   const t = useT()
   const q = useSensors()
-  const [filter, setFilter] = useState<SensorFilter | null>(null)
+  const [filters, setFilters] = useState<SensorFilters>(NO_SENSOR_FILTERS)
+  const [sort, setSort] = useState<SensorSort>(DEFAULT_SENSOR_SORT)
   const rows = q.data ?? []
-  const counts = sensorCounts(rows)
-  const shown = sortSensors(filterSensors(rows, filter))
+  const set = (patch: Partial<SensorFilters>) => setFilters((f) => ({ ...f, ...patch }))
+  const counts = sensorCounts(applySensorFilters(rows, { ...filters, view: null }))     // les pastilles tiennent compte de la recherche et du type
+  const shown = sortSensorsBy(applySensorFilters(rows, filters), sort)
   const now = q.dataUpdatedAt || 0
   return (
     <section className="admin-card" aria-labelledby="sn-list-title">
@@ -77,43 +89,77 @@ function SensorsCard({ timezone }: { timezone: string }) {
         <p className="muted">{t('admin.sensors.none')}</p>
       ) : (
         <>
+          <div className="fx-filters">
+            <label className="search-box">
+              <Icon icon={Search} size={16} />
+              <input type="search" value={filters.text} onChange={(e) => set({ text: e.target.value })} placeholder={t('admin.sensors.search')} aria-label={t('admin.sensors.searchLabel')} />
+            </label>
+            <label className="fx-select">
+              <span className="sr-only">{t('admin.sensors.kind.label')}</span>
+              <select value={filters.kind} onChange={(e) => set({ kind: e.target.value as SensorKind })} aria-label={t('admin.sensors.kind.label')}>
+                {(['all', 'flow', 'level'] as const).map((k) => <option key={k} value={k}>{t(KIND_KEYS[k])}</option>)}
+              </select>
+            </label>
+            {hasSensorFilters(filters) && <button type="button" className="link-btn" onClick={() => setFilters(NO_SENSOR_FILTERS)}>{t('admin.sensors.clear')}</button>}
+          </div>
           <div className="fx-summary" role="group" aria-label={t('admin.sensors.chips')}>
-            {SENSOR_FILTERS.filter((f) => counts[f] > 0 || filter === f).map((f) => (
-              <button key={f} type="button" className="fx-chip" aria-pressed={filter === f} onClick={() => setFilter(filter === f ? null : f)}>
+            {SENSOR_FILTERS.filter((f) => counts[f] > 0 || filters.view === f).map((f) => (
+              <button key={f} type="button" className="fx-chip" aria-pressed={filters.view === f} onClick={() => set({ view: filters.view === f ? null : f })}>
                 {t(FILTER_KEYS[f], { n: counts[f] })}
               </button>
             ))}
           </div>
-          <div className="fx-scroll">
-            <table className="users-table sn-table">
-              <thead>
-                <tr>
-                  <th scope="col">{t('admin.sensors.col.sensor')}</th>
-                  <th scope="col">{t('admin.sensors.col.target')}</th>
-                  <th scope="col">{t('admin.sensors.col.state')}</th>
-                  <th scope="col">{t('admin.sensors.col.last')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {shown.map((s) => {
-                  const view = sensorView(s)
-                  return (
-                    <tr key={s.code}>
-                      <td><span className="sn-code">{s.code}</span>{s.model && <span className="sn-model muted">{s.model}</span>}</td>
-                      <td>{sensorTarget(s)}</td>
-                      <td>
-                        <span className={`prov-badge sn-state ${VIEW_TONE[view]}`}>
-                          {(view === 'silent' || view === 'never') && <Icon icon={AlertTriangle} size={13} />}
-                          {viewText(view, s, now)}
-                        </span>
-                      </td>
-                      <td>{s.last_reading ? fmtInstant(s.last_reading.ts, timezone) : '—'}</td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          </div>
+          <p className="muted fx-count" role="status" aria-live="polite">{t('admin.sensors.shown', { n: shown.length, total: rows.length })}</p>
+          {shown.length === 0 ? (
+            <div className="fx-empty">
+              <h4>{t('admin.sensors.noMatch.title')}</h4>
+              <p>{t('admin.sensors.noMatch.text')}</p>
+              <button type="button" className="btn" onClick={() => setFilters(NO_SENSOR_FILTERS)}>{t('admin.sensors.clear')}</button>
+            </div>
+          ) : (
+            <div className="fx-scroll">
+              <table className="users-table sn-table">
+                <thead>
+                  <tr>
+                    {COLUMNS.map((c) => {
+                      const active = sort.key === c.key
+                      return (
+                        <th key={c.key} scope="col" aria-sort={active ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'}>
+                          <button type="button" className="fx-sort" onClick={() => setSort(nextSensorSort(sort, c.key))} title={t('admin.sensors.sortBy', { col: t(c.label) })}>
+                            {t(c.label)}
+                            <Icon icon={active ? (sort.dir === 'asc' ? ArrowUp : ArrowDown) : ArrowUpDown} size={13} />
+                          </button>
+                        </th>
+                      )
+                    })}
+                    <th scope="col"><span className="sr-only">{t('admin.col.actions')}</span></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {shown.map((s) => {
+                    const view = sensorView(s)
+                    const hint = viewHint(view, s)
+                    const link = sensorLink(s)
+                    return (
+                      <tr key={s.code}>
+                        <td><span className="sn-code">{s.code}</span>{s.model && <span className="sn-model muted">{s.model}</span>}</td>
+                        <td>{sensorTarget(s)}</td>
+                        <td>
+                          <span className={`prov-badge sn-state ${VIEW_TONE[view]}`}>
+                            {(view === 'silent' || view === 'never') && <Icon icon={AlertTriangle} size={13} />}
+                            {viewText(view, s, now)}
+                          </span>
+                          {hint && <span className="sn-model muted">{hint}</span>}
+                        </td>
+                        <td>{s.last_reading ? fmtInstant(s.last_reading.ts, timezone) : '—'}</td>
+                        <td className="cell-actions">{link && <a className="btn btn-sm" href={routeHref(link.route, link.params)}>{t(link.label)}</a>}</td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
         </>
       )}
     </section>

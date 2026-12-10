@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import type { IngestToken, SensorRow } from '../../../api/sensors'
 import { setCurrentLang } from '../../../i18n/core'
 import {
-  collectorUrl, filterSensors, hoursSinceReading, offReason, sensorCounts, sensorTarget, sensorView, sortSensors, sortTokens, tokenName, viewText,
+  DEFAULT_SENSOR_SORT, NO_SENSOR_FILTERS, applySensorFilters, collectorUrl, filterSensors, hasSensorFilters, hoursSinceReading, nextSensorSort, offReason, sensorCounts,
+  sensorLink, sensorTarget, sensorView, sortSensors, sortSensorsBy, sortTokens, tokenName, viewHint, viewText,
 } from './model'
 
 const NOW = Date.parse('2026-12-10T12:00:00+01:00')
@@ -65,6 +66,60 @@ describe('liste des capteurs', () => {
     const level = sensor('niv', { kind: 'level', flow_code: null, from_name: null, to_name: null, level_entity: 'citerne', level_entity_name: 'Citerne mazout' })
     expect(plain(sensorTarget(level))).toBe('Niveau : Citerne mazout')
     expect(plain(sensorTarget({ ...level, level_entity_name: null }))).toBe('Niveau : citerne')
+  })
+})
+
+describe('recherche, tri par colonne, lien et explication', () => {
+  const level = sensor('niv', { kind: 'level', flow_code: null, from_name: null, to_name: null, level_entity: 'citerne', level_entity_name: 'Citerne mazout', model: 'Radar Ö' })
+  const codes = (rows: SensorRow[]) => rows.map((s) => s.code)
+  const WITH = [...ALL, level]
+
+  it('recherche : code, modèle, ce que le capteur mesure, code du flux ; sans accents ni majuscules ; tous les mots', () => {
+    const f = (text: string) => codes(applySensorFilters(WITH, { ...NO_SENSOR_FILTERS, text }))
+    expect(f('CITERNE')).toEqual(['niv'])
+    expect(f('radar o')).toEqual(['niv'])                                   // modèle « Radar Ö »
+    expect(f('compresseur tableau')).toHaveLength(6)                        // les six capteurs de flux
+    expect(f('a>b:elec')).toHaveLength(6)
+    expect(f('planned')).toEqual(['planned'])
+    expect(f('zzz')).toEqual([])
+    expect(f('   ')).toHaveLength(7)                                        // que des espaces : pas de filtre
+  })
+  it('type et état se combinent avec la recherche', () => {
+    expect(codes(applySensorFilters(WITH, { text: '', kind: 'level', view: null }))).toEqual(['niv'])
+    expect(codes(applySensorFilters(WITH, { text: '', kind: 'flow', view: 'silent' }))).toEqual(['silent', 'older'])
+    expect(codes(applySensorFilters(WITH, { text: 'older', kind: 'flow', view: 'silent' }))).toEqual(['older'])
+    expect(codes(applySensorFilters(WITH, { text: 'older', kind: 'level', view: null }))).toEqual([])
+  })
+  it('« filtres actifs » : texte non vide, type ou état choisi', () => {
+    expect(hasSensorFilters(NO_SENSOR_FILTERS)).toBe(false)
+    expect(hasSensorFilters({ ...NO_SENSOR_FILTERS, text: '  ' })).toBe(false)
+    expect([{ text: 'a' }, { kind: 'flow' }, { view: 'never' }].map((p) => hasSensorFilters({ ...NO_SENSOR_FILTERS, ...p } as never))).toEqual([true, true, true])
+  })
+  it('tri par colonne ; ordre inversé ; égalités par code', () => {
+    const by = (key: 'sensor' | 'target' | 'state' | 'last', dir: 'asc' | 'desc') => codes(sortSensorsBy(WITH, { key, dir }))
+    expect(by('state', 'asc')).toEqual(codes(sortSensors(WITH)))
+    expect(by('sensor', 'asc')).toEqual(['never', 'niv', 'ok', 'older', 'planned', 'silent', 'sim'])
+    expect(by('sensor', 'desc')).toEqual(['sim', 'silent', 'planned', 'older', 'ok', 'niv', 'never'])
+    expect(by('last', 'asc')).toEqual(['never', 'planned', 'sim', 'older', 'silent', 'niv', 'ok'])    // sans lecture d'abord, puis la plus ancienne
+    expect(by('target', 'asc')[0]).toBe('niv')                              // « Niveau : … » avant « Tableau → … »
+    expect(by('target', 'desc')[0]).not.toBe('niv')
+  })
+  it('clic sur un en-tête : même colonne = inverse, autre colonne = croissant', () => {
+    expect(nextSensorSort(DEFAULT_SENSOR_SORT, 'state')).toEqual({ key: 'state', dir: 'desc' })
+    expect(nextSensorSort({ key: 'state', dir: 'desc' }, 'sensor')).toEqual({ key: 'sensor', dir: 'asc' })
+  })
+  it('lien : onglet Valeur du flux, fiche du stock ; rien si on ne sait pas où le capteur est relié', () => {
+    expect(sensorLink(ok)).toEqual({ route: 'flux', params: { flow: 'a>b:elec', step: 'valeur' }, label: 'admin.sensors.act.flow' })
+    expect(sensorLink(level)).toEqual({ route: 'consommations', params: { entity: 'citerne' }, label: 'admin.sensors.act.level' })
+    expect(sensorLink(sensor('x', { flow_code: null }))).toBeNull()
+    expect(sensorLink({ ...level, level_entity: null })).toBeNull()
+  })
+  it('explication de l’état : seulement pour « hors service » (par cause) et « simulé » ; les autres se lisent d’eux-mêmes', () => {
+    for (const [v, s] of [['ok', ok], ['never', never], ['silent', silent]] as const) expect(viewHint(v, s)).toBeNull()
+    expect(plain(viewHint('off', sensor('f', { status: 'faulty' }))!)).toContain('Déclaré en panne')
+    expect(plain(viewHint('off', planned)!)).toContain('Matériel prévu')
+    expect(plain(viewHint('off', sensor('r', { status: 'removed' }))!)).toContain('Retiré')
+    expect(plain(viewHint('simulated', simulated)!)).toContain('simulateur')
   })
 })
 
