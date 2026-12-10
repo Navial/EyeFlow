@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { AlertRuleInfo } from '../../api/alertTypes'
 import { setCurrentLang } from '../../i18n'
-import { PARAM_KEYS, buildRuleBody, draftFromRule, isAtDefaults, isRuleDirty, paramHint, paramLabel, paramProblem, resetParams, ruleProblems, sortRules } from './rules'
+import { PARAM_KEYS, buildRuleBody, draftFromRule, isAtDefaults, isRuleDirty, paramHint, paramLabel, paramProblem, resetParams, ruleProblems, ruleSummary, sortRules } from './rules'
 
 const rule = (over: Partial<AlertRuleInfo> = {}): AlertRuleInfo => ({
   rule: 'off_hours_consumption', enabled: true, severity: 'warning', params: { ratio: 0.5, min_hours: 3 }, defaults: { ratio: 0.35, min_hours: 2 },
@@ -79,5 +79,17 @@ describe('libellés et ordre', () => {
   it('règles du lot 1 dans l’ordre du contrat, puis les autres par code', () => {
     const list = ['zeta', 'stock_low', 'no_data', 'alpha'].map((c) => ({ rule: c }))
     expect(sortRules(list, ['no_data', 'off_hours_consumption', 'stock_low']).map((r) => r.rule)).toEqual(['no_data', 'stock_low', 'alpha', 'zeta'])
+  })
+})
+
+describe('ruleSummary : la ligne repliée d\'une règle', () => {
+  it('donne le premier réglage avec son unité, la valeur par défaut à défaut de valeur', () => {
+    const r = { params: { hours: 3 }, defaults: { hours: 2, k: 4 }, param_schema: [{ key: 'hours', type: 'int', unit: 'h' }, { key: 'k', type: 'float' }] } as never
+    expect(ruleSummary(r)).toMatch(/3 h$/)
+    expect(ruleSummary({ params: {}, defaults: { hours: 2 }, param_schema: [{ key: 'hours', type: 'int', unit: 'h' }] } as never)).toMatch(/2 h$/)
+  })
+  it('une règle sans réglage n\'a pas de résumé ; un réglage sans valeur donne « — », jamais 0', () => {
+    expect(ruleSummary({ params: {}, defaults: {}, param_schema: [] } as never)).toBeNull()
+    expect(ruleSummary({ params: {}, defaults: {}, param_schema: [{ key: 'hours', type: 'int', unit: 'h' }] } as never)).toContain('—')
   })
 })

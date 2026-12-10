@@ -15,6 +15,8 @@ Menu **Alertes** : la pastille indique le nombre d'alertes ouvertes que personne
 
 Chaque ligne donne la **gravité** (information, avertissement, critique), l'**état**, un message clair, l'équipement, un lien vers le **flux** concerné, la date de début et la durée. **Détails** montre les chiffres (valeur mesurée, niveau habituel, heures concernées) et la règle qui l'a déclenchée.
 
+Sous le message, une **phrase d'action** dit quoi faire (vérifier le capteur, regarder les consommations de l'équipement, prévoir une livraison...), avec un bouton qui mène à l'endroit utile : le flux, les consommations de l'équipement ou le stock. Une alerte résolue n'a plus d'action.
+
 | État | Signification |
 |---|---|
 | **Ouverte** | la situation anormale dure |
@@ -42,7 +44,7 @@ Quelques principes qui évitent les fausses alertes :
 - Pendant une **fermeture déclarée** (congé, pont), les règles « hors ouverture » et « anormalement haute » sont suspendues.
 - Il faut un historique suffisant pour juger ce qui est « habituel » : sans lui, la règle ne s'applique pas.
 
-Onglet **Règles** : chaque règle s'active ou se désactive, change de gravité et règle ses seuils (avec la valeur par défaut et un bouton pour y revenir). La modification demande le droit de configuration ; elle s'applique à la prochaine évaluation. Les seuils par défaut sont des **valeurs de départ raisonnables**, pas calibrées : elles se règlent sur les vraies données.
+Onglet **Règles** : une ligne par règle (nom, gravité, réglage principal) ; cliquez dessus pour la déplier. Chaque règle s'active ou se désactive, change de gravité et règle ses seuils (avec la valeur par défaut et un bouton pour y revenir). La modification demande le droit de configuration ; elle s'applique à la prochaine évaluation. Les seuils par défaut sont des **valeurs de départ raisonnables**, pas calibrées : elles se règlent sur les vraies données.
 
 ![L'onglet Règles](img:alertes-regles.png)
 

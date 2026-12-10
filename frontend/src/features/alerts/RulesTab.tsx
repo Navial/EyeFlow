@@ -1,4 +1,4 @@
-import { RotateCcw } from 'lucide-react'
+import { ChevronDown, ChevronRight, RotateCcw } from 'lucide-react'
 import { useId, useMemo, useState, type FormEvent } from 'react'
 import { useAlertRules, useMyAlertNotifications, useSaveAlertRule, useSaveMyAlertNotifications } from '../../api/alerts'
 import type { AlertNotifications, AlertRuleInfo, AlertSeverity, RuleParamSchema } from '../../api/alertTypes'
@@ -11,15 +11,16 @@ import { fmtNumber, prettyUnit } from '../../lib/format'
 import { routeHref } from '../../state/route'
 import { ServerError } from '../sources/ConfirmDialog'
 import { RULE_ORDER, SEVERITIES, SEVERITY_KEY, ruleDescription, ruleTitle } from './model'
+import { SeverityBadge } from './parts'
 import {
-  buildRuleBody, draftFromRule, isAtDefaults, isRuleDirty, paramHint, paramLabel, resetParams, ruleProblems, sortRules, type ParamProblem, type RuleDraft,
+  buildRuleBody, draftFromRule, isAtDefaults, isRuleDirty, paramHint, paramLabel, resetParams, ruleProblems, ruleSummary, sortRules, valueText, type ParamProblem, type RuleDraft,
 } from './rules'
 
 const PROBLEM_KEY: Record<ParamProblem, TKey> = {
   required: 'alerts.problem.required', number: 'alerts.problem.number', integer: 'alerts.problem.integer', min: 'alerts.problem.min', max: 'alerts.problem.max',
 }
 
-/** Onglet « Règles » : une carte par règle (lecture pour tous, modification avec `config.edit`), puis « Mes notifications ». */
+/** Onglet « Règles » : une ligne par règle, qui se déplie pour la lire ou la modifier (modification avec `config.edit`), puis « Mes notifications ». */
 export function RulesTab() {
   const t = useT()
   const canEdit = canEditConfig(useAuth().state)
@@ -52,6 +53,7 @@ function RuleCard({ rule, canEdit }: { rule: AlertRuleInfo; canEdit: boolean }) 
   const save = useSaveAlertRule()
   const [draft, setDraft] = useState<RuleDraft>(() => draftFromRule(rule))
   const [attempted, setAttempted] = useState(false)
+  const [open, setOpen] = useState(false)
   // Le serveur a changé la règle (après un enregistrement, ou par quelqu'un d'autre) : le brouillon repart des valeurs enregistrées.
   // Fait pendant l'affichage (et non par une clé) pour que le « Enregistré » de la sauvegarde qui vient d'aboutir reste visible.
   const signature = JSON.stringify([rule.enabled, rule.severity, rule.params])
@@ -68,12 +70,20 @@ function RuleCard({ rule, canEdit }: { rule: AlertRuleInfo; canEdit: boolean }) 
     save.mutate({ rule: rule.rule, body: buildRuleBody(rule, draft) })
   }
 
+  const enabled = canEdit ? draft.enabled : rule.enabled
+  const summary = ruleSummary(rule)
   return (
-    <form className={`fx-card al-rule${draft.enabled ? '' : ' is-off'}`} onSubmit={submit} noValidate aria-labelledby={`${id}-title`}>
-      <header className="al-rule-head">
-        <h3 id={`${id}-title`}>{ruleTitle(rule.rule)}</h3>
-        {!(canEdit ? draft.enabled : rule.enabled) && <span className="tag tag-warn">{t('alerts.rule.disabledTag')}</span>}
-      </header>
+    <form className={`fx-card al-rule${enabled ? '' : ' is-off'}`} onSubmit={submit} noValidate aria-labelledby={`${id}-title`}>
+      <h3 id={`${id}-title`} className="al-rule-title">
+        <button type="button" className="al-rule-toggle" aria-expanded={open} aria-controls={`${id}-body`} onClick={() => setOpen((o) => !o)}>
+          <Icon icon={open ? ChevronDown : ChevronRight} size={16} />
+          <span className="al-rule-name">{ruleTitle(rule.rule)}</span>
+          {!enabled ? <span className="tag tag-warn">{t('alerts.rule.disabledTag')}</span> : <SeverityBadge severity={rule.severity} />}
+          {summary && <span className="muted al-rule-sum">{summary}</span>}
+          {dirty && <span className="tag">{t('alerts.rule.dirtyTag')}</span>}
+        </button>
+      </h3>
+      <div id={`${id}-body`} className="al-rule-body" hidden={!open}>
       {description && <p className="muted al-rule-desc">{description}</p>}
       {rule.rule === 'off_hours_consumption' && (
         <p className="muted al-rule-desc">
@@ -122,14 +132,9 @@ function RuleCard({ rule, canEdit }: { rule: AlertRuleInfo; canEdit: boolean }) 
           ))}
         </dl>
       )}
+      </div>
     </form>
   )
-}
-
-/** Valeur d'un réglage avec son unité ; « — » si le serveur n'en donne pas (jamais 0 à la place). */
-function valueText(v: number | undefined, unit: string | null | undefined): string {
-  if (typeof v !== 'number' || !Number.isFinite(v)) return '—'
-  return unit ? `${fmtNumber(v)} ${prettyUnit(unit)}` : fmtNumber(v)
 }
 
 function ParamField({ schema, value, defaultValue, problem, onChange }: {

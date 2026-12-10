@@ -35,6 +35,7 @@
 .al-main { flex: 1 1 320px; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .al-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; }
 .al-msg { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.al-todo { margin: 2px 0 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; font-size: 13.5px; color: var(--ink-2); }
 .al-meta { margin: 0; display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: 13px; color: var(--ink-2); }
 .al-where { font-weight: 500; color: var(--ink); }
 .al-flow { color: var(--accent); text-decoration: none; overflow-wrap: anywhere; }
@@ -76,10 +77,16 @@
 .al-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 
 /* ---- règles */
-.al-rules { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 12px; align-items: start; }
-.al-rule-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
-.al-rule-head .tag { margin-left: 0; }
-.al-rule.is-off h3 { color: var(--muted); }
+.al-rules { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.al-rule { padding-top: 0; padding-bottom: 0; }
+.al-rule-title { margin: 0; font-size: inherit; }
+.al-rule-toggle { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; width: 100%; padding: 12px 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.al-rule-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+.al-rule-name { font-weight: 600; min-width: 220px; }
+.al-rule-sum { font-size: 13px; }
+.al-rule-body { display: flex; flex-direction: column; gap: 12px; padding: 0 0 14px; }
+.al-rule-body[hidden] { display: none; }
+.al-rule.is-off .al-rule-name { color: var(--muted); }
 .al-rule-desc { margin: 0; font-size: 13px; }
 .al-rule .fx-fields { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
 .al-param-input { display: inline-flex; align-items: center; gap: 6px; }

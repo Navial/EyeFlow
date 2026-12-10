@@ -4,6 +4,7 @@
  */
 import type { AlertRuleBody, AlertRuleInfo, AlertSeverity, RuleParamSchema } from '../../api/alertTypes'
 import { translate, type TKey } from '../../i18n/core'
+import { fmtNumber, prettyUnit } from '../../lib/format'
 import { parseQuantity } from '../edit/codes'
 import { humanizeCode } from './model'
 
@@ -99,4 +100,16 @@ export function isAtDefaults(r: Pick<AlertRuleInfo, 'defaults' | 'param_schema'>
 export function sortRules<T extends Pick<AlertRuleInfo, 'rule'>>(rules: readonly T[], order: readonly string[]): T[] {
   const rank = (c: string) => { const i = order.indexOf(c); return i < 0 ? order.length : i }
   return [...rules].sort((a, b) => rank(a.rule) - rank(b.rule) || a.rule.localeCompare(b.rule))
+}
+
+/** Valeur d'un réglage avec son unité ; « — » si le serveur n'en donne pas (jamais 0 à la place). */
+export function valueText(v: number | undefined, unit: string | null | undefined): string {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return '—'
+  return unit ? `${fmtNumber(v)} ${prettyUnit(unit)}` : fmtNumber(v)
+}
+
+/** Résumé d'une règle pour sa ligne repliée : son premier réglage, le principal (« Part du niveau habituel 0,35 x ») ; une règle sans réglage donne null. */
+export function ruleSummary(r: Pick<AlertRuleInfo, 'params' | 'defaults' | 'param_schema'>): string | null {
+  const p = r.param_schema[0]
+  return p ? `${paramLabel(p.key)} ${valueText(r.params?.[p.key] ?? r.defaults?.[p.key], p.unit)}` : null
 }

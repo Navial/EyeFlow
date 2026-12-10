@@ -14,6 +14,7 @@ import { fmtInstant } from '../admin/model'
 import { pathLabel } from '../flows/model'
 import { ServerError } from '../sources/ConfirmDialog'
 import { AckDialog } from './AckDialog'
+import { alertAction } from './actions'
 import { alertText, withUnit } from './messages'
 import {
   DEFAULT_FILTERS, FACT_KEY, PAGE_SIZE, RULE_ORDER, SEVERITIES, SEVERITY_KEY, STATUSES, STATUS_KEY, alertDurationMs, alertFacts, barWidths, compareBars,
@@ -157,12 +158,19 @@ export function AlertItem({ alert, names, timezone, now, canAck, initiallyOpen =
   const href = flowLink(alert)
   const duration = alertDurationMs(alert, now)
   const resolved = alert.status === 'resolved'
+  const action = alertAction(alert)
   return (
     <article className={`al-item is-${alert.severity}${resolved ? ' is-resolved' : ''}`} aria-label={alertText(alert)}>
       <div className="al-row">
         <div className="al-main">
           <p className="al-badges"><SeverityBadge severity={alert.severity} /><StatusBadge status={alert.status} /></p>
           <p className="al-msg">{alertText(alert)}</p>
+          {action && (
+            <p className="al-todo">
+              <span>{t(action.sentence)}</span>
+              {action.href && action.label && <a className="btn btn-sm" href={action.href}>{t(action.label)}</a>}
+            </p>
+          )}
           <p className="al-meta">
             {alert.entity && <span className="al-where">{names.entity(alert.entity)}</span>}
             {alert.flow && href && <a className="al-flow" href={href}>{names.flow(alert.flow)}</a>}
@@ -233,7 +241,7 @@ export function AlertDetail({ id, alert, timezone, names }: { id?: string; alert
           {alert.ack.comment ? <> — <q>{alert.ack.comment}</q></> : null}
         </p>
       )}
-      {href && <p><a className="btn btn-sm" href={href}>{t('alerts.detail.openFlow')}</a></p>}
+      {href && !alertAction(alert) && <p><a className="btn btn-sm" href={href}>{t('alerts.detail.openFlow')}</a></p>}
     </div>
   )
 }

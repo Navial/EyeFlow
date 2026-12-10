@@ -108,6 +108,13 @@ Consommations : qui consomme, quand, combien (le coût par équipement y est, bo
 - Sans point de départ, ou si une sortie n'est pas mesurée : niveau inconnu, jamais 0. Pas de seuil arbitraire (le capteur est dit muet après 3 h, comme pour les autres capteurs), pas de « jours d'autonomie restants ».
 - L'alerte « Stock bas » travaille sur le niveau estimé. Les prix pondérés restent calculés sur les seuls niveaux relevés.
 
+## Page Alertes (10/12/2026)
+
+- Chaque alerte non résolue dit quoi faire : une phrase d'action et un bouton selon la règle (flux, consommations de l'équipement, stock). Aucune action pour une alerte résolue ou d'une règle inconnue.
+- Liste : déjà triée (ouvertes, acquittées, résolues ; dans chaque groupe, gravité puis date), inchangé.
+- Onglet Règles : une ligne par règle (nom, gravité ou « Désactivée », réglage principal), dépliée pour modifier ; « Modifications non enregistrées » reste visible si la ligne est repliée.
+- « Mes notifications » reste en bas de l'onglet Règles jusqu'à l'étape 6 (Administration > Notifications), pour ne laisser personne sans réglage entre-temps.
+
 ## Règles permanentes
 
 - Les secrets (clé DeepL, SMTP, jetons) sont uniquement dans `.env` ou l'environnement, jamais dans le dépôt, la doc ni les exemples.
