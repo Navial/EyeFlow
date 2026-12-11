@@ -1,21 +1,22 @@
 #!/usr/bin/env python3
-"""Simulation de l'usine pilote : une usine COHÉRENTE (bilans d'énergie, d'eau, de matière) jouée par des capteurs envoyés à flowmon.
+"""Simulation de l'usine pilote : une usine COHÉRENTE (bilans d'énergie, d'eau, de matière) jouée par des capteurs.
 
 Qui envoie quoi (voir aussi `plan`) :
-  * Home Assistant (Raspberry Pi + collecteur) : le niveau de la citerne de mazout (paquet `flowmon_citerne.yaml`, déjà en place) et QUATRE capteurs de plus
-    (paquet `flowmon_usine.yaml`) : débit de mazout, débit de vapeur de la formeuse, index d'énergie du compresseur, niveau du silo de billes brutes.
-  * ce script : tous les autres capteurs (« simulés »), dont trois qui se taisent à des heures fixes de la semaine (« bascules » : le flux passe sur son
-    secours ou son estimation), plus quelques saisies à la main (relevé du compteur d'eau de ville, livraison et jauge du sel).
-  Pour flowmon, ce sont TOUS des relevés réels (pas de pastille « simulé »). Usine concernée : `usine_pilote`, jamais une usine cliente.
+  * Home Assistant (Raspberry Pi + collecteur) : le niveau de la citerne de mazout (paquet `flowmon_citerne.yaml`) et 26 capteurs simulés (paquet
+    `flowmon_usine.yaml`, généré par la commande `ha-paquet`). Trois se taisent à heures fixes (« bascules » : le flux passe sur son secours ou son estimation),
+    un lit 25 % trop haut (dérive). Chaque capteur est une fonction du temps : aucun état à initialiser.
+  * à la main dans l'application : livraison et jauge du sel, relevé du compteur d'eau de ville (le script sait aussi les saisir).
+  Pour flowmon, ce sont des relevés réels (pas de pastille « simulé »). Usine concernée : `usine_pilote`, jamais une usine cliente.
 
-Le modèle est périodique sur la semaine (heure locale de l'usine) : les capteurs de Home Assistant sont des fonctions du temps (aucun état), donc ce script
-peut rejouer exactement ce que HA enverra (même valeur à la même heure) : on peut envoyer 7 jours d'historique SANS attendre 7 jours.
+Le script lui-même sert à : générer le paquet HA (`ha-paquet`), la liste du collecteur (`collecteur`), contrôler les valeurs de HA (`valeurs-ha`), et contrôler
+flowmon (`verifier`). Facultatif : `historique` / `continuer --avec-ha` rejouent ce que HA enverra (HA ne remonte pas le passé d'avant son installation,
+et `continuer` remplace HA s'il est éteint).
 
 Commandes (PowerShell, depuis la racine du dépôt ; jeton `fmi_…` de l'usine pilote dans la variable FLOWMON_INGEST_TOKEN) :
-    python tools\\test_kit\\simulation_pilote.py --url https://bepos.be historique --days 7 --avec-ha --email ... --password ...
-    python tools\\test_kit\\simulation_pilote.py --url https://bepos.be continuer          # reste ouvert : un envoi toutes les 5 minutes
-    python tools\\test_kit\\simulation_pilote.py --url https://bepos.be verifier --email ... --password ...
-    python tools\\test_kit\\simulation_pilote.py plan | valeurs-ha | ha-paquet
+    python tools\\test_kit\\simulation_pilote.py ha-paquet > collector\\ha-simulation\\flowmon_usine.yaml
+    python tools\\test_kit\\simulation_pilote.py plan | valeurs-ha | collecteur
+    python tools\\test_kit\\simulation_pilote.py --url https://bepos.be --email ... --password ... verifier --hours 168
+    python tools\\test_kit\\simulation_pilote.py --url https://bepos.be historique --days 7 --avec-ha --email ... --password ...      # facultatif
 
 Bibliothèque standard seulement (Python 3.9 ou plus récent ; `pip install tzdata` sous Windows si le fuseau Europe/Brussels est introuvable).
 Les valeurs sont des EXEMPLES FICTIFS. Aucun secret dans ce fichier : jeton et mot de passe viennent des options ou de l'environnement.
@@ -67,17 +68,45 @@ SPIKE_KWH = 41.5
 FORCED_ON = (6 * 24 + 1, 6 * 24 + 5)                  # dimanche 1 h à 5 h : la formeuse reste en marche (consommation hors ouverture)
 FORCED_ON_KWH = 12.0
 
-# Capteurs envoyés par Home Assistant (stateless) : code flowmon -> (entité HA, unité, nom)
-HA_SENSORS = {
-    "debitmetre_mazout": ("sensor.debit_mazout_chaudiere", "L/h", "Débit mazout chaudière"),
-    "cpt_vapeur_formeuse": ("sensor.debit_vapeur_formeuse", "kg/h", "Débit vapeur formeuse"),
-    "cpt_compresseur_elec": ("sensor.energie_compresseur", "kWh", "Énergie compresseur"),
-    "niv_silo_pse_brut": ("sensor.niveau_silo_billes_brutes", "%", "Niveau silo billes brutes"),
+# Capteurs de Home Assistant (stateless) : code flowmon -> (entité HA, unité, nom). L'entité est déduite du nom (HA : sans accents, minuscules, « _ »).
+def slug(name: str) -> str:
+    import unicodedata
+    plain = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode().lower()
+    return "".join(c if c.isalnum() else "_" for c in plain).strip("_").replace("__", "_")
+
+
+_HA_NAMES = {                                          # code -> (nom affiché dans HA, unité HA)
+    "debitmetre_mazout": ("Débit mazout chaudière", "L/h"),
+    "cpt_vapeur_formeuse": ("Débit vapeur formeuse", "kg/h"),
+    "cpt_compresseur_elec": ("Énergie compresseur", "kWh"),
+    "niv_silo_pse_brut": ("Niveau silo billes brutes", "%"),
+    "cpt_vapeur_premousseur": ("Débit vapeur prémousseur", "kg/h"),
+    "cpt_air_premousseur": ("Débit air prémousseur", "m³/h"),
+    "cpt_billes_brutes_sortie": ("Débit billes brutes", "kg/h"),
+    "cpt_billes_preexpansees_entree": ("Débit billes préexpansées entrée", "kg/h"),
+    "cpt_billes_preexpansees_sortie": ("Débit billes préexpansées sortie", "kg/h"),
+    "cpt_pesage_expedition": ("Débit expédition", "kg/h"),
+    "pesage_rebuts_formeuse": ("Débit rebuts formeuse", "kg/h"),
+    "cpt_sel_adoucisseur": ("Débit sel adoucisseur", "kg/h"),
+    "cpt_circuit_retour": ("Débit retour circuit", "m³/h"),
+    "cpt_chaudiere_elec": ("Énergie chaudière", "kWh"),
+    "cpt_osmoseur_elec": ("Énergie osmoseur", "kWh"),
+    "cpt_premousseur_elec": ("Énergie prémousseur", "kWh"),
+    "cpt_formeuse_elec": ("Énergie formeuse", "kWh"),
+    "cpt_pv_production": ("Compteur production solaire", "kWh"),
+    "cpt_pv_injection": ("Compteur injection réseau", "kWh"),
+    "cpt_reseau": ("Compteur réseau principal", "kWh"),
+    "cpt_reseau_secours": ("Compteur réseau secours", "kWh"),
+    "cpt_eau_pluie": ("Index eau de pluie", "m³"),
+    "cpt_eau_douce_osmoseur": ("Index eau douce osmoseur", "m³"),
+    "cpt_appoint_circuit": ("Index appoint circuit", "m³"),
+    "cpt_rejet_regeneration": ("Index rejet régénération", "m³"),
+    "cpt_rejet_concentrat": ("Index rejet concentrat", "m³"),
 }
+HA_SENSORS = {code: ("sensor." + slug(name), unit, name) for code, (name, unit) in _HA_NAMES.items()}
 CITERNE = ("sensor.niveau_citerne_mazout", "%", "niv_citerne_mazout")           # déjà en place (flowmon_citerne.yaml)
 
 # Capteurs de flux simulés par ce script : code -> (nature, clé du modèle, index de départ ; None pour un débit)
-#   les capteurs `dated` dépendent de la météo (solaire) : ils ne sont pas périodiques
 PERIODIC = {
     "debitmetre_mazout": ("rate", "mazout", None),
     "cpt_vapeur_formeuse": ("rate", "vapeur_formeuse", None),
@@ -101,12 +130,12 @@ PERIODIC = {
     "cpt_rejet_regeneration": ("index", "regen", 4321.5),
     "cpt_rejet_concentrat": ("index", "concentrat", 2210.7),
 }
-DATED = {                                              # index qui dépendent du soleil (donc du jour) : base de départ
-    "cpt_pv_production": 48210.0,
-    "cpt_pv_injection": 12300.0,
-    "cpt_reseau": 884120.0,
-    "cpt_reseau_secours": 884130.0,
-}
+PERIODIC.update({                                      # solaire et réseau : une semaine type (météo moyenne), donc périodiques eux aussi
+    "cpt_pv_production": ("index", "pv", 48210.0),
+    "cpt_pv_injection": ("index", "pv_injection", 12300.0),
+    "cpt_reseau": ("index", "reseau", 884120.0),
+    "cpt_reseau_secours": ("index", "reseau_secours", 884130.0),
+})
 CITY_WATER_BASE = 18250.0                              # index du compteur d'eau de ville (relevé à la main)
 CITY_WATER_SOURCE = "rel_eau_ville_index"
 SALT_STOCK = "stock_sel"
@@ -167,6 +196,30 @@ def _wob(how: int, k: float) -> float:
     return 1.0 + 0.03 * math.sin(how * 1.7 + k)
 
 
+# ================================================================================================================ solaire
+PV_WEATHER = 0.55                                      # ensoleillement moyen (0,1 à 1) de la semaine type
+
+
+def _weather(day: dt.date) -> float:
+    """Ensoleillement du jour (0,1 à 1) : pseudo-aléatoire déterministe."""
+    x = math.sin(day.toordinal() * 12.9898) * 43758.5453
+    u = abs(x) - math.floor(abs(x))
+    return 0.1 + 0.9 * u * u
+
+
+def pv_kwh(hour_start: dt.datetime, weather: float | None = None) -> float:
+    """Production solaire (kWh) de l'heure : 99 kWc, saison, météo du jour, cloche d'ensoleillement."""
+    doy = hour_start.timetuple().tm_yday
+    season = math.cos(2 * math.pi * (doy + 10) / 365.0)
+    length = 12.25 - 4.35 * season                                     # durée du jour (h) : ~8 h en décembre, ~16,6 h en juin
+    peak = 0.585 - 0.265 * season                                      # fraction de la puissance crête à midi par ciel clair
+    mid = hour_start.hour + 0.5
+    x = (mid - (12.0 - length / 2.0)) / length
+    if not 0.0 < x < 1.0:
+        return 0.0
+    return round(99.0 * peak * (_weather(hour_start.date()) if weather is None else weather) * math.sin(math.pi * x) ** 1.2, 3)
+
+
 def week_quantities(how: int) -> dict:
     """Quantités de l'heure `how` de la semaine, dans l'unité de chaque capteur (kWh, m3, kg, L par heure). Les bilans sont exacts par construction."""
     wd, hr = divmod(how, 24)
@@ -209,6 +262,14 @@ def week_quantities(how: int) -> dict:
     q["pluie"] = 0.20 if boil else 0.0
     q["circuit"] = 2.9 * w2 if form else 0.0
     q["ville"] = q["douce_osmoseur"] + q["appoint"] + q["regen"] - q["pluie"]
+    # --- solaire (journée type de décembre, météo moyenne) : le solaire alimente d'abord l'usine, le surplus part sur le réseau
+    load = q["compresseur"] + q["chaudiere_elec"] + q["osmoseur_elec"] + q["premousseur_elec"] + q["formeuse_elec"]
+    pv = pv_kwh(dt.datetime(2026, 12, 10, hr), PV_WEATHER)
+    used = min(pv, load)
+    q["pv"] = used
+    q["pv_injection"] = pv - used
+    q["reseau"] = load - used
+    q["reseau_secours"] = (load - used) * 1.004                          # compteur de secours : lit 0,4 % de plus
     return q
 
 
@@ -245,57 +306,6 @@ def silo_level_pct(how: int, frac: float) -> float:
     return round(SILO_FILL_PCT - (consumed - base) / SILO_KG_PER_PCT, 3)
 
 
-# ================================================================================================================ solaire et réseau (jour par jour)
-def _weather(day: dt.date) -> float:
-    """Ensoleillement du jour (0,1 à 1) : pseudo-aléatoire déterministe."""
-    x = math.sin(day.toordinal() * 12.9898) * 43758.5453
-    u = abs(x) - math.floor(abs(x))
-    return 0.1 + 0.9 * u * u
-
-
-def pv_kwh(hour_start: dt.datetime) -> float:
-    """Production solaire (kWh) de l'heure : 99 kWc, saison, météo du jour, cloche d'ensoleillement."""
-    doy = hour_start.timetuple().tm_yday
-    season = math.cos(2 * math.pi * (doy + 10) / 365.0)
-    length = 12.25 - 4.35 * season                                     # durée du jour (h) : ~8 h en décembre, ~16,6 h en juin
-    peak = 0.585 - 0.265 * season                                      # fraction de la puissance crête à midi par ciel clair
-    mid = hour_start.hour + 0.5
-    x = (mid - (12.0 - length / 2.0)) / length
-    if not 0.0 < x < 1.0:
-        return 0.0
-    return round(99.0 * peak * _weather(hour_start.date()) * math.sin(math.pi * x) ** 1.2, 3)
-
-
-class Dated:
-    """Cumuls (depuis l'origine) du solaire et du réseau : calculés heure par heure, une seule fois."""
-
-    def __init__(self):
-        self.q: list[dict] = []
-        self.cum: dict[str, list[float]] = {k: [0.0] for k in ("pv", "inj", "grid", "grid2")}
-
-    def extend(self, hours: int) -> None:
-        while len(self.q) <= hours:
-            n = len(self.q)
-            how = n % WEEK_HOURS
-            load = sum(TABLE[k][how] for k in ("compresseur", "chaudiere_elec", "osmoseur_elec", "premousseur_elec", "formeuse_elec"))
-            pv = pv_kwh(EPOCH + dt.timedelta(hours=n))
-            self_use = min(pv, load)
-            row = {"pv": self_use, "inj": pv - self_use, "grid": load - self_use, "grid2": (load - self_use) * 1.004}
-            self.q.append(row)
-            for k, c in self.cum.items():
-                c.append(c[-1] + row[k])
-
-    def index(self, key: str, loc: dt.datetime) -> float:
-        seconds = (loc - EPOCH).total_seconds()
-        n = int(seconds // 3600)
-        self.extend(n)
-        return self.cum[key][n] + ((seconds % 3600) / 3600.0) * self.q[n][key]
-
-
-DATED_KEYS = {"cpt_pv_production": "pv", "cpt_pv_injection": "inj", "cpt_reseau": "grid", "cpt_reseau_secours": "grid2"}
-_DATED = Dated()
-
-
 # ================================================================================================================ valeur d'un capteur
 def silent(code: str, how: float) -> bool:
     return any(a <= how < b for a, b in SILENCES.get(code, ()))
@@ -316,8 +326,6 @@ def value_at(code: str, t: dt.datetime, tz) -> float | None:
         return None
     if code == "niv_silo_pse_brut":
         return silo_level_pct(how, frac)
-    if code in DATED:
-        return round(DATED[code] + _DATED.index(DATED_KEYS[code], loc), 3)
     nature, key, base = PERIODIC[code]
     if nature == "rate":
         return round(TABLE[key][how] * TEXTURE[loc.minute // 5] * drift(code, how + frac), 3)
@@ -338,10 +346,7 @@ def salt_consumed(a: dt.datetime, b: dt.datetime) -> float:
 
 
 def sim_codes(with_ha: bool) -> list[str]:
-    codes = [c for c in list(PERIODIC) + list(DATED) if with_ha or c not in HA_SENSORS]
-    if with_ha:
-        codes.append("niv_silo_pse_brut")
-    return codes
+    return (list(PERIODIC) + ["niv_silo_pse_brut"]) if with_ha else []
 
 
 def readings_between(codes, start: dt.datetime, end: dt.datetime, tz) -> list[dict]:
@@ -375,13 +380,30 @@ def _prelude(indent: str) -> str:
     return "\n".join(indent + line for line in lines)
 
 
-def ha_template_rate(key: str, indent: str) -> str:
+def ha_template_rate(key: str, indent: str, factor: float = 1.0) -> str:
+    mult = "" if factor == 1.0 else f" * {factor!r}"
     return "\n".join([
         _prelude(indent),
         indent + "{%- set Q = " + _fmt(TABLE[key]) + " -%}",
         indent + "{%- set TEX = " + _fmt(TEXTURE) + " -%}",
-        indent + "{{ (Q[how] * TEX[(now().minute // 5) % 12]) | round(3) }}",
+        indent + "{{ (Q[how] * TEX[(now().minute // 5) % 12]" + mult + ") | round(3) }}",
     ])
+
+
+def ha_availability(code: str, indent: str) -> str | None:
+    """Gabarit « disponible » : faux pendant les silences (bascules) ; HA met alors le capteur « indisponible » et le collecteur n'envoie rien."""
+    if code not in SILENCES:
+        return None
+    cond = " or ".join(f"(how >= {a} and how < {b})" for a, b in SILENCES[code])
+    return "\n".join([_prelude(indent), indent + "{{ not (" + cond + ") }}"])
+
+
+def whole_week_drift(code: str) -> float:
+    for a, b, f in DRIFTS.get(code, ()):
+        if (a, b) != (0, WEEK_HOURS):
+            raise ValueError(f"{code} : le paquet HA ne gère que les dérives de toute la semaine")
+        return f
+    return 1.0
 
 
 def ha_template_index(key: str, base: float, indent: str) -> str:
@@ -410,17 +432,17 @@ def ha_template_silo(indent: str) -> str:
 
 def ha_package() -> str:
     pad = " " * 10
+    rows = "\n".join(f"#   {ent:<42} {unit:<5} {code}" for code, (ent, unit, _n) in HA_SENSORS.items())
     head = f"""# =====================================================================
-# Home Assistant : QUATRE capteurs de l'usine pilote flowmon (paquet « packages ») — FICHIER GÉNÉRÉ, ne pas modifier à la main.
+# Home Assistant : les {len(HA_SENSORS)} capteurs simulés de l'usine pilote flowmon (paquet « packages ») — FICHIER GÉNÉRÉ, ne pas modifier à la main.
 # Régénérer : python tools/test_kit/simulation_pilote.py ha-paquet > collector/ha-simulation/flowmon_usine.yaml
 #
-# Chaque capteur est une FONCTION DU TEMPS (heure locale de HA) : aucun état, rien à initialiser, rien à perdre au redémarrage. Les mêmes tables
-# servent au script tools/test_kit/simulation_pilote.py, qui peut donc rejouer sur 7 jours exactement ce que HA enverra.
-#   sensor.debit_mazout_chaudiere     L/h   débit de la chaudière : 32 L/h du lundi au vendredi de 4 h à 22 h (comme la citerne simulée)
-#   sensor.debit_vapeur_formeuse      kg/h  débit de vapeur vers la formeuse (6 h-22 h en semaine)
-#   sensor.energie_compresseur        kWh   INDEX d'énergie du compresseur (total_increasing), pic le mardi à 15 h
-#   sensor.niveau_silo_billes_brutes  %     niveau du silo de billes brutes (12 000 kg), plein à 90 % le mardi et le vendredi à 10 h
-# Un rapport toutes les 5 minutes. Le fuseau horaire de HA doit être Europe/Brussels. Valeurs : EXEMPLES FICTIFS. Rien de secret ici.
+# Chaque capteur est une FONCTION DU TEMPS (heure locale de HA) : aucun état, rien à initialiser, rien à perdre au redémarrage.
+# Une usine cohérente (bilans d'énergie, d'eau et de matière) sur une semaine type. Trois capteurs se taisent à heures fixes (« indisponible » : le flux
+# passe sur son secours ou son estimation) et un lit 25 % trop haut (dérive). Un rapport toutes les 5 minutes. Le fuseau de HA doit être Europe/Brussels.
+# Valeurs : EXEMPLES FICTIFS. Rien de secret ici.
+#   entité HA                                  unité code flowmon
+{rows}
 # =====================================================================
 
 template:
@@ -430,25 +452,31 @@ template:
     sensor:
 """
     blocks = []
-
-    def block(name, uid, unit, state_class, device_class, body):
-        lines = [f'      - name: "{name}"', f"        unique_id: {uid}", f'        unit_of_measurement: "{unit}"', f"        state_class: {state_class}"]
-        if device_class:
-            lines.append(f"        device_class: {device_class}")
-        lines.append("        state: >-")
-        lines.append(body)
-        return "\n".join(lines)
-
-    blocks.append(block("Débit mazout chaudière", "flowmon_debit_mazout_chaudiere", "L/h", "measurement", None, ha_template_rate("mazout", pad)))
-    blocks.append(block("Débit vapeur formeuse", "flowmon_debit_vapeur_formeuse", "kg/h", "measurement", None, ha_template_rate("vapeur_formeuse", pad)))
-    blocks.append(block("Énergie compresseur", "flowmon_energie_compresseur", "kWh", "total_increasing", "energy",
-                        ha_template_index("compresseur", PERIODIC["cpt_compresseur_elec"][2], pad)))
-    blocks.append(block("Niveau silo billes brutes", "flowmon_niveau_silo_billes_brutes", "%", "measurement", None, ha_template_silo(pad)))
+    for code, (entity, unit, name) in HA_SENSORS.items():
+        uid = "flowmon_" + entity.split(".", 1)[1]
+        lines = [f'      - name: "{name}"', f"        unique_id: {uid}", f'        unit_of_measurement: "{unit}"']
+        avail = ha_availability(code, pad)
+        if code == "niv_silo_pse_brut":
+            lines.append("        state_class: measurement")
+            body = ha_template_silo(pad)
+        else:
+            nature, key, base = PERIODIC[code]
+            if nature == "index":
+                lines.append("        state_class: total_increasing")
+                lines.append("        device_class: " + ("energy" if unit == "kWh" else "water"))
+                body = ha_template_index(key, base, pad)
+            else:
+                lines.append("        state_class: measurement")
+                body = ha_template_rate(key, pad, whole_week_drift(code))
+        if avail:
+            lines += ["        availability: >-", avail]
+        lines += ["        state: >-", body]
+        blocks.append("\n".join(lines))
     return head + "\n".join(blocks) + "\n"
 
 
 def collector_sensors() -> list[dict]:
-    """Correspondances du collecteur : la citerne (déjà en place) et les quatre capteurs du paquet."""
+    """Correspondances du collecteur : la citerne (déjà en place) et les capteurs du paquet."""
     out = [{"entity_id": CITERNE[0], "sensor": CITERNE[2], "unit": CITERNE[1]}]
     out += [{"entity_id": e, "sensor": code, "unit": unit} for code, (e, unit, _name) in HA_SENSORS.items()]
     return out
@@ -654,23 +682,16 @@ def cmd_continuer(args) -> int:
 
 
 def cmd_plan(args) -> int:
-    print("QUI ENVOIE QUOI (usine pilote)\n")
-    print("Home Assistant (collecteur) :")
-    print(f"  {CITERNE[0]:<36} -> {CITERNE[2]:<26} {CITERNE[1]:<5} (déjà en place : flowmon_citerne.yaml)")
+    print("QUI ENVOIE QUOI (usine pilote) : tout passe par Home Assistant + le collecteur\n")
+    print(f"  {CITERNE[0]:<42} {CITERNE[1]:<5} {CITERNE[2]:<32} (déjà en place : flowmon_citerne.yaml)")
     for code, (entity, unit, name) in HA_SENSORS.items():
-        print(f"  {entity:<36} -> {code:<26} {unit:<5} {name}")
-    print("\nCe script (capteurs simulés) :")
-    for code in sorted(set(PERIODIC) | set(DATED)):
-        if code in HA_SENSORS:
-            continue
-        kind = PERIODIC[code][0] if code in PERIODIC else "index"
         extra = []
         if code in SILENCES:
-            extra.append("BASCULE : se tait " + ", ".join(f"{hour_label(a)} -> {hour_label(b)}" for a, b in SILENCES[code]))
+            extra.append("BASCULE : indisponible " + ", ".join(f"{hour_label(a)} -> {hour_label(b)}" for a, b in SILENCES[code]))
         if code in DRIFTS:
             extra.append("DÉRIVE : " + ", ".join(("toute la semaine" if (a, b) == (0, WEEK_HOURS) else f"{hour_label(a)} -> {hour_label(b)}") + f" x{f:g}" for a, b, f in DRIFTS[code]))
-        print(f"  {code:<32} {kind:<5} {' ; '.join(extra)}")
-    print("\nSaisies à la main (script, avec --email / --password) : relevé du compteur d'eau de ville (6 h chaque jour), jauge et livraison du stock de sel.")
+        print(f"  {entity:<42} {unit:<5} {code:<32} {' ; '.join(extra)}")
+    print("\nÀ la main dans l'application : livraison et jauge du stock de sel (stock sans capteur) ; relevé du compteur d'eau de ville (source manuelle).")
     print("Jamais d'envoi : cpt_eau_osmosee (statut « prévu »), cpt_circuit_aller (statut « en défaut »).")
     return 0
 
@@ -682,7 +703,8 @@ def cmd_valeurs_ha(args) -> int:
     now -= dt.timedelta(minutes=now.minute % 5)
     print(f"Valeurs attendues à {naive_local(now, tz):%a %d/%m %H:%M} (heure de l'usine) :")
     for code, (entity, unit, _name) in HA_SENSORS.items():
-        print(f"  {entity:<36} {value_at(code, now, tz)} {unit}")
+        v = value_at(code, now, tz)
+        print(f"  {entity:<42} {v if v is not None else 'indisponible (bascule)'} {unit}")
     print("Comparer avec Outils de développement > États dans HA (à 5 minutes près pour les débits, à quelques millièmes pour l'index).")
     return 0
 
@@ -693,7 +715,12 @@ def cmd_ha_paquet(args) -> int:
 
 
 def cmd_collecteur(args) -> int:
-    print(json.dumps({"sensors": collector_sensors()}, indent=2, ensure_ascii=False))
+    if args.yaml:                                                       # même forme que dans collector/ha-simulation/README.md (module HA)
+        print("sensors:")
+        for m in collector_sensors():
+            print(f"  - entity_id: {m['entity_id']}\n    sensor: {m['sensor']}\n    unit: \"{m['unit']}\"")
+    else:
+        print(json.dumps({"sensors": collector_sensors()}, indent=2, ensure_ascii=False))
     return 0
 
 
@@ -713,21 +740,23 @@ def main(argv=None) -> int:
     sub = p.add_subparsers(dest="cmd", required=True)
     h = sub.add_parser("historique", help="envoie l'historique des derniers jours (relevés toutes les 5 minutes)")
     h.add_argument("--days", type=int, default=7, help="jours d'historique (défaut 7, de 1 à 30)")
-    h.add_argument("--avec-ha", action="store_true", help="rejoue aussi les 4 capteurs de Home Assistant (à faire une fois, APRÈS l'installation du paquet HA)")
+    h.add_argument("--avec-ha", action="store_true", help="rejoue les capteurs du paquet Home Assistant sur les derniers jours (HA ne remonte pas le passé d'avant son installation)")
     h.add_argument("--avec-citerne", action="store_true", help="rejoue aussi le niveau de la citerne (SEULEMENT si Home Assistant ne l'a jamais envoyé)")
     h.add_argument("--niveau-depart", type=float, default=30.0, help="niveau de départ de la citerne rejouée, en %% (défaut 30)")
     h.set_defaults(func=cmd_historique)
     c = sub.add_parser("continuer", help="reste ouvert : envoie les nouveaux relevés toutes les 5 minutes (à laisser tourner sur une machine allumée)")
-    c.add_argument("--avec-ha", action="store_true", help="envoie aussi les 4 capteurs de HA (seulement si HA ne les envoie pas)")
+    c.add_argument("--avec-ha", action="store_true", help="envoie les capteurs du paquet HA à la place de HA (seulement si HA ne les envoie pas)")
     c.add_argument("--rattrapage-heures", type=int, default=48, help="au démarrage, renvoie les N dernières heures (défaut 48 : couvre un arrêt)")
     c.set_defaults(func=cmd_continuer)
     v = sub.add_parser("verifier", help="contrôle ce que flowmon affiche (flux fonctionnels, pertes, bascules, alertes, stocks)")
     v.add_argument("--hours", type=int, default=72, help="fenêtre de contrôle en heures (défaut 72)")
     v.set_defaults(func=cmd_verifier)
-    sub.add_parser("plan", help="qui envoie quoi (HA, script, bascules, dérives)").set_defaults(func=cmd_plan)
-    sub.add_parser("valeurs-ha", help="valeurs que les 4 capteurs de HA doivent afficher maintenant").set_defaults(func=cmd_valeurs_ha)
+    sub.add_parser("plan", help="qui envoie quoi (entités HA, bascules, dérive)").set_defaults(func=cmd_plan)
+    sub.add_parser("valeurs-ha", help="valeurs que les capteurs du paquet HA doivent afficher maintenant").set_defaults(func=cmd_valeurs_ha)
     sub.add_parser("ha-paquet", help="écrit le paquet Home Assistant (YAML) sur la sortie").set_defaults(func=cmd_ha_paquet)
-    sub.add_parser("collecteur", help="écrit la liste `sensors` du collecteur (5 entités HA)").set_defaults(func=cmd_collecteur)
+    col = sub.add_parser("collecteur", help="écrit la liste `sensors` du collecteur (27 entités HA)")
+    col.add_argument("--yaml", action="store_true", help="en YAML (configuration du module HA) au lieu de JSON (fichier du collecteur)")
+    col.set_defaults(func=cmd_collecteur)
     args = p.parse_args(argv)
     if getattr(args, "days", 7) is not None and args.cmd == "historique" and not 1 <= args.days <= 30:
         p.error("--days : entre 1 et 30")

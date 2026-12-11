@@ -50,9 +50,9 @@ Le jeton se crée sur le serveur, pour l'usine pilote : `flowmon ingest-token cr
 - **Arrêter la simulation** : désactiver l'automatisation « Citerne mazout simulée : consommation et pleins ». Le niveau reste stable (flowmon continue de recevoir le même niveau toutes les 5 minutes).
 - **Ne rien changer au niveau 0** : un niveau à 0 arrête la simulation (HA ne fait plus baisser ni remplir). Remettre une valeur dans le réglage ci-dessus.
 
-## Les 4 autres capteurs de l'usine pilote
+## Les autres capteurs de l'usine pilote
 
-Paquet `flowmon_usine.yaml` (même dossier `/config/packages/`) : débit de mazout, débit de vapeur de la formeuse, index d'énergie du compresseur, niveau du silo. Mode d'emploi complet : `tools/test_kit/SIMULATION_PILOTE.md`.
+Paquet `flowmon_usine.yaml` (même dossier `/config/packages/`) : 26 capteurs simulés (énergie, vapeur, air, eau, matière, silo, solaire), avec 3 bascules et une dérive. Mode d'emploi complet : `tools/test_kit/SIMULATION_PILOTE.md`.
 
 ## Tester flowmon sans HA
 
