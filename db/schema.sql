@@ -1063,3 +1063,10 @@ BEGIN
     END IF;
 END
 $$;
+
+-- =====================================================================
+-- SECTION 16 — ORIGINE D'UN CAPTEUR (identique à db/migrations/028_sensor_origin.sql)
+-- =====================================================================
+-- `file` = déclaré par le fichier d'usine, `app` = créé ou modifié dans l'application. Un capteur `app` n'est JAMAIS modifié ni retiré par le rechargement du
+-- fichier d'usine (même règle que `flow_source.origin`). Sert aux capteurs de niveau d'un stock ; ceux d'un flux sont portés par leur source.
+ALTER TABLE sensor ADD COLUMN IF NOT EXISTS origin TEXT NOT NULL DEFAULT 'file' CONSTRAINT sensor_origin_check CHECK (origin IN ('file', 'app'));

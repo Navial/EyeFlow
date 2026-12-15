@@ -2,14 +2,14 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import type { IngestToken, SensorRow } from '../../../api/sensors'
 import { setCurrentLang } from '../../../i18n/core'
 import {
-  DEFAULT_SENSOR_SORT, NO_SENSOR_FILTERS, applySensorFilters, collectorUrl, filterSensors, hasSensorFilters, hoursSinceReading, nextSensorSort, offReason, sensorCounts,
-  sensorLink, sensorTarget, sensorView, sortSensors, sortSensorsBy, sortTokens, tokenName, viewHint, viewText,
+  DEFAULT_SENSOR_SORT, NO_SENSOR_FILTERS, applySensorFilters, collectorUrl, filterSensors, hasSensorFilters, healthText, hoursSinceReading, listedSensors, nextSensorSort,
+  offReason, sensorCounts, sensorHealth, sensorLink, sensorTarget, sensorView, sortSensors, sortSensorsBy, sortTokens, tokenName, viewHint,
 } from './model'
 
 const NOW = Date.parse('2026-12-10T12:00:00+01:00')
 const sensor = (code: string, over: Partial<SensorRow> = {}): SensorRow => ({
   code, model: null, protocol: 'other', status: 'installed', kind: 'flow', flow_code: 'a>b:elec', from_name: 'Tableau', to_name: 'Compresseur', level_entity: null,
-  level_entity_name: null, level_resource: null, ingestable: true, state: 'ok', last_reading: { ts: '2026-12-10T11:30:00+01:00', value: 1, received_at: '2026-12-10T11:31:00+01:00' },
+  level_entity_name: null, level_resource: null, nature: null, factor: null, rollover: null, max_gap_minutes: null, ingestable: true, state: 'ok', last_reading: { ts: '2026-12-10T11:30:00+01:00', value: 1, received_at: '2026-12-10T11:31:00+01:00' },
   reading_count: 3, ...over,
 })
 const never = sensor('never', { state: 'never', last_reading: null, reading_count: 0 })
@@ -27,17 +27,26 @@ describe('état d’un capteur', () => {
   it('un capteur simulé n’a pas d’état de réception ; un capteur qui ne reçoit rien est « hors service »', () => {
     expect(ALL.map(sensorView)).toEqual(['ok', 'simulated', 'off', 'never', 'silent', 'silent'])
   })
-  it('pourquoi un capteur hors service ne reçoit rien', () => {
-    expect(['planned', 'faulty', 'removed', 'installed'].map((status) => offReason({ status }))).toEqual(['planned', 'faulty', 'removed', 'unlinked'])
+  it('l’état affiché est simplement OK ou NOK : OK s’il envoie (ou est simulé), NOK dans tous les autres cas', () => {
+    expect(ALL.map(sensorHealth)).toEqual(['ok', 'ok', 'nok', 'nok', 'nok', 'nok'])
+    expect([healthText('ok'), healthText('nok')]).toEqual(['OK', 'NOK'])
   })
-  it('les textes d’état disent la durée du silence, sans inventer de durée quand rien n’a été reçu', () => {
-    expect(viewText('ok', ok, NOW)).toBe('En ordre')
-    expect(viewText('never', never, NOW)).toBe('Jamais reçu')
-    expect(viewText('silent', silent, NOW)).toBe('Muet depuis 5 h')
-    expect(viewText('silent', older, NOW)).toBe('Muet depuis 1 j 5 h')
-    expect(viewText('silent', { status: 'installed', last_reading: null }, NOW)).toBe('Muet')
-    expect(viewText('off', planned, NOW)).toBe('Prévu, pas encore posé')
-    expect(viewText('simulated', simulated, NOW)).toBe('Simulé')
+  it('pourquoi un capteur hors service ne reçoit rien (sans jamais parler de « prévu »)', () => {
+    const where = { kind: 'flow', flow_code: 'a>b:elec', level_entity: null } as const
+    expect(['planned', 'faulty', 'removed', 'installed'].map((status) => offReason({ status, ...where }))).toEqual(['inactive', 'faulty', 'removed', 'inactive'])
+    expect(offReason({ status: 'installed', kind: 'flow', flow_code: null, level_entity: null })).toBe('unlinked')
+    expect(offReason({ status: 'installed', kind: 'level', flow_code: null, level_entity: null })).toBe('unlinked')
+  })
+  it('un capteur retiré ne figure plus dans la liste', () => {
+    expect(listedSensors([ok, sensor('gone', { status: 'removed', ingestable: false, state: null })]).map((s) => s.code)).toEqual(['ok'])
+  })
+  it('sous le NOK, la cause : durée du silence, rien reçu, en défaut ; sans inventer de durée quand rien n’a été reçu', () => {
+    expect(viewHint('ok', ok, NOW)).toBeNull()
+    expect(viewHint('never', never, NOW)).toBe('Aucune lecture reçue pour l\'instant')
+    expect(viewHint('silent', silent, NOW)).toBe('Muet depuis 5 h')
+    expect(viewHint('silent', older, NOW)).toBe('Muet depuis 1 j 5 h')
+    expect(viewHint('silent', sensor('x', { last_reading: null }), NOW)).toBe('Muet')
+    expect(viewHint('simulated', simulated, NOW)).toContain('simulateur')
   })
   it('heures depuis la dernière lecture : arrondies vers le bas, jamais négatives', () => {
     expect(hoursSinceReading(silent, NOW)).toBe(5)
@@ -47,18 +56,16 @@ describe('état d’un capteur', () => {
 })
 
 describe('liste des capteurs', () => {
-  it('pastilles : muets, jamais reçus, hors service (les simulés et ceux en ordre n’en ont pas)', () => {
-    expect(sensorCounts(ALL)).toEqual({ silent: 2, never: 1, off: 1 })
-    expect(sensorCounts([ok, simulated])).toEqual({ silent: 0, never: 0, off: 0 })
+  it('pastille : les NOK (ni les OK ni les simulés n’en ont)', () => {
+    expect(sensorCounts(ALL)).toEqual({ nok: 4 })
+    expect(sensorCounts([ok, simulated])).toEqual({ nok: 0 })
   })
   it('un filtre garde les capteurs de son état ; sans filtre, tous', () => {
-    expect(filterSensors(ALL, 'silent').map((s) => s.code)).toEqual(['silent', 'older'])
-    expect(filterSensors(ALL, 'never').map((s) => s.code)).toEqual(['never'])
-    expect(filterSensors(ALL, 'off').map((s) => s.code)).toEqual(['planned'])
+    expect(filterSensors(ALL, 'nok').map((s) => s.code)).toEqual(['planned', 'never', 'silent', 'older'])
     expect(filterSensors(ALL, null)).toHaveLength(6)
   })
-  it('tri : le muet depuis le plus longtemps d’abord, puis jamais reçu, en ordre, hors service, simulés', () => {
-    expect(sortSensors(ALL).map((s) => s.code)).toEqual(['older', 'silent', 'never', 'ok', 'planned', 'sim'])
+  it('tri : le muet depuis le plus longtemps d’abord, puis jamais reçu, hors service, OK, simulés', () => {
+    expect(sortSensors(ALL).map((s) => s.code)).toEqual(['older', 'silent', 'never', 'planned', 'ok', 'sim'])
   })
   it('ce que mesure le capteur : le trajet du flux, ou le stock ; le code à défaut de nom', () => {
     expect(sensorTarget(ok)).toBe('Tableau → Compresseur')
@@ -80,20 +87,20 @@ describe('recherche, tri par colonne, lien et explication', () => {
     expect(f('radar o')).toEqual(['niv'])                                   // modèle « Radar Ö »
     expect(f('compresseur tableau')).toHaveLength(6)                        // les six capteurs de flux
     expect(f('a>b:elec')).toHaveLength(6)
-    expect(f('planned')).toEqual(['planned'])
+    expect(f('planned')).toEqual(['planned'])                               // le code du capteur, pas un texte affiché
     expect(f('zzz')).toEqual([])
     expect(f('   ')).toHaveLength(7)                                        // que des espaces : pas de filtre
   })
   it('type et état se combinent avec la recherche', () => {
     expect(codes(applySensorFilters(WITH, { text: '', kind: 'level', view: null }))).toEqual(['niv'])
-    expect(codes(applySensorFilters(WITH, { text: '', kind: 'flow', view: 'silent' }))).toEqual(['silent', 'older'])
-    expect(codes(applySensorFilters(WITH, { text: 'older', kind: 'flow', view: 'silent' }))).toEqual(['older'])
+    expect(codes(applySensorFilters(WITH, { text: '', kind: 'flow', view: 'nok' }))).toEqual(['planned', 'never', 'silent', 'older'])
+    expect(codes(applySensorFilters(WITH, { text: 'older', kind: 'flow', view: 'nok' }))).toEqual(['older'])
     expect(codes(applySensorFilters(WITH, { text: 'older', kind: 'level', view: null }))).toEqual([])
   })
   it('« filtres actifs » : texte non vide, type ou état choisi', () => {
     expect(hasSensorFilters(NO_SENSOR_FILTERS)).toBe(false)
     expect(hasSensorFilters({ ...NO_SENSOR_FILTERS, text: '  ' })).toBe(false)
-    expect([{ text: 'a' }, { kind: 'flow' }, { view: 'never' }].map((p) => hasSensorFilters({ ...NO_SENSOR_FILTERS, ...p } as never))).toEqual([true, true, true])
+    expect([{ text: 'a' }, { kind: 'flow' }, { view: 'nok' }].map((p) => hasSensorFilters({ ...NO_SENSOR_FILTERS, ...p } as never))).toEqual([true, true, true])
   })
   it('tri par colonne ; ordre inversé ; égalités par code', () => {
     const by = (key: 'sensor' | 'target' | 'state' | 'last', dir: 'asc' | 'desc') => codes(sortSensorsBy(WITH, { key, dir }))
@@ -114,12 +121,13 @@ describe('recherche, tri par colonne, lien et explication', () => {
     expect(sensorLink(sensor('x', { flow_code: null }))).toBeNull()
     expect(sensorLink({ ...level, level_entity: null })).toBeNull()
   })
-  it('explication de l’état : seulement pour « hors service » (par cause) et « simulé » ; les autres se lisent d’eux-mêmes', () => {
-    for (const [v, s] of [['ok', ok], ['never', never], ['silent', silent]] as const) expect(viewHint(v, s)).toBeNull()
-    expect(plain(viewHint('off', sensor('f', { status: 'faulty' }))!)).toContain('Déclaré en panne')
-    expect(plain(viewHint('off', planned)!)).toContain('Matériel prévu')
-    expect(plain(viewHint('off', sensor('r', { status: 'removed' }))!)).toContain('Retiré')
-    expect(plain(viewHint('simulated', simulated)!)).toContain('simulateur')
+  it('explication d’un « hors service » : selon la cause, et jamais « prévu »', () => {
+    expect(plain(viewHint('off', sensor('f', { status: 'faulty' }), NOW)!)).toContain('Déclaré en défaut')
+    expect(plain(viewHint('off', sensor('r', { status: 'removed' }), NOW)!)).toContain('Retiré')
+    expect(plain(viewHint('off', sensor('u', { flow_code: null }), NOW)!)).toContain('aucun flux ni stock')
+    const legacy = plain(viewHint('off', planned, NOW)!)
+    expect(legacy).toBe('Ce capteur ne reçoit aucune lecture.')
+    expect(legacy.toLowerCase()).not.toContain('prévu')
   })
 })
 

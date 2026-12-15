@@ -5,7 +5,8 @@ import { hoursLabel } from '../../flows/model'
 
 /**
  * Ce que la personne doit savoir d'un capteur : `silent` (se tait), `never` (jamais rien reçu), `ok`,
- * `simulated` (valeur de démonstration), `off` (prévu, en défaut, retiré ou relié à rien : il ne reçoit rien).
+ * `simulated` (valeur de démonstration), `off` (en défaut, retiré ou relié à rien : il ne reçoit rien).
+ * Ce qu'on AFFICHE est plus simple : OK ou NOK (`sensorHealth`) ; la cause d'un NOK vient en dessous (`viewHint`).
  */
 export type SensorView = 'silent' | 'never' | 'ok' | 'simulated' | 'off'
 
@@ -15,26 +16,36 @@ export function sensorView(s: Pick<SensorRow, 'protocol' | 'ingestable' | 'state
   return s.state ?? 'never'
 }
 
-/** Pourquoi un capteur « hors service » ne reçoit rien (clé du texte). */
-export type OffReason = 'planned' | 'faulty' | 'removed' | 'unlinked'
-export function offReason(s: Pick<SensorRow, 'status'>): OffReason {
-  return s.status === 'planned' || s.status === 'faulty' || s.status === 'removed' ? s.status : 'unlinked'
+/** OK : le capteur envoie (ou, en démonstration, est simulé). NOK : tout le reste. */
+export type SensorHealth = 'ok' | 'nok'
+export const sensorHealth = (s: Pick<SensorRow, 'protocol' | 'ingestable' | 'state'>): SensorHealth => {
+  const view = sensorView(s)
+  return view === 'ok' || view === 'simulated' ? 'ok' : 'nok'
+}
+
+/** Pourquoi un capteur « hors service » ne reçoit rien (clé du texte). `inactive` : un ancien fichier d'usine peut encore porter un autre statut. */
+export type OffReason = 'faulty' | 'removed' | 'inactive' | 'unlinked'
+export function offReason(s: Pick<SensorRow, 'status' | 'kind' | 'flow_code' | 'level_entity'>): OffReason {
+  if (s.status === 'faulty' || s.status === 'removed') return s.status
+  const linked = s.kind === 'flow' ? !!s.flow_code : !!s.level_entity
+  return linked ? 'inactive' : 'unlinked'
 }
 
 /** À traiter d'abord : le capteur muet, puis celui jamais reçu, puis ceux en ordre, puis ceux qui ne reçoivent rien. */
-const RANK: Record<SensorView, number> = { silent: 0, never: 1, ok: 2, off: 3, simulated: 4 }
+const RANK: Record<SensorView, number> = { silent: 0, never: 1, off: 2, ok: 3, simulated: 4 }
 
-export type SensorFilter = 'never' | 'silent' | 'off'
-export const SENSOR_FILTERS: readonly SensorFilter[] = ['silent', 'never', 'off']
+export type SensorFilter = 'nok'
+export const SENSOR_FILTERS: readonly SensorFilter[] = ['nok']
 
 export function sensorCounts(rows: readonly SensorRow[]): Record<SensorFilter, number> {
-  const out: Record<SensorFilter, number> = { never: 0, silent: 0, off: 0 }
-  for (const s of rows) { const v = sensorView(s); if (v === 'never' || v === 'silent' || v === 'off') out[v] += 1 }
-  return out
+  return { nok: rows.filter((s) => sensorHealth(s) === 'nok').length }
 }
 
 export const filterSensors = (rows: readonly SensorRow[], filter: SensorFilter | null): SensorRow[] =>
-  filter === null ? [...rows] : rows.filter((s) => sensorView(s) === filter)
+  filter === null ? [...rows] : rows.filter((s) => sensorHealth(s) === filter)
+
+/** Les capteurs de la liste : un capteur retiré n'y figure plus (ses lectures restent en base). */
+export const listedSensors = (rows: readonly SensorRow[]): SensorRow[] => rows.filter((s) => s.status !== 'removed')
 
 // ----------------------------------------------------------------------------- recherche et filtres
 export type SensorKind = 'all' | SensorRow['kind']
@@ -53,7 +64,7 @@ export function applySensorFilters(rows: readonly SensorRow[], f: SensorFilters)
   const words = plain(f.text).split(/\s+/).filter(Boolean)
   return rows.filter((s) => {
     if (f.kind !== 'all' && s.kind !== f.kind) return false
-    if (f.view !== null && sensorView(s) !== f.view) return false
+    if (f.view !== null && sensorHealth(s) !== f.view) return false
     if (words.length === 0) return true
     const h = haystack(s)
     return words.every((w) => h.includes(w))
@@ -94,8 +105,13 @@ export function sensorLink(s: Pick<SensorRow, 'kind' | 'flow_code' | 'level_enti
   return s.level_entity ? { route: 'consommations', params: { entity: s.level_entity }, label: 'admin.sensors.act.level' } : null
 }
 
-/** Phrase qui explique un état qui ne s'explique pas de lui-même : « hors service » (selon la cause) et « simulé ». Rien pour les autres. */
-export function viewHint(view: SensorView, s: Pick<SensorRow, 'status'>): string | null {
+/** Sous le NOK : la cause (muet depuis combien de temps, rien reçu, en défaut, retiré...). Sous un capteur simulé : une phrase de démonstration. Rien pour un OK. */
+export function viewHint(view: SensorView, s: Pick<SensorRow, 'status' | 'kind' | 'flow_code' | 'level_entity' | 'last_reading'>, now: number): string | null {
+  if (view === 'silent') {
+    const h = hoursSinceReading(s, now)
+    return h ? translate('admin.sensors.state.silentFor', { d: hoursLabel(h) }) : translate('admin.sensors.state.silent')
+  }
+  if (view === 'never') return translate('admin.sensors.state.never')
   if (view === 'off') return translate(`admin.sensors.hint.off.${offReason(s)}`)
   return view === 'simulated' ? translate('admin.sensors.hint.simulated') : null
 }
@@ -116,15 +132,8 @@ export function sensorTarget(s: Pick<SensorRow, 'kind' | 'from_name' | 'to_name'
   return translate('admin.sensors.level', { name: s.level_entity_name || s.level_entity || '' })
 }
 
-/** Texte d'état, avec la durée pour un capteur muet. */
-export function viewText(view: SensorView, s: Pick<SensorRow, 'status' | 'last_reading'>, now: number): string {
-  if (view === 'silent') {
-    const h = hoursSinceReading(s, now)
-    return h ? translate('admin.sensors.state.silentFor', { d: hoursLabel(h) }) : translate('admin.sensors.state.silent')
-  }
-  if (view === 'off') return translate(`admin.sensors.off.${offReason(s)}`)
-  return translate(`admin.sensors.state.${view}`)
-}
+/** Texte d'état : simplement « OK » ou « NOK ». */
+export const healthText = (health: SensorHealth): string => translate(health === 'ok' ? 'admin.sensors.state.ok' : 'admin.sensors.state.nok')
 
 /** Jetons actifs d'abord (le plus récent en tête), puis les jetons révoqués. */
 export function sortTokens(tokens: readonly IngestToken[]): IngestToken[] {

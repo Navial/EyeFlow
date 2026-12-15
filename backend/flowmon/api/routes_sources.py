@@ -12,6 +12,7 @@ Lecture (`router`, permission `data.read`, rangé dans la boucle de `app.py`) :
 * GET  /coverage                        parts mesurée / estimée de la quantité de référence
 
 Écriture (`edit_router`, permission `config.edit`) :
+* POST   /sensors                        ajouter un capteur (d'un flux ou du niveau d'un stock) ; PUT /sensors/{code} le régler ; DELETE /sensors/{code} le retirer
 * POST   /flows/{code}/sources          créer une source (origine `app`)
 * PUT    /sources/{code}                modifier (une source du fichier modifiée ici devient `app`)
   Nom (création / modification) : un texte simple ; 409 `name_taken` s'il est déjà porté par une autre source non retirée du MÊME flux.
@@ -36,12 +37,14 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt
 
-from .. import audit, ingest
-from ..config import DEFAULT_SENSOR_FACTOR, DEFAULT_SENSOR_MAX_GAP_MINUTES, DEFAULT_SENSOR_NATURE, I18N_LANGS, sensor_settings_errors
+from .. import audit, ingest, storage
+from ..config import (DEFAULT_SENSOR_FACTOR, DEFAULT_SENSOR_MAX_GAP_MINUTES, DEFAULT_SENSOR_NATURE, I18N_LANGS, SENSOR_PROTOCOLS, SOURCE_CODE_RE,
+                      sensor_settings_errors)
 from ..live import utc_now
 from .auth_deps import ApiError, require_permission
 from .i18n import Names, get_names
 from .queries import share_of
+from .routes_ingest import sensor_rows
 from .util import (HOUR, Period, bucket_label, bucket_sql, data_end, get_conn, get_site, local_iso, parse_time, period_params, source_state)
 
 router = APIRouter(tags=["Sources de valeur d'un flux"])
@@ -853,3 +856,167 @@ def _manual_or_error(conn, code: str) -> dict:
     if _is_day_entry(source):
         raise ApiError(422, "not_index_entry", "This manual source takes daily values, not meter index readings")
     return source
+
+
+# =========================================================================== capteurs (Administration > Capteurs)
+# Un capteur d'un FLUX est porté par une source de type capteur : ces routes appellent celles des sources (mêmes règles, même journal `config.source_*`).
+# Un capteur du NIVEAU d'un stock n'a pas de source : il est écrit ici (origine `app` : le rechargement du fichier d'usine n'y touche plus).
+SENSOR_CHOICES = ("installed", "faulty")                   # états qu'on choisit à la main ; « retiré » = DELETE
+SENSOR_AUDIT = ("model", "protocol", "status", "nature", "factor", "rollover", "max_gap_minutes")
+
+
+class SensorPatch(_In):
+    """Corps de PUT /sensors/{code} : seuls les champs présents changent (`null` explicite = valeur par défaut pour les réglages de réception)."""
+    model: str | None = Field(None, max_length=120)
+    protocol: str | None = Field(None, max_length=30)
+    status: str | None = Field(None, max_length=20, description="installed | faulty")
+    nature: str | None = Field(None, max_length=10, description="capteur de flux seulement : `index` | `rate`")
+    factor: StrictInt | StrictFloat | None = Field(None, description="multiplicateur > 0 (défaut 1)")
+    rollover: StrictInt | StrictFloat | None = Field(None, description="capteur de flux d'index seulement : valeur de rebouclage (> 0)")
+    max_gap_minutes: StrictInt | None = Field(None, description="écart maximal (minutes, entier >= 1, défaut 15) entre la fin d'une heure et la lecture qui la porte")
+
+
+class SensorCreate(SensorPatch):
+    """Corps de POST /sensors : `code` + ce que le capteur mesure (`flow`, OU `entity` [+ `resource`] pour le niveau d'un stock)."""
+    code: str = Field(max_length=60)
+    flow: str | None = Field(None, description="code du flux mesuré")
+    entity: str | None = Field(None, description="code du stock dont le capteur relève le niveau")
+    resource: str | None = Field(None, description="ressource du stock (inutile s'il n'en stocke qu'une)")
+
+
+def _sensor_or_404(conn, code: str) -> dict:
+    row = conn.execute("""SELECT sensor_id, code, flow_id, entity_code, resource_code, model, protocol, status, nature, factor, rollover, max_gap_minutes, origin
+                          FROM sensor WHERE code = %s""", (code,)).fetchone()
+    if row is None:
+        raise ApiError(404, "unknown_sensor", f"Unknown sensor '{code}'")
+    return row
+
+
+def _sensor_form_errors(body: SensorPatch, level: bool) -> list[str]:
+    """Erreurs de forme communes à l'ajout et à la modification : état, protocole, réglages de réception (mêmes règles que le fichier d'usine)."""
+    given, errors = body.model_fields_set, []
+    if "status" in given and body.status not in SENSOR_CHOICES:
+        errors.append(f"`status` : doit être l'un de {', '.join(SENSOR_CHOICES)}")
+    if "protocol" in given and body.protocol not in SENSOR_PROTOCOLS:
+        errors.append(f"`protocol` : doit être l'un de {', '.join(sorted(SENSOR_PROTOCOLS))}")
+    if level:
+        errors += [f"`{k}` : ne s'applique pas au niveau d'un stock (seuls `factor` et `max_gap_minutes` règlent sa réception)" for k in ("nature", "rollover") if k in given]
+    errors += sensor_settings_errors({k: getattr(body, k) for k in ("nature", "factor", "rollover", "max_gap_minutes") if k in given}, "capteur")
+    return errors
+
+
+def _sensor_view(row: dict) -> dict:
+    return {k: row.get(k) for k in SENSOR_AUDIT}
+
+
+def _sensor_in(body: SensorPatch, **forced) -> SensorIn:
+    given = {k: getattr(body, k) for k in SENSOR_AUDIT if k in body.model_fields_set}
+    return SensorIn(**{**given, **forced})
+
+
+def _one_sensor(request: Request, conn, site, names: Names, code: str) -> dict:
+    return next(r for r in sensor_rows(request, conn, site, names) if r["code"] == code)
+
+
+@edit_router.post("/sensors", status_code=201, summary="Ajouter un capteur : d'un flux, ou du niveau d'un stock")
+def create_sensor(body: SensorCreate, request: Request, user=Depends(require_permission("config.edit")), conn=Depends(get_conn), site=Depends(get_site),
+                  names: Names = Depends(get_names)):
+    if (body.flow is None) == (body.entity is None):
+        raise _invalid("`flow` ou `entity` : donner l'un des deux (ce que le capteur mesure : un flux, ou le niveau d'un stock)")
+    errors = _sensor_form_errors(body, level=body.entity is not None)
+    if not SOURCE_CODE_RE.match(body.code):
+        errors.append("`code` : lettres, chiffres, '_', '-' et '.' seulement, sans espace")
+    if errors:
+        raise _invalid(*errors)
+    protocol = body.protocol or "other"
+    if body.flow is not None:                                       # capteur d'un flux = une source de type capteur
+        create_source(body.flow, SourceIn(kind="sensor", code=body.code, sensor=_sensor_in(body, protocol=protocol)), request, user, conn, site, names)
+        return _one_sensor(request, conn, site, names, body.code)
+
+    entity = conn.execute("SELECT code, name FROM entity WHERE code = %s AND active", (body.entity,)).fetchone()
+    if entity is None:
+        raise ApiError(404, "unknown_entity", f"Unknown stock '{body.entity}'")
+    stored = storage.stock_resources(conn, entity["code"])
+    if not stored:
+        raise _invalid(f"`entity` : '{entity['code']}' n'est pas un stock (aucun flux d'entrée d'usage « stockage »)")
+    resource = body.resource or (stored[0] if len(stored) == 1 else None)
+    if resource is None:
+        raise _invalid(f"`resource` : '{entity['code']}' stocke plusieurs ressources ({', '.join(stored)}) : préciser laquelle")
+    if resource not in stored:
+        raise _invalid(f"`resource` : '{resource}' n'est pas stockée par '{entity['code']}' ({', '.join(stored)})")
+    if conn.execute("SELECT 1 FROM sensor WHERE code = %(c)s UNION ALL SELECT 1 FROM flow_source WHERE code = %(c)s", {"c": body.code}).fetchone():
+        raise ApiError(409, "code_taken", f"Code '{body.code}' is already used by a sensor or a source", extra={"code": body.code})
+    other = conn.execute("SELECT code FROM sensor WHERE entity_code = %s AND resource_code = %s AND status <> 'removed'", (entity["code"], resource)).fetchone()
+    if other is not None:
+        raise ApiError(409, "stock_has_sensor", f"Stock '{entity['code']}' already has the level sensor '{other['code']}'", extra={"other": other["code"]})
+    project = audit.project_code(request, conn)
+    row = {"model": body.model, "protocol": protocol, "status": body.status or "installed", "nature": None, "rollover": None,
+           "factor": body.factor, "max_gap_minutes": body.max_gap_minutes}
+
+    def work():
+        conn.execute(
+            """INSERT INTO sensor (code, flow_id, entity_code, resource_code, model, protocol, connection, status, nature, factor, rollover, max_gap_minutes, origin)
+               VALUES (%s, NULL, %s, %s, %s, %s, '{}', %s, %s, %s, NULL, %s, 'app')""",
+            (body.code, entity["code"], resource, row["model"], protocol, row["status"], DEFAULT_SENSOR_NATURE,
+             DEFAULT_SENSOR_FACTOR if body.factor is None else body.factor, body.max_gap_minutes or DEFAULT_SENSOR_MAX_GAP_MINUTES))
+        audit.record(conn, user, "config.sensor_add", project=project, target=("sensor", body.code, body.model or body.code), request=request,
+                     details={"level": {"entity": entity["code"], "resource": resource}, "changes": audit.added(row, SENSOR_AUDIT)})
+    with conn.transaction():
+        work()
+    return _one_sensor(request, conn, site, names, body.code)
+
+
+@edit_router.put("/sensors/{code}", summary="Régler un capteur (modèle, protocole, état, réglages de réception) ; champs absents inchangés")
+def update_sensor(code: str, body: SensorPatch, request: Request, user=Depends(require_permission("config.edit")), conn=Depends(get_conn),
+                  site=Depends(get_site), names: Names = Depends(get_names)):
+    row = _sensor_or_404(conn, code)
+    level = row["flow_id"] is None
+    errors = _sensor_form_errors(body, level)
+    if errors:
+        raise _invalid(*errors)
+    if row["status"] == "removed":
+        raise ApiError(409, "sensor_removed", f"Sensor '{code}' has been removed")
+    source = None if level else conn.execute(
+        "SELECT code FROM flow_source WHERE sensor_id = %s AND kind = 'sensor' AND status <> 'retired' ORDER BY priority, source_id LIMIT 1", (row["sensor_id"],)).fetchone()
+    if source is not None:                                           # capteur d'un flux : la route de sa source (recalcul des flux, événements, journal)
+        update_source(source["code"], SourceChange(sensor=_sensor_in(body)), request, conn, site, names, user)
+        return _one_sensor(request, conn, site, names, code)
+
+    merged = {**row, **{k: getattr(body, k) for k in SENSOR_AUDIT if k in body.model_fields_set}}
+    if "factor" in body.model_fields_set and body.factor is None:                      # null = valeur par défaut
+        merged["factor"] = DEFAULT_SENSOR_FACTOR
+    if "max_gap_minutes" in body.model_fields_set and body.max_gap_minutes is None:
+        merged["max_gap_minutes"] = DEFAULT_SENSOR_MAX_GAP_MINUTES
+    project = audit.project_code(request, conn)
+    before = _sensor_view(row)
+    changed = ingest.Settings(row["nature"] or DEFAULT_SENSOR_NATURE, float(row["factor"]), None, row["max_gap_minutes"]) \
+        != ingest.Settings(row["nature"] or DEFAULT_SENSOR_NATURE, float(merged["factor"]), None, merged["max_gap_minutes"])
+
+    def work():
+        conn.execute("""UPDATE sensor SET model = %s, protocol = %s, status = %s, factor = %s, max_gap_minutes = %s, origin = 'app' WHERE sensor_id = %s""",
+                     (merged["model"], merged["protocol"], merged["status"], merged["factor"], merged["max_gap_minutes"], row["sensor_id"]))
+        if changed:                                                  # les lectures reçues sont relues avec les nouveaux réglages
+            ingest.recompute_sensors(conn, [row["sensor_id"]], getattr(request.app.state, "clock", utc_now)())
+        changes = audit.diff(before, _sensor_view(merged), SENSOR_AUDIT)
+        if changes:
+            audit.record(conn, user, "config.sensor_edit", project=project, target=("sensor", code, merged["model"] or code), request=request,
+                         details={"changes": changes})
+    with conn.transaction():
+        work()
+    return _one_sensor(request, conn, site, names, code)
+
+
+@edit_router.delete("/sensors/{code}", status_code=204, summary="Retirer un capteur (statut « retiré » : ses lectures et valeurs sont conservées)")
+def remove_sensor(code: str, request: Request, user=Depends(require_permission("config.edit")), conn=Depends(get_conn)):
+    row = _sensor_or_404(conn, code)
+    if row["status"] == "removed":
+        return
+    source = None if row["flow_id"] is None else conn.execute(
+        "SELECT code FROM flow_source WHERE sensor_id = %s AND kind = 'sensor' AND status <> 'retired' ORDER BY priority, source_id LIMIT 1", (row["sensor_id"],)).fetchone()
+    if source is not None:
+        return retire_source(source["code"], request, conn, user)             # source retirée + matériel retiré + journal `config.source_delete`
+    project = audit.project_code(request, conn)
+    with conn.transaction():
+        conn.execute("UPDATE sensor SET status = 'removed', origin = 'app' WHERE sensor_id = %s", (row["sensor_id"],))
+        audit.record(conn, user, "config.sensor_delete", project=project, target=("sensor", code, row["model"] or code), request=request,
+                     details={"changes": {"status": [row["status"], "removed"]}})

@@ -158,6 +158,10 @@ def _apply_sources(cur, cfg: dict, flow_ids: dict, tz, summary: dict, changed: l
     cur.execute("""UPDATE flow_source SET status = 'retired', updated_at = now()
                    WHERE origin = 'file' AND status <> 'retired' AND code <> ALL(%s::text[]) RETURNING code""", (kept,))
     stats["retired"] = sorted(c for (c,) in cur.fetchall())
+    # Le matériel d'une source qui sort du fichier est retiré lui aussi (comme un capteur de niveau absent du fichier) : il ne figure plus dans la liste des capteurs.
+    if stats["retired"]:
+        cur.execute("""UPDATE sensor SET status = 'removed' WHERE status <> 'removed'
+                          AND sensor_id IN (SELECT sensor_id FROM flow_source WHERE code = ANY(%s::text[]) AND sensor_id IS NOT NULL)""", (stats["retired"],))
 
 
 def apply_config(conn, cfg: dict, *, allow_site_change: bool = False, now: dt.datetime | None = None) -> dict:
@@ -320,6 +324,11 @@ def apply_config(conn, cfg: dict, *, allow_site_change: bool = False, now: dt.da
             if not s or resource is None:
                 continue
             level_codes.append(s["code"])
+            cur.execute("SELECT origin FROM sensor WHERE code = %s", (s["code"],))
+            known = cur.fetchone()
+            if known is not None and known[0] != "file":          # créé ou modifié dans l'application : le fichier n'y touche pas
+                summary["warnings"].append(f"capteur de niveau '{s['code']}' du fichier ignoré : il a été créé ou modifié dans l'application")
+                continue
             # réception (NOTES_O.md §17.1) : seuls `factor` et `max_gap_minutes` ; `nature` garde son défaut en base, `rollover` reste NULL (sans objet)
             reception = (DEFAULT_SENSOR_NATURE, s.get("factor") if s.get("factor") is not None else DEFAULT_SENSOR_FACTOR, None,
                          s.get("max_gap_minutes") or DEFAULT_SENSOR_MAX_GAP_MINUTES)
@@ -335,7 +344,7 @@ def apply_config(conn, cfg: dict, *, allow_site_change: bool = False, now: dt.da
                  *reception))
             _count(summary["sensors"], inserted)
         # un capteur de niveau qui n'est plus dans le fichier est retiré (statut `removed`) : le stock repasse en niveau déduit
-        cur.execute("""UPDATE sensor SET status = 'removed' WHERE entity_code IS NOT NULL AND code <> ALL(%s::text[]) AND status <> 'removed'""", (level_codes,))
+        cur.execute("""UPDATE sensor SET status = 'removed' WHERE entity_code IS NOT NULL AND origin = 'file' AND code <> ALL(%s::text[]) AND status <> 'removed'""", (level_codes,))
 
         # ---------------------------------------------------------------- sources de valeur des flux (NOTES_H.md)
         _apply_sources(cur, cfg, flow_ids, tz, summary, reception_changed)

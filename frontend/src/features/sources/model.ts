@@ -19,7 +19,8 @@ import { codeFromName, nameTakenBy, singleName, uniqueCode } from '../edit/codes
  */
 export const NEUTRAL_PROTOCOL = 'other'
 /** État du matériel proposé à la saisie (`simulated` n'est conservé que pour un capteur qui l'a déjà : voir `hardwareStatusChoices`). */
-export const HARDWARE_STATUSES = ['planned', 'installed', 'faulty', 'removed'] as const
+/** « Prévu » n'est plus proposé (un capteur existe ou n'existe pas) ; un ancien statut `planned` reste affiché tel quel. */
+export const HARDWARE_STATUSES = ['installed', 'faulty', 'removed'] as const
 export const METHODS: readonly SourceMethod[] = ['fixed_rate', 'flow_ratio', 'nominal_power', 'hourly_profile']
 export const KINDS: readonly SourceKind[] = ['sensor', 'estimate', 'manual']
 /** Jours ISO : 1 = lundi ... 7 = dimanche. */

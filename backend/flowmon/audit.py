@@ -32,7 +32,7 @@ ACTIONS: dict[str, str] = {code: code.split(".", 1)[0] for code in (
     "config.resource_add", "config.resource_edit", "config.zone_add", "config.zone_edit", "config.entity_add", "config.entity_edit",
     "config.flow_add", "config.flow_edit", "config.order", "config.site_edit", "config.schedule_edit", "config.alert_rule_edit",
     "config.source_add", "config.source_edit", "config.source_delete", "config.source_reorder", "config.reading_add", "config.reading_delete",
-    "config.source_day_set", "config.source_day_delete",
+    "config.source_day_set", "config.source_day_delete", "config.sensor_add", "config.sensor_edit", "config.sensor_delete",
     "config.price_version_add", "config.price_version_edit", "config.price_version_delete",
     "config.price_series_add", "config.price_series_edit", "config.price_series_delete", "config.price_values_edit",
     "config.delivery_add", "config.delivery_price", "config.delivery_delete", "config.gauge_add", "config.gauge_delete",

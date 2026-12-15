@@ -152,6 +152,21 @@ Consommations : qui consomme, quand, combien (le coût par équipement y est, bo
 - Chaque ligne a un lien : « Régler » ouvre l'onglet Valeur du flux, « Voir le stock » la fiche du stock. Rien si on ne sait pas où le capteur est relié. Les réglages restent hors du tableau (lecture seule, comme décidé).
 - Une phrase explique les états « hors service » (prévu / en défaut / retiré / relié à rien : statut du matériel déclaré dans la configuration, pas une détection) et « simulé ». Pas de phrase pour « Jamais reçu » ni « Muet » : ils se lisent d'eux-mêmes.
 
+## Administration > Capteurs : se règlent depuis la page (15/12/2026)
+
+Remplace « lecture seule » et « prévu / en défaut / retiré » de la section du 10/12.
+
+- Le fichier d'usine ne déclare plus que le capteur réel `citerne_mazout`. Tous les autres capteurs « prévus » (27 sources de type capteur et `niv_silo_pse_brut`) sont retirés : ils n'existaient pas.
+- La page a un bouton « Ajouter un capteur » (flux ou niveau d'un stock) et, par ligne, « Modifier » et « Retirer ». Réglages : modèle, protocole, état installé / en défaut, nature (index ou débit) et rebouclage pour un flux, facteur, écart maximal entre deux lectures. Tout se change à tout moment, y compris pour un stock.
+- L'état affiché est OK ou NOK. Sous le NOK, la cause en une ligne (muet depuis X, aucune lecture reçue, en défaut, retiré). Plus de « prévu, pas encore posé » dans l'interface.
+- Statut `planned` : retiré de l'interface, des choix, de l'API (refusé en écriture) et du fichier d'usine ; conservé en base et dans le chargeur pour ne pas casser les fichiers de démonstration. Un ancien capteur `planned` s'affiche NOK.
+- Capteur retiré : retrait logique (les lectures restent), absent de la liste, son code n'est pas réutilisable.
+- Origine : migration 028, colonne `sensor.origin` ('file' ou 'app'). Un capteur de niveau créé ou modifié dans l'application est 'app' : le rechargement du fichier d'usine ne le modifie ni ne le retire. Un capteur 'file' absent du fichier est retiré.
+- Un stock n'a qu'un capteur de niveau. Le code d'un capteur et ce qu'il mesure ne changent pas (retirer puis ajouter). Changer le facteur ou l'écart maximal recalcule les heures passées.
+- Journal : `config.sensor_add`, `config.sensor_edit`, `config.sensor_delete`.
+- `citerne_mazout` : facteur 250 provisoire (25 000 L / 100 %), à confirmer avec la capacité réelle et la forme de la cuve. Écart maximal 30 min : à relever (ex. 90) seulement si la cadence réelle de Tuya via HA est horaire.
+- La route Tuya cloud via HA est temporaire.
+
 ## Passe finale des écrans (10/12/2026)
 
 - Audit rejoué sur tous les écrans (normal, mobile, erreur du serveur, chargement) : aucune erreur de script, aucun texte cassé (undefined, NaN, clé de traduction brute), aucun débordement horizontal ; essai complet avec vraie connexion pour Notifications, Capteurs, Règles et fiche de compte.

@@ -123,6 +123,9 @@ AUDITED_IN_OTHER_TESTS: dict[tuple[str, str], tuple[str, ...]] = {
     ("POST", "/data/corrections"): ("data.correct",),
     ("POST", "/data/corrections/{correction_id}/restore"): ("data.restore",),
     ("POST", "/ingest/tokens"): ("config.ingest_token_create",),                       # test_ingest_api.py
+    ("POST", "/sensors"): ("config.sensor_add", "config.source_add"),                 # test_admin_sensors.py (capteur d'un flux : journal de sa source)
+    ("PUT", "/sensors/{code}"): ("config.sensor_edit", "config.source_edit"),         # test_admin_sensors.py
+    ("DELETE", "/sensors/{code}"): ("config.sensor_delete", "config.source_delete"),  # test_admin_sensors.py
     ("DELETE", "/ingest/tokens/{token_id}"): ("config.ingest_token_revoke",),
 }
 NOT_AUDITED_ROUTES.update({
@@ -278,7 +281,7 @@ def test_migration_019_and_the_global_block_of_schema_sql_are_identical():
 
 
 def test_the_catalogue_is_complete_and_categories_follow_the_prefix():
-    assert len(audit.ACTIONS) == 61 and all(code.split(".")[0] == cat for code, cat in audit.ACTIONS.items())
+    assert len(audit.ACTIONS) == 64 and all(code.split(".")[0] == cat for code, cat in audit.ACTIONS.items())
     assert set(audit.ACTIONS.values()) == {"auth", "account", "config", "data"}
     for code in ("auth.login", "auth.login_failed", "auth.login_blocked", "auth.password_change", "account.register", "account.session_revoke",
                  "account.alert_settings", "config.resource_add", "config.order", "config.price_values_edit", "config.refill_dismiss",

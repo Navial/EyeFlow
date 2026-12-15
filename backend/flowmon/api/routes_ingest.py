@@ -91,6 +91,11 @@ def sensors(request: Request, conn=Depends(get_conn), site=Depends(get_site), na
     (`{ts, value, received_at}`), `reading_count`, `last_hour` (dernière heure agrégée : valeur horaire du flux, ou niveau de fin d'heure `origin = sensor`)
     et `state` : `never` (aucune lecture reçue), `ok`, `silent` (dernière lecture plus vieille que `stale_after_hours` de sa source ; 3 h pour un niveau).
     Un capteur de niveau n'a ni `nature` ni `rollover` (null). Pour un capteur non ingérable, ces champs valent null (`reading_count` 0)."""
+    return sensor_rows(request, conn, site, names)
+
+
+def sensor_rows(request: Request, conn, site, names: Names) -> list[dict]:
+    """Les lignes de `GET /sensors` (réutilisées par la création et la modification d'un capteur)."""
     rows = conn.execute(SENSORS_SQL).fetchall()
     db_now = conn.execute("SELECT now() AS n").fetchone()["n"]
     now, tz = _now(request), site["tz"]

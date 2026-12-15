@@ -1,6 +1,6 @@
-import { AlertTriangle, ArrowDown, ArrowUp, ArrowUpDown, Check, Copy, Plus, Search } from 'lucide-react'
+import { AlertTriangle, ArrowDown, ArrowUp, ArrowUpDown, Check, Copy, Pencil, Plus, Search } from 'lucide-react'
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
-import { useIngestTokens, useCreateToken, useRevokeToken, useSensors, type CreatedToken, type IngestToken } from '../../../api/sensors'
+import { useIngestTokens, useCreateToken, useRemoveSensor, useRevokeToken, useSensors, type CreatedToken, type IngestToken, type SensorRow } from '../../../api/sensors'
 import { Dialog } from '../../../components/Dialog'
 import { ErrorText } from '../../../components/ErrorText'
 import { Notice } from '../../../components/Form'
@@ -8,15 +8,17 @@ import { Icon } from '../../../components/Icon'
 import { useT, type TKey } from '../../../i18n'
 import { copyText, selectContents } from '../../../lib/clipboard'
 import { routeHref } from '../../../state/route'
+import { ConfirmDialog } from '../../sources/ConfirmDialog'
 import { fmtInstant } from '../model'
+import { SensorDialog } from './SensorDialog'
 import {
-  DEFAULT_SENSOR_SORT, NO_SENSOR_FILTERS, SENSOR_FILTERS, TOKEN_NAME_MAX, applySensorFilters, collectorUrl, hasSensorFilters, nextSensorSort, sensorCounts, sensorLink,
-  sensorTarget, sensorView, sortSensorsBy, sortTokens, tokenName, viewHint, viewText,
-  type SensorFilter, type SensorFilters, type SensorKind, type SensorSort, type SensorSortKey, type SensorView,
+  DEFAULT_SENSOR_SORT, NO_SENSOR_FILTERS, SENSOR_FILTERS, TOKEN_NAME_MAX, applySensorFilters, collectorUrl, hasSensorFilters, healthText, listedSensors, nextSensorSort,
+  sensorCounts, sensorHealth, sensorLink, sensorTarget, sensorView, sortSensorsBy, sortTokens, tokenName, viewHint,
+  type SensorFilter, type SensorFilters, type SensorHealth, type SensorKind, type SensorSort, type SensorSortKey,
 } from './model'
 
-const FILTER_KEYS: Record<SensorFilter, TKey> = { silent: 'admin.sensors.chip.silent', never: 'admin.sensors.chip.never', off: 'admin.sensors.chip.off' }
-const VIEW_TONE: Record<SensorView, string> = { silent: 'is-warn', never: 'is-warn', ok: 'is-ok', simulated: 'is-muted', off: 'is-muted' }
+const FILTER_KEYS: Record<SensorFilter, TKey> = { nok: 'admin.sensors.chip.nok' }
+const HEALTH_TONE: Record<SensorHealth, string> = { ok: 'is-ok', nok: 'is-warn' }
 
 /**
  * Onglet « Capteurs » : comment brancher un collecteur (adresse, jeton), l'état de chaque capteur, les jetons d'envoi.
@@ -73,14 +75,22 @@ function SensorsCard({ timezone }: { timezone: string }) {
   const q = useSensors()
   const [filters, setFilters] = useState<SensorFilters>(NO_SENSOR_FILTERS)
   const [sort, setSort] = useState<SensorSort>(DEFAULT_SENSOR_SORT)
-  const rows = q.data ?? []
+  const [editing, setEditing] = useState<SensorRow | 'new' | null>(null)
+  const [removing, setRemoving] = useState<SensorRow | null>(null)
+  const remove = useRemoveSensor()
+  const rows = listedSensors(q.data ?? [])
   const set = (patch: Partial<SensorFilters>) => setFilters((f) => ({ ...f, ...patch }))
   const counts = sensorCounts(applySensorFilters(rows, { ...filters, view: null }))     // les pastilles tiennent compte de la recherche et du type
   const shown = sortSensorsBy(applySensorFilters(rows, filters), sort)
   const now = q.dataUpdatedAt || 0
   return (
     <section className="admin-card" aria-labelledby="sn-list-title">
-      <h3 id="sn-list-title">{t('admin.sensors.title')}</h3>
+      <div className="admin-card-head">
+        <h3 id="sn-list-title">{t('admin.sensors.title')}</h3>
+        <button type="button" className="btn btn-primary btn-sm" onClick={() => setEditing('new')}>
+          <Icon icon={Plus} size={15} />{t('admin.sensors.add')}
+        </button>
+      </div>
       {q.isError && !q.data ? (
         <div role="alert"><p className="form-error"><ErrorText error={q.error} /></p><button type="button" className="btn" onClick={() => { void q.refetch() }}>{t('auth.retry')}</button></div>
       ) : !q.data ? (
@@ -138,21 +148,28 @@ function SensorsCard({ timezone }: { timezone: string }) {
                 <tbody>
                   {shown.map((s) => {
                     const view = sensorView(s)
-                    const hint = viewHint(view, s)
+                    const health = sensorHealth(s)
+                    const hint = viewHint(view, s, now)
                     const link = sensorLink(s)
                     return (
                       <tr key={s.code}>
                         <td><span className="sn-code">{s.code}</span>{s.model && <span className="sn-model muted">{s.model}</span>}</td>
                         <td>{sensorTarget(s)}</td>
                         <td>
-                          <span className={`prov-badge sn-state ${VIEW_TONE[view]}`}>
-                            {(view === 'silent' || view === 'never') && <Icon icon={AlertTriangle} size={13} />}
-                            {viewText(view, s, now)}
+                          <span className={`prov-badge sn-state ${HEALTH_TONE[health]}`}>
+                            {health === 'nok' && <Icon icon={AlertTriangle} size={13} />}
+                            {healthText(health)}
                           </span>
                           {hint && <span className="sn-model muted">{hint}</span>}
                         </td>
                         <td>{s.last_reading ? fmtInstant(s.last_reading.ts, timezone) : '—'}</td>
-                        <td className="cell-actions">{link && <a className="btn btn-sm" href={routeHref(link.route, link.params)}>{t(link.label)}</a>}</td>
+                        <td className="cell-actions">
+                          <div className="row-actions">
+                            <button type="button" className="btn btn-sm" onClick={() => setEditing(s)}><Icon icon={Pencil} size={14} />{t('admin.sensors.edit')}</button>
+                            {link && <a className="btn btn-sm" href={routeHref(link.route, link.params)}>{t(link.label)}</a>}
+                            <button type="button" className="btn btn-sm" onClick={() => setRemoving(s)}>{t('admin.sensors.remove')}</button>
+                          </div>
+                        </td>
                       </tr>
                     )
                   })}
@@ -161,6 +178,13 @@ function SensorsCard({ timezone }: { timezone: string }) {
             </div>
           )}
         </>
+      )}
+      {editing !== null && <SensorDialog sensor={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />}
+      {removing !== null && (
+        <ConfirmDialog title={t('admin.sensor.remove.title', { code: removing.code })} confirmLabel={t('admin.sensors.remove')} pending={remove.isPending} error={remove.error}
+          onClose={() => { setRemoving(null); remove.reset() }} onConfirm={() => remove.mutate(removing.code, { onSuccess: () => setRemoving(null) })}>
+          <p>{t('admin.sensor.remove.text')}</p>
+        </ConfirmDialog>
       )}
     </section>
   )

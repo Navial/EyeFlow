@@ -401,8 +401,8 @@ describe('formulaire de modification (relecture d’une source)', () => {
     expect(validateForm(named(emptyForm('manual', 2), 'Compteur'), { ...ctx, own: 'cpt_a' })).toEqual([])   // la source modifiée elle-même
   })
   it('états du matériel : une valeur inconnue déjà enregistrée reste proposée', () => {
-    expect(hardwareStatusChoices('installed')).toEqual(['planned', 'installed', 'faulty', 'removed'])
-    expect(hardwareStatusChoices('simulated')).toEqual(['planned', 'installed', 'faulty', 'removed', 'simulated'])
+    expect(hardwareStatusChoices('installed')).toEqual(['installed', 'faulty', 'removed'])
+    expect(hardwareStatusChoices('simulated')).toEqual(['installed', 'faulty', 'removed', 'simulated'])
   })
 })
 

@@ -10,14 +10,15 @@ import { SensorsSection } from './SensorsSection'
 const reading = (hoursAgo: number) => ({ ts: new Date(Date.now() - hoursAgo * 3_600_000).toISOString(), value: 1, received_at: new Date().toISOString() })
 const sensor = (code: string, over: Partial<SensorRow> = {}): SensorRow => ({
   code, model: null, protocol: 'other', status: 'installed', kind: 'flow', flow_code: 'a>b:elec', from_name: 'Tableau', to_name: 'Compresseur', level_entity: null,
-  level_entity_name: null, level_resource: null, ingestable: true, state: 'ok', last_reading: reading(0.5), reading_count: 3, ...over,
+  level_entity_name: null, level_resource: null, nature: null, factor: null, rollover: null, max_gap_minutes: null, ingestable: true, state: 'ok', last_reading: reading(0.5), reading_count: 3, ...over,
 })
 const SENSORS: SensorRow[] = [
   sensor('cpt_ok', { model: 'Compteur Acme' }),
   sensor('cpt_never', { state: 'never', last_reading: null, reading_count: 0, from_name: 'Compresseur', to_name: 'Prémousseur' }),
   sensor('cpt_silent', { state: 'silent', last_reading: reading(5) }),
   sensor('niv_citerne', { kind: 'level', flow_code: null, from_name: null, to_name: null, level_entity: 'citerne', level_entity_name: 'Citerne mazout', level_resource: 'mazout' }),
-  sensor('cpt_plan', { status: 'planned', ingestable: false, state: null, last_reading: null, reading_count: 0 }),
+  sensor('cpt_plan', { status: 'planned', ingestable: false, state: null, last_reading: null, reading_count: 0 }),     // ancien fichier d'usine : statut hérité
+  sensor('cpt_retire', { status: 'removed', ingestable: false, state: null, last_reading: null, reading_count: 0 }),
 ]
 const tok = (id: number, name: string, over: Partial<IngestToken> = {}): IngestToken => ({
   id, name, prefix: `fmi_ab${id}c`, created_at: '2026-12-01T09:00:00+01:00', created_by_name: 'Ada', last_used_at: null, revoked_at: null, ...over,
@@ -43,27 +44,27 @@ describe('onglet Capteurs', () => {
   it('liste : les capteurs à traiter d’abord, avec ce qu’ils mesurent et leur état', () => {
     const out = html()
     const codes = [...out.matchAll(/class="sn-code">([^<]+)</g)].map((m) => m[1])
-    expect(codes).toEqual(['cpt_silent', 'cpt_never', 'cpt_ok', 'niv_citerne', 'cpt_plan'])
+    expect(codes).toEqual(['cpt_silent', 'cpt_never', 'cpt_plan', 'cpt_ok', 'niv_citerne'])
     expect(out).toContain('Muet depuis 5 h')
-    expect(out).toContain('Jamais reçu')
-    expect(out).toContain('En ordre')
-    expect(out).toContain('Prévu, pas encore posé')
+    expect(out).toContain('Aucune lecture reçue pour l&#x27;instant')
+    expect(out.match(/>NOK</g)).toHaveLength(3)                                    // muet, jamais reçu, hors service
+    expect(out.match(/>OK</g)).toHaveLength(2)                                     // en ordre : le capteur de flux et celui du niveau
+    expect(out).not.toMatch(/prévu|Prévu|En ordre|Jamais reçu|Hors service/)       // plus de « prévu, pas posé » ni d'autres états que OK / NOK
+    expect(out).not.toContain('cpt_retire')                                        // un capteur retiré n'est plus listé
     expect(out).toContain('Compresseur → Prémousseur')
     expect(out).toContain('Niveau : Citerne mazout')
     expect(out).toContain('Compteur Acme')
   })
-  it('pastilles de résumé : seulement celles qui ont des capteurs', () => {
+  it('pastille de résumé : le nombre de NOK, seulement s’il y en a', () => {
     const out = html()
-    expect(out).toContain('Muets : 1')
-    expect(out).toContain('Jamais reçus : 1')
-    expect(out).toContain('Hors service : 1')
+    expect(out).toContain('NOK : 3')
     const calm = html([sensor('a'), sensor('b')])
-    expect(calm).not.toContain('Muets')
+    expect(calm).not.toContain('NOK :')
     expect(calm).not.toContain('fx-chip')
   })
   it('un capteur qui n’a rien reçu n’affiche pas de dernière lecture inventée', () => {
     const out = html([sensor('cpt_never', { state: 'never', last_reading: null, reading_count: 0 })])
-    expect(out).toMatch(/Jamais reçu<\/span><\/td><td>—<\/td>/)
+    expect(out).toMatch(/Aucune lecture reçue pour l&#x27;instant<\/span><\/td><td>—<\/td>/)
   })
   it('recherche, filtre de type, nombre affiché, en-têtes triables', () => {
     const out = html()
@@ -76,16 +77,19 @@ describe('onglet Capteurs', () => {
   })
   it('chaque ligne explique son état et mène au bon écran', () => {
     const out = html()
-    expect(out.match(/Matériel prévu/g)).toHaveLength(1)
-    expect(out).not.toContain('aucune lecture n&#x27;est encore arrivée')           // « Jamais reçu » se suffit
-    expect(out).toContain('Matériel prévu')
+    expect(out.match(/Ce capteur ne reçoit aucune lecture\./g)).toHaveLength(1)
     expect(out).toContain('href="#/flux?flow=a%3Eb%3Aelec&amp;step=valeur"')
     expect(out).toContain('href="#/consommations?entity=citerne"')
-    expect(out.match(/>Régler</g)).toHaveLength(4)
+    expect(out.match(/>Ouvrir le flux</g)).toHaveLength(4)
     expect(out.match(/>Voir le stock</g)).toHaveLength(1)
+    expect(out.match(/>Modifier</g)).toHaveLength(5)                                // chaque capteur se règle, flux ou stock
+    expect(out.match(/>Retirer</g)).toHaveLength(5)
+    expect(out).toContain('Ajouter un capteur')                                     // le bouton d'ajout
   })
-  it('aucun capteur : le dit', () => {
-    expect(html([])).toContain('Aucun capteur n&#x27;est déclaré')
+  it('aucun capteur : le dit, et le bouton d’ajout reste là', () => {
+    const out = html([])
+    expect(out).toContain('Aucun capteur dans cette usine')
+    expect(out).toContain('Ajouter un capteur')
   })
   it('jetons : nom, début du jeton (jamais le secret), dernier usage, révocation ; les actifs d’abord', () => {
     const out = html()
