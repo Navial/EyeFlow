@@ -87,10 +87,14 @@ entities:
   # détecté quand le niveau monte ; son prix est alors demandé (écran Administration et fenêtre orange de la vue Usine).
   # Un plein est une hausse de niveau d'au moins 3 % de la capacité en une heure (valeur fixe).
   - { code: citerne_mazout,  name: { en: "Heating oil tank", fr: "Citerne mazout", it: "Cisterna olio combustibile" },    zone: energie, display: { icon: barrel },
-      description: "Capacité 10 000 L (voir l'entrée « stockage » ci-dessous). Capteur de niveau (prévu) + débitmètre de sortie (prévu) : le niveau est recoupé avec l'estimation du débit",
+      description: "Capacité 25 000 L, À CONFIRMER (d'après le nom de l'appareil « Réservoir Mazout 25k » ; voir l'entrée « stockage » ci-dessous). Capteur de niveau installé (Home Assistant) + débitmètre de sortie (prévu) : le niveau est recoupé avec l'estimation du débit",
       # Capteur de niveau DÉCLARÉ comme un vrai matériel (rattaché à l'équipement ; ses relevés sont `storage_reading`) : ici alimenté par Home Assistant.
-      level_sensor: { code: niv_citerne_mazout, protocol: other, model: "Sonde de niveau (exemple, envoie le % de la capacité)", status: planned,
-                      factor: 100, max_gap_minutes: 30 } }
+      # RÉEL : capteur Tuya à ultrasons « Réservoir Mazout 25k », lu par Home Assistant (entité sensor.reservoir_mazout_25k_niveau_du_liquide, en %).
+      # Le code `citerne_mazout` est celui saisi dans le collecteur du Raspberry (champ `sensor`).
+      # PROVISOIRE : factor 250 = 25 000 L / 100 (capacité tirée du nom de l'appareil, conversion LINÉAIRE : exacte seulement si la cuve est verticale ;
+      # un cylindre couché demande une autre conversion, que flowmon ne fait pas). À corriger (factor, capacité, `max` du flux de livraison) dès confirmation.
+      level_sensor: { code: citerne_mazout, protocol: other, model: "Sonde de niveau à ultrasons Tuya « Réservoir Mazout 25k » (via Home Assistant, envoie le % de la capacité)", status: installed,
+                      factor: 250, max_gap_minutes: 30 } }
   - { code: fournisseur_mazout, name: { en: "Heating oil supplier", fr: "Fournisseur de mazout", it: "Fornitore di olio combustibile" }, zone: exterieur_in, display: { icon: truck } }
   - { code: fournisseur_pse, name: { en: "Polystyrene supplier", fr: "Fournisseur de polystyrène", it: "Fornitore di polistirene" }, zone: exterieur_in, display: { icon: truck },
       description: "Billes de polystyrène expansible (matière première), livrées par camion dans le silo de billes brutes" }
@@ -227,7 +231,7 @@ flows:
     resource: mazout
     mode: computed
     usage: storage
-    max: 10000
+    max: 25000                       # PROVISOIRE : 25 000 L d'après le nom de l'appareil « Réservoir Mazout 25k » (à confirmer)
     low_pct: 20                      # alerte « stock bas » sous 20 % de la capacité (défaut de la règle : 15 %)
     description: { en: "Fuel deliveries (deduced from the tank level)", fr: "Livraisons de mazout (déduites du niveau de la citerne)", it: "Consegne di olio combustibile (dedotte dal livello della cisterna)" }
   - from: citerne_mazout
