@@ -167,6 +167,17 @@ Remplace « lecture seule » et « prévu / en défaut / retiré » de la sectio
 - `citerne_mazout` : facteur 250 provisoire (25 000 L / 100 %), à confirmer avec la capacité réelle et la forme de la cuve. Écart maximal 30 min : à relever (ex. 90) seulement si la cadence réelle de Tuya via HA est horaire.
 - La route Tuya cloud via HA est temporaire.
 
+## Usine Fixolite : circuit d'eau réel d'après le synoptique du manager (18/12/2026)
+
+- Source : fichier HTML « FIXOLITE — Portail Supervision, Maintenance & Magasin » remis par le manager. Repris : un nœud par équipement réel (puits, cuves C1 à C5, collecteurs COL 1 et COL 2, adoucisseurs T1 et T2, compteur d'eau adoucie, bâche chaudière, accumulateur vapeur, tour de refroidissement, réservoirs de vide RV-M1 à M4, formeuses M1 à M4, bâche d'eau récupérée).
+- Pas repris : vannes (pas pour le moment), pompes (sans mesure ni flux propre : nommées dans les descriptions), filtres et vase d'expansion (sur un tuyau, ce qui entre en sort), mélangeur et WC ouvriers, by-pass MV20/MV21, et aucun chiffre du synoptique (débits, pressions, DN).
+- `adoucisseur` et `formeuse` sont retirés (remplacés par T1/T2 et M1 à M4). Les estimations du pilote attachées à la formeuse unique (air, chaleur, rebuts, circuit du radiateur) ne suivent pas : elles seraient inventées par machine. `est_osmosee_mazout` disparaît : l'alimentation de la chaudière est mesurée.
+- Capteurs réels (Home Assistant) : niveaux C1 (`c1_eau_dur`, 3 m³), C2 (`c2_eau_recyclee`, 10 m³), C3 (`c3_eau_osmosee`, 15 m³), C5 (`c5_eau_douce`, 15 m³), facteur = capacité / 100 ; compteur « Alimentation chaudière » total sur bâche -> chaudière (`debit_eau_osmosee_chaudiere_total`, index, facteur 0,001 L -> m³). Le compteur « session » n'est pas utilisé. Capacités C1 et C3 d'après les noms des capteurs (le synoptique dit 2 000 et 10 000 L), à confirmer.
+- Toute la boucle de process (C2, formeuses, bâche récup., C4, tour) garde la ressource `eau_douce` ; « recyclée » n'est que le nom de la cuve C2.
+- Gardés tels quels : électricité, compresseur, prémousseur, silos, sel, égout, pertes. Le radiateur est gardé (alimenté par COL 2, aller-retour avec M1 à M4). L'eau de pluie va dans C1.
+- Estimations déduites des capteurs réels : C3 -> bâche = alimentation chaudière x 1 (petite bâche) ; vapeur chaudière -> accumulateur = 1 000 kg par m³ d'eau alimentée (plafond : purges non déduites).
+- À faire ensuite : méthode d'estimation « bilan de stock » (flux inconnu = variation du niveau + flux connus) pour le mazout brûlé (baisse de la citerne) et la production de l'osmoseur (sortie + hausse de C3). Limite : 1 % de niveau = 250 L de mazout, 150 L pour C3.
+
 ## Passe finale des écrans (10/12/2026)
 
 - Audit rejoué sur tous les écrans (normal, mobile, erreur du serveur, chargement) : aucune erreur de script, aucun texte cassé (undefined, NaN, clé de traduction brute), aucun débordement horizontal ; essai complet avec vraie connexion pour Notifications, Capteurs, Règles et fiche de compte.
