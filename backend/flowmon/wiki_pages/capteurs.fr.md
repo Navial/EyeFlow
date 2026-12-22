@@ -61,7 +61,7 @@ docker compose -f docker-compose.prod.yml exec api flowmon ingest-token create -
 ## Cas d'un capteur de niveau (citerne, silo)
 
 Un capteur de niveau se déclare dans le fichier de l'usine, sur l'équipement qui stocke (`level_sensor:`), pas dans la fiche d'un flux. Il s'envoie avec le même jeton et le même format que les autres.
-- La valeur d'une heure est le **niveau à la fin de l'heure** : la dernière lecture reçue dans l'écart maximal avant la fin de l'heure, multipliée par le **facteur**. Pas de lecture assez proche : pas de niveau pour cette heure.
+- La valeur d'une heure est le **niveau à la fin de l'heure** : la dernière lecture reçue dans l'écart maximal avant la fin de l'heure, multipliée par le **facteur**. Si la sonde a envoyé au moins 3 lectures dans le dernier quart d'heure, flowmon prend leur **valeur centrale** : un saut de quelques secondes ne fausse pas le niveau. Pas de lecture assez proche : pas de niveau pour cette heure.
 - Seul le facteur convertit la lecture : si le capteur donne une hauteur (cm) ou un pourcentage, flowmon ne sait pas encore la transformer en volume selon la forme de la citerne.
 - Une montée du niveau qui **dure trois heures** est reconnue comme un **plein**, à chiffrer dans l'écran [Prix](wiki:prix).
 

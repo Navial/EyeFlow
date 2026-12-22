@@ -25,7 +25,8 @@ Limite connue : un capteur qui se tait pour toujours laisse sa dernière heure e
 CAPTEUR DE NIVEAU D'UN STOCK (NOTES_O.md §17.1) : ligne `sensor` rattachée à un stock (`entity_code` + `resource_code`, `level_sensor:` du fichier d'usine).
 * Réglages : `factor` (> 0 : unité du capteur -> unité de la ressource, conversion LINÉAIRE seulement : aucune conversion hauteur -> volume n'est faite) et
   `max_gap_minutes` ; `nature` et `rollover` ne s'appliquent pas (refusés dans le fichier d'usine, ignorés ici : nature interne `level`).
-* Valeur de l'heure H (`storage_reading.level`, ts = H) = niveau À LA FIN de l'heure = DERNIÈRE lecture dans ]H + 1 h - max_gap, H + 1 h] x `factor` ; aucune lecture
+* Valeur de l'heure H (`storage_reading.level`, ts = H) = niveau À LA FIN de l'heure x `factor` = médiane, pondérée par la durée, des
+  `LEVEL_WINDOW` dernières minutes (une sonde qui saute une seconde ne fausse rien) ; moins de 3 lectures dans ces minutes : la DERNIÈRE (dans ]H + 1 h - max_gap, H + 1 h]) ; aucune lecture
   assez proche : PAS de ligne. Lecture négative refusée (`bad_value`). Écrit avec `origin = 'sensor'` : remplace une ligne `simulated` de la même heure, jamais une
   ligne `manual` ; une heure devenue sans lecture perd sa ligne `sensor` (jamais celle d'une autre origine).
 * Une sonde qui ne parle qu'au changement se tait tant que le niveau est stable : `settle_levels` (planificateur, chaque heure) écrit les heures terminées
@@ -68,6 +69,7 @@ RATE_LIMIT_WINDOW = 60.0                            # secondes
 ORIGIN = "sensor"                                   # `flow_source_value.origin` des valeurs tirées de lectures réelles (qualité 0)
 
 REJECT_REASONS = ("unknown_sensor", "not_ingestable", "bad_ts", "future_ts", "too_old", "bad_value")
+LEVEL_WINDOW = dt.timedelta(minutes=15)              # niveau de fin d'heure = médiane de ces dernières minutes
 LEVEL = "level"                                     # nature interne d'un capteur de niveau (jamais en base : la colonne `nature` n'y a pas de sens)
 LEVEL_INGESTABLE_STATUSES = ("installed", "faulty")  # un capteur de niveau prévu (`planned`), retiré ou au statut `simulated` ne reçoit rien
 FLOW_REFUSED_STATUSES = ("planned", "faulty", "removed")  # un capteur de flux prévu, en défaut ou retiré ne reçoit rien (sa source ne fournit jamais de valeur)
@@ -236,7 +238,20 @@ def _level_value(times: list, values: list, hour: dt.datetime, s: Settings) -> f
     i = bisect.bisect_right(times, end) - 1                                              # dernière lecture <= fin de l'heure
     if i < 0 or end - times[i] >= s.gap:                                                 # elle doit être dans ]fin - max_gap, fin]
         return None
-    return values[i] * s.factor
+    # Une sonde à ultrasons « clignote » (65 %, 69 % pendant une seconde, 65 %...) : la dernière lecture seule est un tirage au sort. On prend donc la valeur
+    # centrale, médiane PONDÉRÉE PAR LA DURÉE, des dernières minutes. Avec une ou deux lectures, rien ne distingue un saut du vrai niveau : la dernière.
+    held, until, start = [], end, end - LEVEL_WINDOW
+    if i + 1 - bisect.bisect_right(times, start) < 3:
+        return values[i] * s.factor
+    while i >= 0 and until > start:
+        held.append((values[i], (until - max(times[i], start)).total_seconds()))
+        until, i = times[i], i - 1
+    half, total = sum(d for _, d in held) / 2.0, 0.0
+    for value, duration in sorted(held):
+        total += duration
+        if total >= half:
+            break
+    return value * s.factor
 
 
 def _rate_value(times: list, values: list, hour: dt.datetime, s: Settings) -> float | None:

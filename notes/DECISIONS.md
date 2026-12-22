@@ -8,6 +8,11 @@ Le détail des analyses reste dans `NOTES_*.md` ; le Kanban n'est qu'une vue et 
 
 ## 22/12/2026
 
+**La sonde de la citerne « clignote » : vraie cause des faux pleins.** Lectures du 22/12 : 65 %, puis 68 à 75 % pendant une à trois secondes, puis 65 %, plusieurs fois par minute. flowmon gardait la dernière lecture de l'heure : un tirage au sort, à 250 L par point.
+- *Niveau de fin d'heure :* médiane, pondérée par la durée, des 15 dernières minutes (`ingest.LEVEL_WINDOW`) dès 3 lectures ; sinon la dernière lecture, comme avant. Vaut pour toutes les sondes de niveau.
+- *Écarté :* volume minimum de livraison réglable (il cachait le symptôme). La confirmation sur 3 heures reste, en second filet.
+*À vérifier :* dimensions de la citerne (65 % = 0,91 m d'après Tuya, donc 1,40 m de haut : peu pour 25 000 L) ; C5, un mois sans variation, sonde peut-être bloquée ; C2 à 100 %.
+
 **Capteurs à installer à l'usine Fixolite, par priorité (réponses de Sébastien, 22/12/2026) : EN ATTENTE, à reprendre.**
 1. Compteur électrique sur l'arrivée générale (achat et injection) : accord. Manque : photo du compteur du réseau et du disjoncteur général ; demander au gestionnaire de réseau si son compteur peut transmettre les deux.
 2. Débitmètre de mazout au brûleur : « c'est fait », À VÉRIFIER (confusion possible avec le compteur d'eau d'alimentation de la chaudière). Pas de retour de mazout vers la citerne : un seul débitmètre suffit. En attendant, estimation de 0,08 L par litre d'eau.

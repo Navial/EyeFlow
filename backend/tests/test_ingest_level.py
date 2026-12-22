@@ -45,11 +45,21 @@ def lv(points, hour, **settings):
 
 
 def test_the_level_of_an_hour_is_the_last_reading_before_its_end_within_the_gap_times_the_factor():
-    readings = [(at(28, 9, 50), 500.0), (at(28, 9, 58), 480.0), (at(28, 10, 0), 470.0), (at(28, 10, 1), 1.0)]
+    readings = [(at(28, 9, 40), 500.0), (at(28, 9, 50), 480.0), (at(28, 10, 0), 470.0), (at(28, 10, 1), 1.0)]
     assert lv(readings, at(28, 9)) == 470.0                                     # la lecture pile à 10:00 est la fin de l'heure 9 h
     assert lv(readings, at(28, 9), factor=10) == 4700.0
-    assert lv(readings[:2], at(28, 9)) == 480.0                                 # 9:58 : à 2 minutes de la fin
+    assert lv(readings[:1], at(28, 9), max_gap_minutes=60) == 500.0             # sonde calme : sa dernière lecture
     assert lv(readings, at(28, 8)) is None                                      # rien dans ]8:45, 9:00]
+
+
+def test_a_flickering_probe_gives_its_steady_level_whatever_the_second_the_hour_ends_on():
+    """Citerne de Fixolite, 22/12/2026 : 65 %, puis 68 à 75 % pendant une à trois secondes, puis 65 %. La dernière lecture valait 250 à 2 500 L de trop."""
+    flicker = [(30, 28, 65), (30, 32, 69), (30, 34, 65), (30, 54, 69), (30, 55, 65), (31, 40, 69), (31, 41, 65), (31, 43, 69), (31, 44, 65), (31, 55, 68),
+               (31, 56, 66), (32, 4, 68), (32, 5, 75), (32, 6, 65), (32, 8, 69), (32, 9, 65), (32, 52, 70), (32, 53, 65), (32, 54, 68), (32, 57, 65)]
+    for end in range(34, 180):                                                  # l'heure peut finir sur n'importe quelle seconde, saut compris
+        shift = dt.timedelta(minutes=60 - 30, seconds=-end)
+        points = [(at(28, 9) + dt.timedelta(minutes=m, seconds=s) + shift, float(v)) for m, s, v in flicker]
+        assert lv(points, at(28, 9), factor=250) == 16250.0, end
 
 
 def test_a_reading_older_than_max_gap_before_the_end_gives_no_level_never_zero():
