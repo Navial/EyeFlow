@@ -20,14 +20,14 @@ Le capteur de niveau est un **matériel déclaré** (comme un capteur de débit)
 ![Du niveau au plein chiffré](img:stocks-principe.png)
 
 1. Un capteur de niveau donne le niveau du stock, heure par heure.
-2. Quand le niveau **monte**, flowmon y voit une livraison et crée un **plein à chiffrer**.
+2. Quand le niveau **monte nettement** (au moins 3 % de la capacité) et **reste haut trois heures**, flowmon y voit une livraison et crée un **plein à chiffrer**. Le plein apparaît donc environ trois heures après le camion. Un saut de la sonde qui retombe avant n'est pas un plein.
 3. Une fenêtre orange apparaît sur l'écran [Usine](wiki:usine) : **Quel prix ce plein a-t-il coûté ?**
 4. Vous saisissez le **prix par unité** (par litre, par kilo…) ; le total s'en déduit. Un prix nul n'est jamais accepté : un prix inconnu n'est pas gratuit.
 5. Le prix recalcule le coût de la ressource : l'**achat** apparaît dans la facture le jour du plein, et le **prix moyen** du stock sert à valoriser ce que consomment les équipements.
 
 ![Un plein détecté, en attente de prix](img:usine-plein-detecte.png)
 
-Trois réponses possibles dans la fenêtre : **Enregistrer le prix**, **Plus tard** (le plein reste en attente), ou **Pas une livraison** si la hausse du niveau n'est pas un achat (la hausse n'est alors pas comptée).
+Trois réponses possibles dans la fenêtre : **Enregistrer le prix**, **Plus tard** (le plein reste en attente), ou **Pas une livraison** si la hausse du niveau n'est pas un achat (la hausse n'est alors pas comptée, et les consommations déduites du niveau sont recalculées aussitôt).
 
 > **Seuls les stocks livrés ont des pleins.** Un stock rempli par un équipement de l'usine (le silo de billes pré-expansées, alimenté par le prémousseur) n'en a jamais, même si sa ressource peut aussi être livrée ailleurs : une hausse de niveau y est une production, pas un achat.
 
@@ -46,6 +46,10 @@ Un prix marqué **fictif** a été inventé par le simulateur pour l'historique 
 Qui peut chiffrer ? Les administrateurs et les responsables. Les lecteurs voient la liste sans pouvoir la modifier.
 
 ### Quand le capteur de niveau ne transmet plus
+
+Beaucoup de sondes n'envoient une lecture que **lorsque le niveau change**. Un silence n'est donc pas forcément une panne : pendant l'**écart maximal** réglé pour ce capteur, flowmon garde la dernière lecture, en **pointillés**. Quand une nouvelle lecture arrive à un autre niveau, un trait pointillé droit relie les deux. La consommation déduite du niveau est alors répartie à parts égales sur la durée du silence : le total est juste, le détail heure par heure est une moyenne.
+
+Au-delà de l'écart maximal, le capteur est considéré comme muet :
 
 Un capteur qui se tait ne fait pas disparaître le stock : flowmon repart du **dernier niveau connu** (relevé du capteur, ou relevé de jauge s'il est plus récent) et applique la même règle que sans capteur : *+ livraisons saisies − sorties mesurées*. Le niveau s'affiche alors avec **≈**, la courbe passe en **pointillés** sur ces heures, et le panneau indique d'où part l'estimation. Dès que le capteur retransmet, il **reprend la main** : le niveau est de nouveau lu, en trait plein.
 

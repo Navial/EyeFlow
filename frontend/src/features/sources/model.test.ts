@@ -3,7 +3,7 @@ import type { FlowSource, FlowSourcesResponse, FlowSourcesSeriesResponse, Source
 import { setCurrentLang } from '../../i18n/core'
 import {
   DEFAULT_DRIFT_TOLERANCE, buildComparison, buildInput, cellWeights, defaultPeriod, effectiveTolerance, fmtGapAbs, openDrifts, parseTolerance, emptyCells, emptyForm, flowChoices, fmtGap, formFromSource, fromLocalInput, hardwareStatusChoices,
-  hasComparison, isAffectedKey, isLastActive, movableCodes, moveCode, newScheduleRow, newSourceCode, nextPriority, numberText, openFallbacks, parseIntegerIn,
+  comparisonStrokes, isLonePoint, isAffectedKey, isLastActive, movableCodes, moveCode, newScheduleRow, newSourceCode, nextPriority, numberText, openFallbacks, parseIntegerIn,
   parseNonNegative, parseNumber, parseWeights, problemFor, readingBody, readingDrops, readingProblems, referenceShare, resetReadingIds,
   shareParts, stateHintKey, stateLabelKey, sortReadings, sortSources, statusFromHardware, toggleDay, toLocalInput, validateForm, weightsToCells, type FormContext, type SourceForm,
   canEditDays, dayBody, dayProblems, isDayEntry, siblingNames, sortDays,
@@ -612,9 +612,10 @@ describe('relevés d’index', () => {
 // ----------------------------------------------------------------------------- comparaison des séries
 describe('comparaison des séries', () => {
   const pt = (t: string, v: number | null) => ({ t, v, hours: v === null ? 0 : 1 })
+  const cptAt0 = { ...pt('2026-11-17T00:00:00+01:00', 10), source: 'cpt' }
   const data: FlowSourcesSeriesResponse = {
     flow: { code: 'f', unit: 'Nm3' }, period: { from: '2026-11-17', to: '2026-11-18' }, granularity: 'hour',
-    reference: [pt('2026-11-17T00:00:00+01:00', 10), pt('2026-11-17T01:00:00+01:00', 12)],
+    reference: [cptAt0, pt('2026-11-17T01:00:00+01:00', 12)],
     sources: [
       { code: 'cpt', points: [pt('2026-11-17T00:00:00+01:00', 10)] },
       { code: 'est', points: [pt('2026-11-17T00:00:00+01:00', 11), pt('2026-11-17T01:00:00+01:00', 13), pt('2026-11-17T02:00:00+01:00', 14)] },
@@ -623,12 +624,32 @@ describe('comparaison des séries', () => {
   }
   const names: Record<string, string> = { cpt: 'Capteur', est: 'Estimation' }
   it('union des instants dans l’ordre ; un instant manquant est un trou (null), jamais 0', () => {
-    const c = buildComparison(data, (code) => names[code] ?? code, 'Référence')
+    const c = buildComparison(data, (code) => names[code] ?? code, 'Directe')
     expect(c.times).toHaveLength(3)
-    expect(c.series.map((s) => s.name)).toEqual(['Référence', 'Capteur', 'Estimation'])
-    expect(c.series[0]).toMatchObject({ isReference: true, values: [10, 12, null] })
-    expect(c.series[1].values).toEqual([10, null, null])
-    expect(c.series[2].values).toEqual([11, 13, 14])
+    expect(c.series.map((s) => s.name)).toEqual(['Capteur', 'Estimation', 'Directe'])
+    expect(c.series[0].values).toEqual([10, null, null])
+    expect(c.series[1].values).toEqual([11, 13, 14])
+    expect(c.series[2]).toMatchObject({ code: '', values: [null, 12, null], used: [false, true, false] })       // corrigée à la main
+  })
+  it('la source utilisée est marquée heure par heure, sans courbe de référence en double ; silence d’un capteur en pointillés qui touchent les traits pleins', () => {
+    const at = (h: number) => `2026-11-17T0${h}:00:00+01:00`
+    const c = buildComparison({
+      ...data,
+      reference: [0, 1, 2, 3].map((h) => ({ ...pt(at(h), 5), source: h < 3 ? 'cpt' : 'est' })),
+      sources: [
+        { code: 'cpt', points: [{ ...pt(at(0), 5), estimated: 0 }, { ...pt(at(1), 5), estimated: 1 }, { ...pt(at(2), 5), estimated: 0 }] },
+        { code: 'est', points: [0, 1, 2, 3].map((h) => ({ ...pt(at(h), 7), estimated: 1 })) },
+      ],
+    }, (code) => code, 'Directe', (code) => code === 'cpt')
+    expect(c.series.map((s) => s.code)).toEqual(['cpt', 'est'])
+    expect(c.series[0]).toMatchObject({ used: [true, true, true, false], gap: [false, true, false, false] })
+    expect(c.series[1]).toMatchObject({ used: [false, false, false, true], gap: [false, false, false, false] })   // une estimation n'est jamais « un silence »
+    expect(comparisonStrokes(c.series[0])).toEqual([
+      { bold: true, dashed: false, values: [5, null, 5, null] }, { bold: true, dashed: true, values: [5, 5, 5, null] },
+    ])
+    expect(comparisonStrokes(c.series[1]).map((x) => [x.bold, x.dashed])).toEqual([[false, false], [true, false]])
+    expect(isLonePoint([null, 3, null], 1)).toBe(true)
+    expect(isLonePoint([3, 3], 0)).toBe(false)
   })
   it('une source sans aucune valeur n’est pas dessinée', () => {
     const c = buildComparison(data, (code) => code, 'Référence')
@@ -637,12 +658,7 @@ describe('comparaison des séries', () => {
   it('instants fournis dans des fuseaux ou formats différents : alignés sur l’instant réel', () => {
     const c = buildComparison({ ...data, reference: [pt('2026-11-17T00:00:00+01:00', 1)], sources: [{ code: 'cpt', points: [pt('2026-11-16T23:00:00Z', 2)] }] }, (code) => code, 'R')
     expect(c.times).toHaveLength(1)
-    expect(c.series[1].values).toEqual([2])
-  })
-  it('de quoi comparer : au moins deux lignes avec des valeurs', () => {
-    expect(hasComparison(buildComparison(data, (c) => c, 'R'))).toBe(true)
-    expect(hasComparison(buildComparison({ ...data, sources: [] }, (c) => c, 'R'))).toBe(false)
-    expect(hasComparison({ times: [], series: [] })).toBe(false)
+    expect(c.series[0].values).toEqual([2])
   })
 })
 

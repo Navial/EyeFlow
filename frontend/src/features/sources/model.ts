@@ -3,7 +3,7 @@
  * ordre de priorité, libellés d'état, relevés d'index, comparaison des séries. Sans React ni réseau ; testée dans model.test.ts.
  */
 import type {
-  ConfigName, FlowSource, FlowSourcesResponse, FlowSourcesSeriesResponse, GraphResponse, SourceEvent, SensorNature, SourceInput, SourceKind, SourceMethod, SourceReading,
+  ConfigName, FlowSource, FlowSourcesResponse, FlowSourcesSeriesResponse, GraphResponse, SourceEvent, SensorNature, SourceInput, SourceKind, SourceMethod, SourcePoint, SourceReading,
   SourceState, SourceStatus,
 } from '../../api/types'
 import type { SourceDay } from '../../api/sourcesTypes'
@@ -770,35 +770,63 @@ export function dayBody(f: DayForm): { quantity: number } | null {
 }
 
 // ----------------------------------------------------------------------------- comparaison des séries
-export interface ComparisonSeries { code: string; name: string; isReference: boolean; values: (number | null)[] }
+export interface ComparisonSeries {
+  code: string
+  name: string
+  values: (number | null)[]
+  /** Heures de la case qui ont une valeur (pas du jour : une journée incomplète se voit). */
+  hours: number[]
+  /** L'application utilise cette source à cet instant : trait épais. */
+  used: boolean[]
+  /** Capteur silencieux : moyenne entre deux lectures, en pointillés. */
+  gap: boolean[]
+}
 export interface Comparison { times: string[]; series: ComparisonSeries[] }
 
 /**
- * Référence et sources sur un même axe : l'union des instants, dans l'ordre. Un instant sans valeur est un TROU (null), jamais zéro.
- * Une source sans aucune valeur n'est pas dessinée.
+ * Une courbe par source sur un même axe : l'union des instants, dans l'ordre. Un instant sans valeur est un TROU (null), jamais zéro.
+ * La source UTILISÉE par l'application est marquée instant par instant (`used`) : pas de courbe de référence en double. Une valeur enregistrée directement
+ * ou corrigée à la main (référence sans source) a sa propre courbe. Une source sans aucune valeur n'est pas dessinée.
  */
-export function buildComparison(data: FlowSourcesSeriesResponse, nameOf: (code: string) => string, referenceName: string): Comparison {
+export function buildComparison(data: FlowSourcesSeriesResponse, nameOf: (code: string) => string, directName: string, isSensor: (code: string) => boolean = () => false): Comparison {
   const stamp = (t: string) => Date.parse(t)
   // Un même instant peut arriver écrit de deux façons (+01:00 ou Z) : on le garde une seule fois.
   const byInstant = new Map<number, string>()
   for (const p of [...data.reference, ...data.sources.flatMap((s) => s.points)]) if (!byInstant.has(stamp(p.t))) byInstant.set(stamp(p.t), p.t)
-  const times = [...byInstant.entries()].sort((a, b) => a[0] - b[0]).map(([, t]) => t)
-  const line = (points: { t: string; v: number | null }[]): (number | null)[] => {
-    const byTime = new Map(points.map((p) => [stamp(p.t), p.v]))
-    return times.map((t) => byTime.get(stamp(t)) ?? null)
+  const entries = [...byInstant.entries()].sort((a, b) => a[0] - b[0])
+  const reference = new Map(data.reference.map((p) => [stamp(p.t), p]))
+  const line = (code: string, name: string, points: SourcePoint[], direct: boolean): ComparisonSeries => {
+    const at = new Map(points.map((p) => [stamp(p.t), p]))
+    const row = entries.map(([k]) => at.get(k))
+    const sensor = !direct && isSensor(code)
+    return {
+      code, name, values: row.map((p) => p?.v ?? null), hours: row.map((p) => p?.hours ?? 0),
+      used: entries.map(([k], i) => row[i]?.v != null && (direct || reference.get(k)?.source === code)),
+      gap: row.map((p) => sensor && (p?.estimated ?? 0) > 0),
+    }
   }
-  const series: ComparisonSeries[] = [{ code: '', name: referenceName, isReference: true, values: line(data.reference) }]
-  for (const s of data.sources) {
-    const values = line(s.points)
-    if (values.some((v) => v !== null)) series.push({ code: s.code, name: nameOf(s.code), isReference: false, values })
-  }
-  return { times, series }
+  const series = data.sources.map((s) => line(s.code, nameOf(s.code), s.points, false))
+  const own = data.reference.filter((p) => !p.source)
+  if (own.length > 0) series.push(line('', directName, own, true))
+  return { times: entries.map(([, t]) => t), series: series.filter((s) => s.values.some((v) => v !== null)) }
 }
 
-/** Y a-t-il de quoi comparer : au moins deux lignes avec des valeurs (la référence et une source, ou deux sources) ? */
-export function hasComparison(c: Comparison): boolean {
-  return c.series.filter((s) => s.values.some((v) => v !== null)).length >= 2
+/** Les quatre tracés d'une source : fin ou épais (utilisée), plein ou pointillé (silence). Le trait fin s'arrête là où le trait épais prend la suite (sinon il remplirait ses pointillés) ; chaque tracé reprend le point voisin pour que les traits se touchent. */
+export function comparisonStrokes(s: ComparisonSeries): { bold: boolean; dashed: boolean; values: (number | null)[] }[] {
+  const keep = (test: (i: number) => boolean) => s.values.map((v, i) => (v !== null && test(i) ? v : null))
+  const near = (i: number, test: (i: number) => boolean) => test(i) || (i > 0 && test(i - 1)) || (i < s.values.length - 1 && test(i + 1))
+  const usedGap = (i: number) => s.used[i] && s.gap[i]
+  return [
+    { bold: false, dashed: false, values: keep((i) => !s.gap[i] && near(i, (j) => s.values[j] !== null && !s.used[j])) },
+    { bold: false, dashed: true, values: keep((i) => near(i, (j) => s.gap[j] && !s.used[j])) },
+    { bold: true, dashed: false, values: keep((i) => s.used[i] && !s.gap[i]) },
+    { bold: true, dashed: true, values: keep((i) => s.used[i] && near(i, usedGap)) },
+  ].filter((x) => x.values.some((v) => v !== null))
 }
+
+/** Un point seul entre deux trous : aucune ligne ne le montrerait, il lui faut un symbole. */
+export const isLonePoint = (values: (number | null)[], i: number): boolean =>
+  values[i] !== null && (values[i - 1] ?? null) === null && (values[i + 1] ?? null) === null
 
 // ----------------------------------------------------------------------------- invalidations
 /** Première clé des requêtes que change une écriture de sources ou de relevés : valeurs de référence, graphe, séries, coûts, couverture, qualité. */

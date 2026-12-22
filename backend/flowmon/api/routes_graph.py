@@ -182,7 +182,8 @@ def _storage_levels(conn, site, level_ts) -> dict[str, list[dict]]:
         mode = storage.level_mode(conn, ent, res)
         capacity = levels[(ent, res)]["capacity"] if (ent, res) in levels else storage.capacity_of(conn, ent, res)
         item = {"resource": res, "level": None, "capacity": capacity, "measured": False, "estimated": False, "source": "computed", "since": None, "base": None}
-        if mode == "sensor" and readings.get((ent, res)) is not None:
+        read = mode == "sensor" and hour is not None and storage.level_track(conn, ent, res, hour, hour + HOUR).get(hour, {}).get("kind") == storage.READ
+        if read and readings.get((ent, res)) is not None:
             item.update(level=readings[(ent, res)], measured=True, source="sensor")
         elif mode == "sensor":
             # capteur muet ou jamais reçu : dernier niveau connu (capteur ou jauge) + livraisons - sorties, ≈ ; sans point de départ, pas de niveau
@@ -382,7 +383,10 @@ def storage_level(code: str, period: Period = Depends(period_params), granularit
     if mode in ("sensor", "deduced"):
         # série horaire (niveau en fin d'heure) + une heure avant la période pour la variation de la première heure ;
         # `flag` : l'heure est estimée (capteur muet ou stock sans capteur), donc en pointillés
-        got = {h: v for h, v in storage.effective_levels(conn, code, resource, floor_hour(period.start) - HOUR, period.end).items() if v["level"] is not None}
+        # Affichage : un silence en cours prolonge la dernière lecture (estimée) jusqu'à la dernière heure terminée.
+        until = floor_hour(dt.datetime.now(dt.timezone.utc))
+        got = {h: v for h, v in storage.effective_levels(conn, code, resource, floor_hour(period.start) - HOUR, period.end, hold_until=until).items()
+               if v["level"] is not None}
         hourly = {h: v["level"] for h, v in got.items()}
         stamps = sorted(h for h in hourly if h >= period.start)
         levels = [hourly[h] for h in stamps]
@@ -390,14 +394,15 @@ def storage_level(code: str, period: Period = Depends(period_params), granularit
         flags = [bool(got[h]["estimated"]) for h in stamps]
         rows = conn.execute(
             f"""SELECT {bucket} AS b, min(level) AS level_min, max(level) AS level_max, (array_agg(level ORDER BY ts DESC))[1] AS level_end,
-                       (array_agg(flag ORDER BY ts DESC))[1] AS flag_end, sum(change) AS net_change
-                FROM unnest(%(ts)s::timestamptz[], %(lv)s::float8[], %(ch)s::float8[], %(fl)s::boolean[]) AS t(ts, level, change, flag) GROUP BY 1 ORDER BY 1""",
-            {"tz": period.tz.key, "ts": stamps, "lv": levels, "ch": changes, "fl": flags}).fetchall()
+                       (array_agg(flag ORDER BY ts DESC))[1] AS flag_end, (array_agg(since ORDER BY ts DESC))[1] AS since_end, sum(change) AS net_change
+                FROM unnest(%(ts)s::timestamptz[], %(lv)s::float8[], %(ch)s::float8[], %(fl)s::boolean[], %(si)s::timestamptz[]) AS t(ts, level, change, flag, since) GROUP BY 1 ORDER BY 1""",
+            {"tz": period.tz.key, "ts": stamps, "lv": levels, "ch": changes, "fl": flags, "si": [got[h]["since"] for h in stamps]}).fetchall()
         out = [{"t": bucket_label(r["b"], granularity, period.tz), "resource": resource, "level": r["level_end"], "level_min": r["level_min"],
-                "level_max": r["level_max"], "net_change": r["net_change"], "capacity": capacity, "estimated": bool(r["flag_end"])} for r in rows]
+                "level_max": r["level_max"], "net_change": r["net_change"], "capacity": capacity, "estimated": bool(r["flag_end"]),
+                "since": local_iso(r["since_end"], period.tz)} for r in rows]
         estimated = any(flags)
         note = ("niveau relevé par le capteur de niveau" if mode == "sensor" and not estimated
-                else "niveau relevé par le capteur de niveau, estimé (dernier niveau connu + livraisons - sorties mesurées) quand le capteur n'a rien relevé" if mode == "sensor"
+                else "niveau relevé par le capteur de niveau, estimé quand le capteur n'a rien envoyé (`since` : dernière lecture)" if mode == "sensor"
                 else "niveau déduit (dernier relevé de jauge + livraisons - sorties mesurées), estimé")
     else:
         rows = conn.execute(
@@ -407,9 +412,9 @@ def storage_level(code: str, period: Period = Depends(period_params), granularit
             params).fetchall()
         out = [{"t": bucket_label(r["b"], granularity, period.tz), "resource": r["resource"], "level": r["level_end"],
                 "level_min": r["level_min"], "level_max": r["level_max"], "net_change": r["net_change"], "capacity": r["capacity"],
-                "estimated": False} for r in rows]
+                "estimated": False, "since": None} for r in rows]
         estimated = False
         note = "niveau calculé (entrées - sorties), non mesuré"
-    cols = ["t", "resource", "level", "level_min", "level_max", "net_change", "capacity", "estimated"]
+    cols = ["t", "resource", "level", "level_min", "level_max", "net_change", "capacity", "estimated", "since"]
     return table_response(out, cols, fmt, {**period.meta(), "granularity": granularity, "entity": code, "resource": resource, "mode": mode,
                                            "estimated": estimated, "note": note}, f"{code}_niveau")

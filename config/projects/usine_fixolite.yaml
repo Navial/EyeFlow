@@ -102,7 +102,7 @@ entities:
   # Capteurs de NIVEAU, `max_gap_minutes` : durée pendant laquelle on tient la dernière lecture pour encore vraie. HYPOTHÈSE : ces sondes ne parlent guère que
   # lorsque le niveau change (à vérifier avec `check` du collecteur). Avec 30 minutes, chaque heure stable était un trou. Citerne et C3, qui bougent chaque
   # jour de travail : 3 jours (un week-end). C1, C2 et C5, qui peuvent rester stables longtemps : 7 jours. Prix à payer : une sonde en panne garde son dernier
-  # niveau pendant ce temps (elle est affichée « silencieuse » après 3 h).
+  # niveau pendant ce temps (l'écran Capteurs affiche l'âge de sa dernière lecture après 3 h, puis « Muet » au-delà de cette durée).
   # --- Sources (producteurs / fournisseurs) ---
   - { code: reseau_elec,     name: { en: "Electrical grid", fr: "Réseau électrique", it: "Rete elettrica" }, zone: exterieur_in, display: { icon: plug-zap },
       description: "Soutirage ET injection du surplus solaire" }
@@ -110,7 +110,7 @@ entities:
   - { code: eau_pluie,       name: { en: "Rainwater", fr: "Eau de pluie", it: "Acqua piovana" },      zone: exterieur_in, display: { icon: cloud-rain } }
   # Citerne : un capteur de niveau (relevés). Un plein est
   # détecté quand le niveau monte ; son prix est alors demandé (écran Administration et fenêtre orange de la vue Usine).
-  # Un plein est une hausse de niveau d'au moins 3 % de la capacité en une heure (valeur fixe).
+  # Un plein est une hausse de niveau d'au moins 3 % de la capacité en une heure, qui tient 3 heures (valeurs fixes).
   - { code: citerne_mazout,  name: { en: "Heating oil tank", fr: "Citerne mazout", it: "Cisterna olio combustibile" },    zone: energie, display: { icon: barrel },
       description: "Capacité 25 000 L, À CONFIRMER (d'après le nom de l'appareil « Réservoir Mazout 25k » ; voir l'entrée « stockage » ci-dessous). Capteur de niveau installé (Home Assistant)",
       # Capteur de niveau DÉCLARÉ comme un vrai matériel (rattaché à l'équipement ; ses relevés sont `storage_reading`) : ici alimenté par Home Assistant.
@@ -218,7 +218,7 @@ entities:
 #                           consommé / traverse sans être consommé (tableau, circuit d'eau) / alimente un stock
 #   max:                  consommation maximale par heure (consumption) ou capacité du stock (storage), dans l'unité de la ressource
 #                           (une seule capacité par stock, même si plusieurs entrées sont en `storage`). Pour une consommation, dépasser ce maximum lève une alerte « maximum dépassé ».
-#   low_pct:              (entrée `storage` seulement) seuil de stock bas, en % de la capacité : en dessous, alerte « stock bas » (absent = défaut de la règle, 15 %)
+#   low_pct:              (entrée `storage` seulement) seuil de stock bas, en % de la capacité : en dessous, alerte « stock bas » (absent = 15 % pour un stock livré, pas d'alerte pour une cuve remplie par l'usine)
 #   mode: measured (défaut) | estimated | computed (déduit d'un bilan)
 #   code: optionnel ; par défaut  <from>><to>:<resource>
 #         (à renseigner quand un tarif ou un capteur doit le référencer)
@@ -473,6 +473,7 @@ flows:
     resource: eau_osmosee
     usage: storage
     max: 15000                       # L : capacité de C3
+    low_pct: 20                      # alerte « stock bas » sous 3 000 L : sans eau osmosée, la chaudière s'arrête (seuil à ajuster à l'usage)
     sources:
       - { code: est_production_osmoseur, kind: estimate, method: stock_balance,
           name: { en: "Rise of the C3 level + water sent to the boiler (6 h average)", fr: "Hausse du niveau de C3 + eau partie vers la chaudière (moyenne sur 6 h)", it: "Aumento del livello di C3 + acqua inviata alla caldaia (media su 6 ore)" },

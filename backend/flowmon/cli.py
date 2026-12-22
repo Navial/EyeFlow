@@ -327,7 +327,8 @@ def cmd_alerts_evaluate(args):
 def cmd_evaluate(args):
     """`flowmon evaluate [--project CODE] [--hours N] [--no-notify]` : la passe de l'évaluation périodique (scheduler.py), à la main.
 
-    Pour chaque projet (ou le seul --project) : sources de valeur recalculées sur les N dernières heures terminées (bascule d'un capteur muet), puis
+    Pour chaque projet (ou le seul --project) : lectures des capteurs réels rejouées et sources de valeur recalculées sur les N dernières heures
+    terminées (pleins, silences, bascule d'un capteur muet), puis
     alertes (`alerts.evaluate`, idempotent). Le projet par défaut est laissé de côté si la simulation en continu tourne (elle le fait déjà).
     Pour rejouer les seules alertes sur une période choisie : `flowmon alerts evaluate --since ... --as-of ...`."""
     if args.hours < 1:
@@ -335,7 +336,7 @@ def cmd_evaluate(args):
     with _connect(args.database_url) as conn:
         try:
             results = periodic.run_pass(conn, now=periodic.utc_now(), hours=args.hours, project=args.project,
-                                        notify="none" if args.no_notify else "send")
+                                        notify="none" if args.no_notify else "send", recompute=True)
         except ValueError as exc:
             raise CliError(str(exc)) from None
     failed = 0

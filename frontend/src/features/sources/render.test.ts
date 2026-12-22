@@ -189,10 +189,12 @@ describe('SourcesSection (rendu)', () => {
     expect(html).toContain('Toutes les sources sont retirées')
   })
 
-  it('pas de graphique de comparaison avec une seule source', () => {
+  it('historique des sources : dès une source, et au-dessus de la liste', () => {
     const r = response()
-    expect(render({ ...r, sources: [r.sources[0]] })).not.toContain('Comparaison sur la période')
-    expect(render(r)).toContain('Comparaison sur la période')
+    for (const html of [render({ ...r, sources: [r.sources[0]] }), render(r)]) {
+      expect(html).toContain('Historique des sources')
+      expect(html.indexOf('Historique des sources')).toBeLessThan(html.indexOf('class="src-list"'))
+    }
   })
 
   const drift = (over: Partial<SourceEvent> = {}): SourceEvent => ({

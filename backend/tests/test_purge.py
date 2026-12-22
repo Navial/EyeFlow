@@ -129,7 +129,7 @@ def add_real(conn):
     storage.add_delivery(conn, SALT, "sel", at(2026, 9, 10, 10, 40), 200, 0.4, now=NOW)
     storage.add_gauge(conn, SALT, "sel", at(2026, 9, 13, 8), 280, now=NOW)
     base = at(2026, 10, 20)
-    for i, level in enumerate((2000, 2000, 7000, 7000, 7000)):
+    for i, level in enumerate((2000, 2000, 7000, 7000, 7000, 7000)):
         conn.execute("INSERT INTO storage_reading (entity_code, resource_code, ts, level, origin) VALUES (%s, 'polystyrene', %s, %s, 'sensor')", (SILO, base + i * HOUR, level))
     (refill,) = storage.detect_refills(conn, SILO, "polystyrene")
     storage.price_refill(conn, refill, 1.7)
@@ -177,7 +177,7 @@ def test_yes_deletes_only_the_simulated_lines_and_keeps_everything_a_person_or_a
         "storage_gauge": count(conn, "storage_gauge", "origin <> 'simulated'"), "storage_refill": count(conn, "storage_refill", "origin <> 'simulated'"),
         "flow_source_reading": count(conn, "flow_source_reading", "origin <> 'simulated'"), "price_hourly": count(conn, "price_hourly", "origin <> 'simulated'"),
     }
-    assert keep == {"storage_reading": 5, "storage_delivery": 1, "storage_gauge": 1, "storage_refill": 1, "flow_source_reading": 1, "price_hourly": 2}
+    assert keep == {"storage_reading": 6, "storage_delivery": 1, "storage_gauge": 1, "storage_refill": 1, "flow_source_reading": 1, "price_hourly": 2}
     report = purge.purge(conn, apply=True, project="demo", project_name="Démo")
     assert report["apply"] is True and sum(report["deleted"].values()) > 0 and report["aggregate"]
     assert simulated_left(conn) == {t: 0 for t in DATA_TABLES}

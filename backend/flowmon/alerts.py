@@ -586,13 +586,14 @@ def first_measurements(conn, flow_ids: list[int]) -> dict[int, dt.datetime]:
         conn, "SELECT flow_id, min(ts) AS first FROM measurement WHERE flow_id = ANY(%s) GROUP BY flow_id", (flow_ids,))}
 
 
-def delivered_stocks(conn) -> list[dict]:
-    """Stocks LIVRÉS (alimentés depuis l'extérieur) : [{entity, resource, unit, capacity, low_pct}] ; `low_pct` = seuil du fichier d'usine (None = défaut de la règle)."""
+def watched_stocks(conn) -> list[dict]:
+    """Stocks surveillés par « stock bas » : ceux qui sont LIVRÉS (alimentés depuis l'extérieur), et ceux dont un flux d'entrée déclare un seuil `low_pct` (cuve remplie
+    par l'usine, ex. l'eau osmosée de la chaudière). [{entity, resource, unit, capacity, low_pct}] ; `low_pct` None = défaut de la règle."""
     rows = _q(conn, """SELECT f.to_entity AS entity, f.resource_code AS resource, r.unit, max(f.max_quantity) AS capacity, max(f.low_level_pct) AS low_pct
                        FROM flow f JOIN resource r ON r.code = f.resource_code JOIN entity e ON e.code = f.to_entity
                        WHERE f.usage = 'storage' AND f.active AND e.active GROUP BY 1, 2, 3 ORDER BY 1, 2""")
     return [{**r, "low_pct": None if r["low_pct"] is None else float(r["low_pct"])} for r in rows
-            if storage.refill_flow_id(conn, r["entity"], r["resource"]) is not None]
+            if r["low_pct"] is not None or storage.refill_flow_id(conn, r["entity"], r["resource"]) is not None]
 
 
 def stock_levels(conn, entity: str, resource: str, start: dt.datetime, end: dt.datetime) -> dict[dt.datetime, float | None]:
@@ -710,8 +711,12 @@ def _subjects_no_data(conn, flows, hours, start, end, params) -> list[Subject]:
                                                             AND EXISTS (SELECT 1 FROM flow_source o WHERE o.flow_id = w.flow_id AND o.status = 'active'
                                                                         AND o.priority > w.priority)
                                                           GROUP BY w.flow_id""")}
-    return [Subject(f"no_data:{f.code}", no_data_steps(series[f.flow_id], hours, first.get(f.flow_id),
-                                                       end - grace[f.flow_id] * HOUR if f.flow_id in grace else None),
+    # Flux déduit d'une sonde de niveau silencieuse mais pas en panne : il attend la prochaine lecture, qui comblera ces heures.
+    from . import sources
+    pending = {fid: end - hours_ * HOUR for fid, hours_ in grace.items()}
+    for fid, since in sources.waiting_flows(conn).items():
+        pending[fid] = min(since, pending.get(fid, since))
+    return [Subject(f"no_data:{f.code}", no_data_steps(series[f.flow_id], hours, first.get(f.flow_id), pending.get(f.flow_id)),
                     f.flow_id, f.entity, f.resource, f.unit)
             for f in measured]
 
@@ -749,7 +754,7 @@ def _subjects_max(conn, flows, hours, start, end, params) -> list[Subject]:
 
 def _subjects_stock(conn, hours, start, end, params) -> list[Subject]:
     out = []
-    for s in delivered_stocks(conn):
+    for s in watched_stocks(conn):
         pct = s["low_pct"] if s["low_pct"] is not None else params["low_pct"]
         levels = stock_levels(conn, s["entity"], s["resource"], start, end)
         out.append(Subject(f"stock_low:{s['entity']}:{s['resource']}", stock_low_steps(levels, hours, s["capacity"], pct), None, s["entity"], s["resource"],

@@ -33,7 +33,7 @@ Une alerte résolue n'est jamais effacée : si le problème revient, une **nouve
 | **Consommation hors ouverture** | l'usine est fermée et un flux consomme bien plus que son niveau habituel hors ouverture | part du niveau d'ouverture (35 %), heures consécutives (2 h) |
 | **Consommation anormalement haute** | un flux consomme bien plus qu'aux mêmes jour et heure des 8 dernières semaines | sensibilité (4 écarts), heures consécutives (2 h) |
 | **Maximum dépassé** | un flux de consommation dépasse le **maximum** saisi dans sa fiche | le maximum se règle dans la fiche du flux |
-| **Stock bas** | le niveau d'un stock (mesuré ou déduit) passe sous son seuil | **Seuil de stock bas** (15 % par défaut), réglable par stock dans la fiche du flux |
+| **Stock bas** | le niveau d'un stock livré (mesuré ou déduit) passe sous son seuil ; une cuve remplie par l'usine est surveillée dès qu'on lui donne un seuil | **Seuil de stock bas** (15 % par défaut pour un stock livré), réglable par stock dans la fiche du flux qui le remplit |
 | **Bascule de source** | la source principale ne répond plus et une autre prend le relais | délais de la source (voir [Origine de la valeur](wiki:sources)) |
 | **Dérive de source** | deux sources du même flux ne s'accordent plus | écart toléré de la source |
 

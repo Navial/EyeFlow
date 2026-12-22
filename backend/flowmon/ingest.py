@@ -30,8 +30,10 @@ CAPTEUR DE NIVEAU D'UN STOCK (NOTES_O.md §17.1) : ligne `sensor` rattachée à 
   ligne `manual` ; une heure devenue sans lecture perd sa ligne `sensor` (jamais celle d'une autre origine).
 * Une sonde qui ne parle qu'au changement se tait tant que le niveau est stable : `settle_levels` (planificateur, chaque heure) écrit les heures terminées
   depuis sa dernière lecture, dans la limite de `max_gap_minutes`.
-* Après écriture : `storage.detect_refills` (depuis la première heure modifiée) puis `storage.rebuild_fill_tariffs`, comme la simulation des citernes. Limite
-  héritée de `storage.py` : un plein déjà détecté n'est jamais modifié ni supprimé si une correction ultérieure fait disparaître la hausse.
+* Après écriture : `storage.sync_refills` (un plein se confirme quelques heures après la hausse ; un saut de la sonde n'en est pas un) puis
+  `storage.rebuild_fill_tariffs`. Une heure sans lecture est « maintenue » : `storage.level_track` la distingue d'une heure lue.
+SILENCE D'UN COMPTEUR D'INDEX (`silence_values`) : entre deux lectures séparées de plus d'une heure, l'avance de l'index est répartie à parts égales sur les heures
+  du silence, en valeur estimée (qualité 1) : le total est exact. Un silence en cours ne donne rien.
 """
 from __future__ import annotations
 
@@ -266,6 +268,37 @@ def hour_value(times: list, values: list, hour: dt.datetime, s: Settings) -> flo
     return value + 0.0                                                                   # -0.0 -> 0.0
 
 
+def silence_values(times: list, values: list, s: Settings, low: int, high: int) -> dict[int, float]:
+    """Compteur d'index resté silencieux : consommation MOYENNE des heures de rang [low, high[ situées entre deux lectures : {rang: quantité par heure}.
+
+    L'index avance de la dernière lecture d'avant le silence à la première d'après : ce total est exact, seule sa répartition est inconnue ; il est donc réparti
+    à parts égales sur les heures entières du silence (valeur ESTIMÉE, qualité 1). Une heure qui a sa propre lecture juste après une autre n'est pas concernée.
+    Baisse sans `rollover` (remise à zéro) : rien. Silence en cours : rien, on ne sait pas encore."""
+    if s.nature != "index":
+        return {}
+    bounds: dict[int, int] = {}                                                          # borne d'heure (rang) -> dernière lecture dans l'heure qui y finit
+    for i, t in enumerate(times):
+        bounds[-((-int(t.timestamp())) // 3600)] = i
+    ordered = sorted(bounds)
+    out: dict[int, float] = {}
+    for a, b in zip(ordered, ordered[1:]):
+        if b - a <= 1 or b <= low or a >= high:
+            continue
+        total = 0.0
+        for k in range(bounds[a] + 1, bounds[b] + 1):
+            step = values[k] - values[k - 1]
+            if step < 0:
+                if s.rollover is None:
+                    total = None
+                    break
+                step += s.rollover
+            total += step
+        if total is not None and math.isfinite(total * s.factor):
+            for rank in range(max(a, low), min(b, high)):
+                out[rank] = total * s.factor / (b - a)
+    return out
+
+
 def influenced_ranks(t: dt.datetime, s: Settings) -> tuple[int, int]:
     """Heures (rangs, [début, fin[) dont la valeur peut dépendre d'une lecture à l'instant `t` : celles dont une borne, moins `max_gap`, atteint `t`."""
     first = -((-int((t - HOUR).timestamp())) // 3600)                                    # plafond de (t - 1 h) en heures : h >= t - 1 h
@@ -283,11 +316,13 @@ def merge_ranges(ranges) -> list[tuple[int, int]]:
     return [(a, b) for a, b in out]
 
 
-def sensor_state(count: int, last_ts: dt.datetime | None, now: dt.datetime, stale_after_hours: int | None) -> str:
-    """`never` : aucune lecture reçue ; `silent` : la dernière lecture date de plus de `stale_after_hours` heures (celles de sa source) ; sinon `ok`."""
+def sensor_state(count: int, last_ts: dt.datetime | None, now: dt.datetime, stale_after_hours: int | None, max_gap_minutes: int | None = None) -> str:
+    """`never` : aucune lecture reçue ; `silent` : la dernière lecture date de plus de `stale_after_hours` heures (celles de sa source, 3 h pour un niveau) ET
+    de plus de `max_gap_minutes`, la durée pendant laquelle on tient sa dernière lecture pour vraie ; sinon `ok`. Une sonde qui ne parle qu'au changement est
+    donc `ok` tant que cette durée n'est pas dépassée."""
     if not count or last_ts is None:
         return "never"
-    limit = dt.timedelta(hours=stale_after_hours if stale_after_hours else 3)
+    limit = max(dt.timedelta(hours=stale_after_hours if stale_after_hours else 3), dt.timedelta(minutes=max_gap_minutes or 0))
     return "silent" if now - last_ts > limit else "ok"
 
 
@@ -457,6 +492,10 @@ def ingest_batch(conn, readings: list, now: dt.datetime) -> dict:
     for sensor_id, times in changed.items():
         info = by_id[sensor_id]
         found = [influenced_ranks(t, info.settings) for t in times]
+        around = _q(conn, """SELECT (SELECT max(ts) FROM sensor_reading WHERE sensor_id = %s AND ts < %s) AS before,
+                                    (SELECT min(ts) FROM sensor_reading WHERE sensor_id = %s AND ts > %s) AS after""",
+                    (sensor_id, min(times), sensor_id, max(times)))[0]
+        found.append((_rank(around["before"] or min(times)), _rank(around["after"] or max(times)) + 1))     # les silences voisins changent aussi de pente
         last = previous_last.get(sensor_id)
         if last is not None:                                          # rattrapage : les heures terminées depuis la lecture précédente
             found.append((_rank(last), _rank(now)))
@@ -467,20 +506,25 @@ def ingest_batch(conn, readings: list, now: dt.datetime) -> dict:
 
 # ============================================================================ écriture des valeurs horaires
 def _compute_hours(conn, info: SensorInfo, ranges, now: dt.datetime) -> tuple[dict, tuple[dt.datetime, dt.datetime] | None]:
-    """Valeurs recalculées des heures `ranges` (rangs [début, fin[, bornées aux heures TERMINÉES) : ({heure: valeur ou None}, [début, fin[ ou None)."""
+    """Valeurs recalculées des heures `ranges` (rangs [début, fin[, bornées aux heures TERMINÉES) : ({heure: (valeur, qualité) ou None}, [début, fin[ ou None).
+    Qualité 0 = mesurée ; 1 = moyenne d'un silence entre deux lectures (`silence_values`)."""
     limit = _rank(now)                                                # heures terminées : rang < rang de l'heure courante
     merged = merge_ranges((a, min(b, limit)) for a, b in ranges)
     if not merged:
         return {}, None
     s = info.settings
     low, high = _hour_of(merged[0][0]), _hour_of(merged[-1][1])       # [low, high[ : heures à recalculer
-    rows = _q(conn, "SELECT ts, value FROM sensor_reading WHERE sensor_id = %s AND ts >= %s AND ts <= %s ORDER BY ts",
-              (info.sensor_id, low - s.gap, high))
+    rows = _q(conn, """SELECT ts, value FROM sensor_reading WHERE sensor_id = %(s)s
+                         AND ts >= COALESCE((SELECT max(ts) FROM sensor_reading WHERE sensor_id = %(s)s AND ts < %(a)s), %(a)s)
+                         AND ts <= COALESCE((SELECT min(ts) FROM sensor_reading WHERE sensor_id = %(s)s AND ts > %(b)s), %(b)s) ORDER BY ts""",
+              {"s": info.sensor_id, "a": low - s.gap, "b": high})
     times, values = [_utc(r["ts"]) for r in rows], [r["value"] for r in rows]
     computed = {}
+    silent = silence_values(times, values, s, merged[0][0], merged[-1][1])
     for a, b in merged:
         for rank in range(a, b):
-            computed[_hour_of(rank)] = hour_value(times, values, _hour_of(rank), s)
+            value = hour_value(times, values, _hour_of(rank), s) if rank not in silent else None
+            computed[_hour_of(rank)] = (silent[rank], 1) if rank in silent else None if value is None else (value, 0)
     return computed, (low, high)
 
 
@@ -516,22 +560,22 @@ def _settle_sensor(conn, info: SensorInfo, ranges, now: dt.datetime) -> tuple[li
         return [], None
     low, high = span
     if info.kind == LEVEL:
-        return _settle_level(conn, info, computed), span
+        return _settle_level(conn, info, {h: None if v is None else v[0] for h, v in computed.items()}), span
     changed: set[dt.datetime] = set()
     for source_id in info.source_ids:
-        existing = {_utc(r["ts"]): r["quantity"] for r in _q(
-            conn, "SELECT ts, quantity FROM flow_source_value WHERE source_id = %s AND ts >= %s AND ts < %s AND origin = %s AND quality = 0",
+        existing = {_utc(r["ts"]): (r["quantity"], r["quality"]) for r in _q(
+            conn, "SELECT ts, quantity, quality FROM flow_source_value WHERE source_id = %s AND ts >= %s AND ts < %s AND origin = %s",
             (source_id, low, high, ORIGIN))}
         upsert = sorted(h for h, v in computed.items() if v is not None and existing.get(h) != v)
         delete = sorted(h for h, v in computed.items() if v is None and h in existing)
         if delete:
-            _x(conn, "DELETE FROM flow_source_value WHERE source_id = %s AND origin = %s AND quality = 0 AND ts = ANY(%s::timestamptz[])",
+            _x(conn, "DELETE FROM flow_source_value WHERE source_id = %s AND origin = %s AND ts = ANY(%s::timestamptz[])",
                (source_id, ORIGIN, delete))
         if upsert:
             _x(conn, """INSERT INTO flow_source_value AS v (source_id, ts, quantity, quality, origin)
-                        SELECT %s::int, k.ts, k.quantity, 0, %s::text FROM unnest(%s::timestamptz[], %s::float8[]) AS k(ts, quantity)
-                        ON CONFLICT (source_id, ts) DO UPDATE SET quantity = EXCLUDED.quantity, quality = 0, origin = EXCLUDED.origin""",
-               (source_id, ORIGIN, upsert, [computed[h] for h in upsert]))
+                        SELECT %s::int, k.ts, k.quantity, k.quality, %s::text FROM unnest(%s::timestamptz[], %s::float8[], %s::smallint[]) AS k(ts, quantity, quality)
+                        ON CONFLICT (source_id, ts) DO UPDATE SET quantity = EXCLUDED.quantity, quality = EXCLUDED.quality, origin = EXCLUDED.origin""",
+               (source_id, ORIGIN, upsert, [computed[h][0] for h in upsert], [computed[h][1] for h in upsert]))
         changed.update(upsert)
         changed.update(delete)
     return sorted(changed), (low, high)
@@ -551,17 +595,20 @@ def aggregate(conn, infos: dict, ranges_by_sensor: dict, now: dt.datetime) -> di
         info = infos[sensor_id]
         hours, span = _settle_sensor(conn, info, ranges, now)
         total += len(hours)
-        if hours and info.kind == LEVEL:
-            key = (info.entity_code, info.resource_code)
-            stocks[key] = min(hours[0], stocks.get(key, hours[0]))
-            levels.append((hours[0], hours[-1] + HOUR))
+        if info.kind == LEVEL:
+            if span is not None:                   # même si aucun niveau ne change : une lecture identique met fin à un silence
+                key = (info.entity_code, info.resource_code)
+                stocks[key] = min(span[0], stocks.get(key, span[0]))
+                levels.append(span)
         elif hours and info.flow_code:
             touched[info.flow_code].append(span)
     refills: list[int] = []
     for (entity, resource), since in sorted(stocks.items()):
-        created = storage.detect_refills(conn, entity, resource, since=since)
+        found = storage.sync_refills(conn, entity, resource, since=since)
         storage.rebuild_fill_tariffs(conn, entity, resource)
-        refills.extend(created)
+        refills.extend(found["created"])
+        if found["first"] is not None:             # plein confirmé (ou retiré) après coup : la consommation est recalculée depuis la hausse
+            levels.append((found["first"], since + HOUR))
     if stocks:                                     # un niveau a changé : les flux estimés par le bilan de ce stock sont recalculés
         for code in sources.balance_flow_codes(conn, stocks):
             touched[code].extend(levels)
@@ -590,6 +637,15 @@ def settle_levels(conn, now: dt.datetime) -> dict:
     ranges = {r["sensor_id"]: [(_rank(r["last"]), min(_rank(now), _rank(r["last"] + infos[r["sensor_id"]].settings.gap) + 1))]
               for r in rows if r["sensor_id"] in infos}
     return aggregate(conn, infos, ranges, now)
+
+
+def recompute_window(conn, start: dt.datetime, now: dt.datetime) -> dict:
+    """Rejoue depuis `start` les lectures de tous les capteurs réels : valeurs horaires, niveaux, pleins, bilans (`flowmon evaluate`). Dans une transaction."""
+    ids = [r["sensor_id"] for r in _q(conn, "SELECT DISTINCT sensor_id FROM sensor_reading WHERE ts >= %s", (start,))]
+    if not ids:
+        return {"hours": 0, "flows": [], "refills": []}
+    infos = {k: v for k, v in load_sensors(conn, ids=ids).items() if v.reason is None}
+    return aggregate(conn, infos, {k: [(_rank(start), _rank(now))] for k in infos}, now)
 
 
 def recompute_sensors(conn, sensor_ids, now: dt.datetime) -> dict:

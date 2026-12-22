@@ -8,6 +8,23 @@ Le détail des analyses reste dans `NOTES_*.md` ; le Kanban n'est qu'une vue et 
 
 ## 22/12/2026
 
+**Capteurs à installer à l'usine Fixolite, par priorité (réponses de Sébastien, 22/12/2026) : EN ATTENTE, à reprendre.**
+1. Compteur électrique sur l'arrivée générale (achat et injection) : accord. Manque : photo du compteur du réseau et du disjoncteur général ; demander au gestionnaire de réseau si son compteur peut transmettre les deux.
+2. Débitmètre de mazout au brûleur : « c'est fait », À VÉRIFIER (confusion possible avec le compteur d'eau d'alimentation de la chaudière). Pas de retour de mazout vers la citerne : un seul débitmètre suffit. En attendant, estimation de 0,08 L par litre d'eau.
+3. Compteur électrique sur le compresseur : accord. Manque : photo de la plaque et du départ dans le tableau.
+4. Compteur d'eau adoucie : existe, à relier. Manque : a-t-il une sortie impulsion ? Permettra de contrôler les 10 L pour 1 L de l'osmoseur.
+Rien à coder : ils s'ajoutent dans Administration > Capteurs.
+
+**Silence d'un capteur et faux pleins (citerne à mazout : 3 594 L « consommés » pour ~500 L de baisse).** Cause : trois sauts de la sonde pris pour des livraisons (750, 1 000, 1 250 L), puis comptés comme brûlés par le bilan de stock.
+- *Plein :* confirmé seulement si la hausse tient 3 heures (`CONFIRM_HOURS`) ; un saut isolé est ignoré ; un plein en attente qui se révèle être un saut est retiré (jamais un plein chiffré) ; « Pas une livraison » recalcule les flux déduits du niveau.
+- *État d'un capteur :* une seule durée de silence, `max_gap_minutes` (3 h au minimum). Un capteur OK silencieux affiche l'âge de sa dernière lecture.
+- *Niveau :* pointillé plat pendant le silence, puis droite pointillée vers la nouvelle lecture. Un niveau recopié n'est pas une mesure : la consommation déduite reste « sans valeur » (jamais 0 L) jusqu'à la lecture suivante, puis est répartie sur la durée du silence.
+- *Compteur (index) :* un silence entre deux lectures = moyenne réelle, marquée ≈ ; un silence en cours = trou.
+- *Graphique des sources (fiche du flux, étape Valeur) :* une couleur par source, trait épais = source utilisée, pointillé = pas de lecture, dès une source, par heure ou par jour. Pas de courbe « référence » en double.
+- *Historique :* `flowmon evaluate --hours N` rejoue les lectures réelles de la fenêtre.
+*Limites acceptées :* un plein apparaît 3 h après le camion ; un saut de sonde de plus de 3 h compte encore comme un plein (à écarter à la main) ; une estimation mal réglée est de la responsabilité de l'utilisateur.
+*Reporté :* transmettre l'état « indisponible » de Home Assistant (vérifier d'abord que les sondes Tuya le signalent) ; le collecteur n'est pas modifié.
+
 **Usine Fixolite : chaque valeur vient d'un capteur réel, ou n'existe pas.** Révision complète des sources de `config/projects/usine_fixolite.yaml` (tableau « D'où vient chaque valeur » en tête du fichier). Retirées, car reprises du pilote et sans base réelle : électricité de la chaudière (4,5 kW, 115 kWh/jour), mazout fixe (32 L/h), eau de ville fixe (0,33 m³/h), fuites d'air (55 m³/h), air, chaleur et déchets du prémousseur, maximum de 60 L/h du brûleur. Ajoutées : production de l'osmoseur, remplissage et puisage de C5, eau douce et rejet de l'osmoseur, mazout d'après l'eau vaporisée.
 *Raison :* Victor : « la chaudière consomme du mazout et de l'électricité, mais basé sur quoi ? ».
 *Donné par Victor :* l'osmoseur prend 10 L d'eau adoucie pour 1 L d'eau osmosée (9 L à l'égout) ; très bas face aux 50 à 75 % courants en industrie, à contrôler avec le compteur d'eau adoucie.
@@ -20,6 +37,9 @@ Le détail des analyses reste dans `NOTES_*.md` ; le Kanban n'est qu'une vue et 
 
 **Trous dans les niveaux : `max_gap_minutes` de 30 min à 3 jours (citerne, C3) et 7 jours (C1, C2, C5).** Hypothèse : ces sondes ne parlent guère que lorsque le niveau change. Prix à payer : une sonde en panne garde son dernier niveau pendant ce temps. La passe horaire écrit aussi le niveau d'une sonde silencieuse (`ingest.settle_levels`). Remplace la consigne du 18/12 (« relever à 90 min seulement si… »).
 *À vérifier :* cadence réelle des sondes Tuya (`check` du collecteur).
+
+**Alerte « stock bas » aussi pour une cuve remplie par l'usine, si elle a un seuil (`low_pct`).** Avant : stocks livrés seulement. C3 (eau osmosée) : seuil de 20 %, soit 3 000 L, à ajuster.
+*Raison :* sans eau osmosée, la chaudière s'arrête.
 
 **Recharger un fichier d'usine recalcule l'historique des flux dont les sources ont changé.** Un flux en service sans plus aucune source perd les valeurs que ses estimations retirées avaient calculées (les séries des sources restent en base ; les valeurs mesurées ne bougent pas).
 

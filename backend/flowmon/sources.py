@@ -711,16 +711,17 @@ def _balance_values(conn, ctx: _Context, src: _Source, hours: list[_Hour], ws, w
     étalé à parts égales : moyenne GLISSANTE, donc disponible dès la fin de l'heure et de total exact dans la durée. Négatif (bruit de la sonde) = 0.
     Pas de ligne s'il manque le niveau à un bout de la fenêtre, ou UNE valeur d'un autre flux du stock. Exceptions : la livraison d'un stock livré
     (pas de plein détecté = rien de livré) et les flux de `ignore` (supposés nuls par la personne qui règle l'estimation).
-    `min_change` : une variation de niveau qui ne le dépasse pas compte pour nulle (tremblement de la sonde)."""
+    `min_change` : une variation de niveau qui ne le dépasse pas compte pour nulle (tremblement de la sonde).
+    Les niveaux viennent de `storage.balance_levels` : un silence entre deux lectures est une pente (la variation est répartie sur tout le silence), un silence
+    en cours ne donne rien (recalculé à la lecture suivante), un saut de la sonde d'un stock livré est ignoré."""
     terms = _balance_terms(src, ctx.stock_flows)
     if terms is None or not hours:
         return {}
     resource, sign, entries, exits = terms
     window, floor = int(src.params["window_hours"]), float(src.params.get("min_change") or 0.0)
     start = ws - window * HOUR
-    levels = {_utc(ts): level for ts, level in _tuples(
-        conn, "SELECT ts, level FROM storage_reading WHERE entity_code = %s AND resource_code = %s AND ts >= %s AND ts < %s",
-        (src.params["stock"], resource, start, we))}
+    from . import storage
+    levels, slopes = storage.balance_levels(conn, src.params["stock"], resource, start, we)
     if not levels:
         return {}
     known = [(f.delivery, 1 if side is entries else -1, _reference_of(conn, f.id, start, we)) for side in (entries, exits) for f in side]
@@ -742,9 +743,11 @@ def _balance_values(conn, ctx: _Context, src: _Source, hours: list[_Hour], ws, w
         span = [net.get(h.ts - k * HOUR) for k in range(window)]
         if before is None or after is None or None in span:
             continue
+        # Un long silence de la sonde donne une pente douce : c'est la variation de TOUT le silence qui se compare à `min_change`, pas celle de la fenêtre.
+        slope = math.fsum(slopes[t][0] for t in (h.ts - k * HOUR for k in range(window)) if t in slopes and abs(slopes[t][1]) > floor + 1e-9)
         change = after - before
-        if abs(change) <= floor + 1e-9:
-            change = 0.0
+        if abs(change - slope) <= floor + 1e-9:
+            change = slope
         out[h.ts] = max(0.0, sign * (change - math.fsum(span))) / window
     return out
 
@@ -1226,6 +1229,34 @@ def first_real_hour(conn) -> dt.datetime | None:
 def balance_flow_codes(conn, stocks) -> list[str]:
     """Flux dont une estimation « bilan de stock » lit le niveau d'un de ces stocks {(équipement, ressource)}."""
     return _Context(conn).balance_flows_of(set(stocks))
+
+
+def refresh_stock(conn, stock: str, resource: str, start, end, now=None) -> dict | None:
+    """Recalcule sur [start, end[ les flux qui se déduisent du niveau d'un stock (plein écarté...) ; None s'il n'y en a pas. Dans la transaction de l'appelant."""
+    codes = balance_flow_codes(conn, {(stock, resource)})
+    return refresh_all(conn, start, end, now=now, flow_codes=codes) if codes and start < end else None
+
+
+def waiting_flows(conn) -> dict[int, dt.datetime]:
+    """Flux qui ATTENDENT la prochaine lecture d'une sonde de niveau : {flow_id: première heure en attente}. Leur valeur (bilan de stock, ou estimation qui en
+    dépend) sera calculée à cette lecture : l'absence n'est pas une panne tant que la sonde reste dans sa durée de silence acceptée."""
+    from . import storage
+    ctx = _Context(conn)
+    since: dict[int, dt.datetime] = {}
+    states: dict = {}
+    for fid in ctx.order:
+        found = [since[d] for d in ctx.deps.get(fid, ()) if d in since]
+        for s in ctx.by_flow[fid]:
+            if s.method != "stock_balance" or s.status != "active" or estimate_params_errors(s.method, s.params) or fid not in ctx.stock_flows:
+                continue
+            key = (s.params["stock"], ctx.stock_flows[fid].resource)
+            if key not in states:
+                states[key] = storage.waiting_since(conn, *key)
+            if states[key] is not None:
+                found.append(states[key])
+        if found:
+            since[fid] = min(found)
+    return since
 
 
 def source_flow_codes(conn) -> list[str]:

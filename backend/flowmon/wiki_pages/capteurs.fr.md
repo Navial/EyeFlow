@@ -63,7 +63,7 @@ docker compose -f docker-compose.prod.yml exec api flowmon ingest-token create -
 Un capteur de niveau se déclare dans le fichier de l'usine, sur l'équipement qui stocke (`level_sensor:`), pas dans la fiche d'un flux. Il s'envoie avec le même jeton et le même format que les autres.
 - La valeur d'une heure est le **niveau à la fin de l'heure** : la dernière lecture reçue dans l'écart maximal avant la fin de l'heure, multipliée par le **facteur**. Pas de lecture assez proche : pas de niveau pour cette heure.
 - Seul le facteur convertit la lecture : si le capteur donne une hauteur (cm) ou un pourcentage, flowmon ne sait pas encore la transformer en volume selon la forme de la citerne.
-- Une montée du niveau est reconnue comme un **plein**, à chiffrer dans l'écran Stocks, comme avant.
+- Une montée du niveau qui **dure trois heures** est reconnue comme un **plein**, à chiffrer dans l'écran [Prix](wiki:prix).
 
 ## Étape 3 : retrouver le code du capteur
 
@@ -91,7 +91,7 @@ Content-Type: application/json
 
 - Seules les heures **terminées** sont calculées. Les heures sont comptées en heure universelle (UTC), alignées sur l'heure pleine.
 - Rien n'est calculé **avant la première donnée réelle de l'usine** : les premières lectures ne font apparaître ni estimation ni bascule sur l'heure qui les précède.
-- **Index** : il faut une lecture proche du début de l'heure **et** une proche de la fin (dans l'écart maximal). Sinon, l'heure n'a **pas de valeur**.
+- **Index** : il faut une lecture proche du début de l'heure **et** une proche de la fin (dans l'écart maximal). Sinon, l'heure n'a **pas de valeur** tant que le compteur se tait. Quand il renvoie une lecture, la différence d'index est répartie à parts égales sur les heures du silence : le total est exact, ces heures sont marquées **≈**.
 - **Débit** : il faut des lectures assez rapprochées pour couvrir toute l'heure. Sinon, pas de valeur.
 - Un index qui **baisse** sans rebouclage connu (compteur remis à zéro) : l'heure concernée n'a pas de valeur. Avec une valeur de rebouclage, la baisse est comprise comme un tour complet du compteur.
 - **Jamais 0 ni valeur devinée** : une heure sans lecture suffisante reste vide, et la source suivante (estimation, relevé manuel) prend le relais selon les priorités. Voir [Origine de la valeur d'un flux](wiki:sources).

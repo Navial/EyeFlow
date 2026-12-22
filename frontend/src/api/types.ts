@@ -159,6 +159,10 @@ export interface GraphResponse {
 }
 
 export interface SeriesPoint { t: string; v: number | null; hours: number }
+/** Point d'une source : `estimated` = heures estimées de la case (pour un compteur : moyenne d'un silence entre deux lectures). */
+export interface SourcePoint extends SeriesPoint { estimated?: number }
+/** Point de référence : `source` = la source utilisée par l'application ; null = valeur enregistrée directement ou corrigée. */
+export interface ReferencePoint extends SourcePoint { source?: string | null }
 
 export interface SeriesFlow {
   flow_code: string
@@ -681,12 +685,12 @@ export interface FlowSourcesResponse {
   events: SourceEvent[]
 }
 
-export interface SourceSeries { code: string; points: SeriesPoint[] }
+export interface SourceSeries { code: string; points: SourcePoint[] }
 export interface FlowSourcesSeriesResponse {
   flow: { code: string; unit: string }
   period: { from: string; to: string }
   granularity: 'hour' | 'day'
-  reference: SeriesPoint[]
+  reference: ReferencePoint[]
   sources: SourceSeries[]
 }
 
@@ -774,5 +778,7 @@ export interface StockLevelRow {
   net_change: number | null
   capacity: number | null
   estimated: boolean
+  /** Niveau estimé : instant de la dernière lecture (ou du relevé de jauge) d'où il part. */
+  since?: string | null
 }
 export interface StockLevelResponse { meta: { mode: string; estimated: boolean; resource: string; note: string }; rows: StockLevelRow[] }

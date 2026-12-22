@@ -78,7 +78,7 @@ SENSORS_SQL = """
     LEFT JOIN LATERAL (SELECT CASE WHEN s.flow_id IS NULL
                                    THEN (SELECT max(ts) FROM storage_reading sr WHERE sr.entity_code = s.entity_code AND sr.resource_code = s.resource_code
                                            AND sr.origin = 'sensor')
-                                   ELSE (SELECT max(ts) FROM flow_source_value v WHERE v.source_id = src.source_id AND v.origin = 'sensor' AND v.quality = 0)
+                                   ELSE (SELECT max(ts) FROM flow_source_value v WHERE v.source_id = src.source_id AND v.origin = 'sensor')
                               END AS last_hour) agg ON TRUE
     ORDER BY s.code"""
 
@@ -89,7 +89,8 @@ def sensors(request: Request, conn=Depends(get_conn), site=Depends(get_site), na
     `last_ts` / `last_origin` / `hours_since_last` : dernière valeur HORAIRE du flux (ou relevé de niveau). `ingestable` : le capteur reçoit des lectures
     (pas un capteur simulé ou retiré). Pour lui seulement : `nature`, `factor`, `rollover`, `max_gap_minutes`, `last_reading`
     (`{ts, value, received_at}`), `reading_count`, `last_hour` (dernière heure agrégée : valeur horaire du flux, ou niveau de fin d'heure `origin = sensor`)
-    et `state` : `never` (aucune lecture reçue), `ok`, `silent` (dernière lecture plus vieille que `stale_after_hours` de sa source ; 3 h pour un niveau).
+    et `state` : `never` (aucune lecture reçue), `ok`, `silent` (dernière lecture plus vieille que `stale_after_hours`
+    de sa source, 3 h pour un niveau, ET que `max_gap_minutes`, la durée de silence acceptée).
     Un capteur de niveau n'a ni `nature` ni `rollover` (null). Pour un capteur non ingérable, ces champs valent null (`reading_count` 0)."""
     return sensor_rows(request, conn, site, names)
 
@@ -113,7 +114,7 @@ def sensor_rows(request: Request, conn, site, names: Names) -> list[dict]:
         r["ingestable"] = ingestable
         r["last_reading"] = None if r["reading_ts"] is None else {"ts": local_iso(r["reading_ts"], tz), "value": r["reading_value"],
                                                                   "received_at": local_iso(r["reading_received_at"], tz)}
-        r["state"] = ingest.sensor_state(r["reading_count"], r["reading_ts"], now, r["stale_after_hours"]) if ingestable else None
+        r["state"] = ingest.sensor_state(r["reading_count"], r["reading_ts"], now, r["stale_after_hours"], r["max_gap_minutes"]) if ingestable else None
         r["last_hour"] = local_iso(r["last_hour"], tz) if ingestable else None
         if r["flow_id"] is None:                                                            # capteur de niveau : ni nature ni rebouclage ;
             r["nature"] = r["rollover"] = None                                              # facteur et écart seulement s'il reçoit des lectures

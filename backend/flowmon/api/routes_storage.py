@@ -22,7 +22,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
-from .. import audit, storage
+from .. import audit, sources, storage
 from .auth_deps import ApiError, require_permission
 from .i18n import Names, get_names
 from .util import Period, floor_hour, get_conn, get_site, local_iso, parse_time, period_params
@@ -162,6 +162,9 @@ def dismiss(refill_id: int, request: Request, user=Depends(require_permission("f
     def action():
         before = conn.execute("SELECT entity_code, resource_code, ts, quantity, unit_price, status FROM storage_refill WHERE refill_id = %s", (refill_id,)).fetchone()
         storage.dismiss_refill(conn, refill_id, user["id"] if user else None)
+        start = storage.floor_hour(before["ts"])                       # la consommation déduite du niveau ne compte plus cette livraison
+        end = min(start + (storage.DISMISSED_SPIKE_HOURS + 24) * storage.HOUR, storage.floor_hour(dt.datetime.now(dt.timezone.utc)))
+        sources.refresh_stock(conn, before["entity_code"], before["resource_code"], start, end)
         _refill_audit(conn, user, request, "config.refill_dismiss", refill_id, before)
     return _change(conn, site, names, refill_id, action)
 

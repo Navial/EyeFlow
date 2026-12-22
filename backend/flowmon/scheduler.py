@@ -152,8 +152,10 @@ def _refresh(conn, start: dt.datetime, end: dt.datetime, now: dt.datetime) -> di
     return sources.refresh_all(conn, first, end, now=now)
 
 
-def evaluate_project(conn, project: dict, *, now: dt.datetime, hours: int, margin: dt.timedelta = DEFAULT_MARGIN, notify: str = "send") -> dict:
-    """Passe sur UN projet (connexion en autocommit, `search_path` réglé ici puis rétabli). Lève en cas d'erreur (à l'appelant de la journaliser)."""
+def evaluate_project(conn, project: dict, *, now: dt.datetime, hours: int, margin: dt.timedelta = DEFAULT_MARGIN, notify: str = "send",
+                     recompute: bool = False) -> dict:
+    """Passe sur UN projet (connexion en autocommit, `search_path` réglé ici puis rétabli). Lève en cas d'erreur (à l'appelant de la journaliser).
+    `recompute` : rejoue aussi les lectures des capteurs réels sur la fenêtre (pleins, niveaux, silences), à la main après une mise à jour de l'application."""
     start, end = pass_window(now, hours, margin)
     schema = project["schema_name"]
     if schema != "public" and not _schema_exists(conn, schema):
@@ -165,6 +167,8 @@ def evaluate_project(conn, project: dict, *, now: dt.datetime, hours: int, margi
             return {**result, "status": "skipped", "reason": "no_site"}
         with conn.transaction():
             ingest.settle_levels(conn, now)
+            if recompute:
+                ingest.recompute_window(conn, start, now)
         result["refresh"] = _refresh(conn, start, end, now)
         result["alerts"] = alerts.evaluate(conn, as_of=end, since=start, notify=notify)
     return result
@@ -177,7 +181,7 @@ def simulation_running(conn, local: bool = False) -> bool:
 
 
 def run_pass(conn, *, now: dt.datetime, hours: int = DEFAULT_HOURS, margin: dt.timedelta = DEFAULT_MARGIN, project: str | None = None,
-             notify: str = "send", local_simulation: bool = False) -> list[dict]:
+             notify: str = "send", local_simulation: bool = False, recompute: bool = False) -> list[dict]:
     """Une passe : chaque projet (ou le seul `project`), l'un après l'autre. Retourne un résultat par projet :
     {"project", "status": done | skipped | error, "reason", "refresh", "alerts", "from", "to"}.
 
@@ -196,7 +200,7 @@ def run_pass(conn, *, now: dt.datetime, hours: int = DEFAULT_HOURS, margin: dt.t
             log.info("évaluation périodique : projet '%s' laissé à la simulation en continu (elle évalue déjà chaque heure écrite)", row["code"])
             continue
         try:
-            result = evaluate_project(conn, row, now=now, hours=hours, margin=margin, notify=notify)
+            result = evaluate_project(conn, row, now=now, hours=hours, margin=margin, notify=notify, recompute=recompute)
         except Exception as exc:                          # un projet en erreur n'arrête pas les autres
             if conn.closed or conn.broken:
                 raise

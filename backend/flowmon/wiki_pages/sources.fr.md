@@ -41,6 +41,16 @@ Les sources d'un flux ont une **priorité** (1 = utilisée en premier). Pour cha
 - Dans la démonstration, les capteurs sont **simulés** : leurs valeurs sont générées, d'où le badge **Simulé** dans la liste des flux. Un flux mesuré sans aucune source n'a pas de valeur.
 - Les valeurs de toutes les sources sont conservées : on peut les comparer, même quand ce n'est pas elles qui font référence.
 
+### L'historique des sources
+
+À l'étape **Valeur** de la fiche d'un flux, un graphique montre chaque source avec sa **couleur** : par heure sur 7 jours, ou par jour sur 30 jours.
+
+- **Trait épais** : la source que flowmon utilise. Lors d'une bascule, l'épaisseur passe d'une courbe à l'autre.
+- **Pointillé** : le capteur n'a rien envoyé ; c'est la moyenne entre deux lectures.
+- **Trou** : aucune valeur (jamais 0).
+
+Une moyenne et un compteur n'ont pas la même forme heure par heure ; la vue **Par jour** les compare mieux.
+
 > **Rien n'est perdu.** Quand un capteur en retard envoie enfin ses valeurs, elles remplacent celles de l'estimation qui avait pris le relais.
 
 ## Reconnaître une valeur estimée

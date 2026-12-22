@@ -10,6 +10,7 @@ import { ErrorText } from '../../components/ErrorText'
 import { useT } from '../../i18n'
 import { fmtNumber, prettyUnit } from '../../lib/format'
 import { fmtBucket } from '../../lib/time'
+import { fmtInstant } from '../admin/model'
 import type { ResolvedTheme } from '../../state/theme'
 import { CHART_INK } from '../layers/palette'
 import { useRefills } from './hooks'
@@ -70,6 +71,7 @@ export function StockLevelCard({ entity, period, timezone, theme, unit }: {
           const mark = marks.find((m) => m.index === p.dataIndex)
           return `<div class="tt"><div class="tt-head">${esc(labels[p.dataIndex])}</div>`
             + `<div class="tt-row"><span class="tt-name">${esc(t('fiche.level.level'))}</span><b>${r.estimated ? '≈ ' : ''}${fmtNumber(r.level)} ${esc(u)}${pct}</b></div>`
+            + (r.estimated && r.since ? `<div class="tt-row"><span class="tt-name">${esc(t('fiche.level.lastReading', { when: fmtInstant(r.since, timezone) }))}</span></div>` : '')
             + (mark ? `<div class="tt-row"><span class="tt-name">${esc(t('fiche.level.refill'))}</span><b>+${fmtNumber(mark.quantity)} ${esc(u)}</b></div>` : '') + '</div>'
         },
       },
@@ -117,6 +119,7 @@ export function StockLevelCard({ entity, period, timezone, theme, unit }: {
       {q.isLoading ? <p className="muted">{t('app.loading.title')}</p>
         : withLevel ? <div ref={host} role="img" aria-label={t('fiche.level.title')} style={{ height: 280 }} />
         : <p className="muted">{t('fiche.level.empty')}</p>}
+      {withLevel && rows.some((r) => r.estimated && r.since) && <p className="muted gap-help">{t('fiche.level.dashed')}</p>}
       {withLevel && known < rows.length && (
         <p className="muted gap-help">
           {[firstKnown > 0 ? t('fiche.level.noDataBefore', { when: fmtBucket(axis.times[firstKnown], granularity, timezone) }) : '', t('fiche.level.known', { n: known, total: rows.length })]

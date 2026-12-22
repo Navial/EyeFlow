@@ -228,14 +228,17 @@ def flow_sources_series(code: str, granularity: str = Query("hour", description=
         raise HTTPException(422, "`granularity` doit être hour ou day")
     flow = _flow_or_404(conn, code)
     p = {"flow": flow["flow_id"], "s": period.start, "e": period.end, "tz": period.tz.key}
-    point = lambda r: {"t": bucket_label(r["b"], granularity, period.tz), "v": r["v"], "hours": r["hours"]}
-    reference = [point(r) for r in conn.execute(
-        f"""SELECT {bucket_sql(granularity, 'ts')} AS b, sum(quantity) AS v, count(*) AS hours FROM measurement
-            WHERE flow_id = %(flow)s AND ts >= %(s)s AND ts < %(e)s GROUP BY 1 ORDER BY 1""", p).fetchall()]
+    point = lambda r: {"t": bucket_label(r["b"], granularity, period.tz), "v": r["v"], "hours": r["hours"], "estimated": r["estimated"]}
+    # `source` : la source utilisée par l'application (celle qui donne le plus d'heures de la case) ; null = valeur enregistrée directement ou corrigée.
+    reference = [{**point(r), "source": r["source"] or None} for r in conn.execute(
+        f"""SELECT {bucket_sql(granularity, 'ts')} AS b, sum(quantity) AS v, count(*) AS hours, count(*) FILTER (WHERE quality = 1) AS estimated,
+                   mode() WITHIN GROUP (ORDER BY COALESCE((SELECT s.code FROM flow_source s WHERE s.source_id = measurement.source_id), '')) AS source
+            FROM measurement WHERE flow_id = %(flow)s AND ts >= %(s)s AND ts < %(e)s GROUP BY 1 ORDER BY 1""", p).fetchall()]
     sources = conn.execute("SELECT source_id, code, status FROM flow_source WHERE flow_id = %s ORDER BY priority, source_id", (flow["flow_id"],)).fetchall()
     points: dict[int, list] = {s["source_id"]: [] for s in sources}
     for r in conn.execute(
-            f"""SELECT source_id, {bucket_sql(granularity, 'ts')} AS b, sum(quantity) AS v, count(*) AS hours FROM flow_source_value
+            f"""SELECT source_id, {bucket_sql(granularity, 'ts')} AS b, sum(quantity) AS v, count(*) AS hours,
+                       count(*) FILTER (WHERE quality = 1) AS estimated FROM flow_source_value
                 WHERE source_id = ANY(%(ids)s::int[]) AND ts >= %(s)s AND ts < %(e)s GROUP BY 1, 2 ORDER BY 2""",
             {**p, "ids": list(points)}).fetchall():
         points[r["source_id"]].append(point(r))

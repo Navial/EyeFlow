@@ -20,7 +20,7 @@ import { KIND_KEY, METHOD_KEY, SourceDialog } from './SourceDialog'
 import { SourceStarter } from './SourceStarter'
 import { SourcesChart } from './SourcesChart'
 import {
-  PERIOD_DAYS, STATE_TONE, buildComparison, canEditDays, defaultPeriod, fmtGap, fmtGapAbs, hasComparison, isDayEntry, isLastActive, movableCodes, moveCode, openDrifts, openFallbacks,
+  PERIOD_DAYS, STATE_TONE, buildComparison, canEditDays, defaultPeriod, fmtGap, fmtGapAbs, isDayEntry, isLastActive, movableCodes, moveCode, openDrifts, openFallbacks,
   referenceShare, shareParts, sortSources, sourceLabel, stateHintKey, stateLabelKey,
 } from './model'
 import './sources.css'
@@ -121,6 +121,7 @@ export function SourcesSection({ flow, embedded = false }: { flow: string; /** D
           {live.length === 0 && <p className="src-allgone">{t('sources.allRetired')}</p>}
           <Shares data={data} />
           <ServerError error={reorder.error} />
+          <ComparisonBlock flow={flow} unit={unit} timezone={timezone} sources={sources} />
 
           <ol className="src-list">
             {sources.map((s) => (
@@ -132,7 +133,6 @@ export function SourcesSection({ flow, embedded = false }: { flow: string; /** D
             ))}
           </ol>
           <p className="muted src-period">{t('sources.periodHint', { n: PERIOD_DAYS })}</p>
-          {live.length >= 2 && <ComparisonBlock flow={flow} unit={unit} timezone={timezone} sources={sources} />}
         </>
       )}
 
@@ -272,25 +272,39 @@ function SourceItem({ source: s, unit, timezone, editable, isRef, share, busy, c
   )
 }
 
-// ----------------------------------------------------------------------------- graphique de comparaison
+// ----------------------------------------------------------------------------- graphique des sources
+/** Vue « par jour » : un mois, pour comparer une moyenne et un compteur sans leurs écarts d'une heure à l'autre. */
+const CHART_DAYS = 30
+
 function ComparisonBlock({ flow, unit, timezone, sources }: { flow: string; unit: string; timezone: string; sources: readonly FlowSource[] }) {
   const t = useT()
   const { resolved } = useTheme()
-  const period = defaultPeriod(Date.now(), timezone)
-  const q = useFlowSourcesSeries(flow, period, 'hour')
+  const [granularity, setGranularity] = useState<'hour' | 'day'>('hour')
+  const days = granularity === 'hour' ? PERIOD_DAYS : CHART_DAYS
+  const q = useFlowSourcesSeries(flow, defaultPeriod(Date.now(), timezone, days), granularity)
   const comparison = useMemo(() => {
     if (!q.data) return null
     const names = new Map(sources.map((s) => [s.code, sourceLabel(s)]))
-    return buildComparison(q.data, (code) => names.get(code) ?? code, t('sources.chart.reference'))
+    const sensors = new Set(sources.filter((s) => s.kind === 'sensor').map((s) => s.code))
+    return buildComparison(q.data, (code) => names.get(code) ?? code, t('sources.chart.direct'), (code) => sensors.has(code))
   }, [q.data, sources, t])
-  const ok = comparison !== null && hasComparison(comparison)
+  const ok = comparison !== null && comparison.series.length > 0
+  const gaps = ok && comparison.series.some((s) => s.gap.some(Boolean))
   return (
     <Collapsible id="flow-sources-chart" as="h3" className="src-subfold" title={t('sources.chart.title')}>
       <div className="src-chart">
+        <div className="seg" role="group" aria-label={t('sources.chart.step')}>
+          {(['hour', 'day'] as const).map((g) => (
+            <button key={g} type="button" className={granularity === g ? 'is-on' : ''} aria-pressed={granularity === g} onClick={() => setGranularity(g)}>
+              {g === 'hour' ? t('sources.chart.hour') : t('sources.chart.day')}
+            </button>
+          ))}
+        </div>
         {q.isError && <p className="form-error" role="alert"><ErrorText error={q.error} /></p>}
         {q.isLoading && <p className="muted">{t('sources.loading')}</p>}
         {comparison && !ok && <p className="muted">{t('sources.chart.empty')}</p>}
-        {comparison && ok && <SourcesChart comparison={comparison} unit={prettyUnit(unit)} timezone={timezone} theme={resolved} granularity="hour" />}
+        {comparison && ok && <SourcesChart comparison={comparison} unit={prettyUnit(unit)} timezone={timezone} theme={resolved} granularity={granularity} />}
+        {ok && <p className="muted">{t('sources.chart.help', { n: days })}{gaps ? ` ${t('sources.chart.gapHelp')}` : ''}</p>}
       </div>
     </Collapsible>
   )

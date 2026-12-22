@@ -309,7 +309,7 @@ def test_the_hour_in_progress_and_future_hours_are_never_written(db):
 def test_a_late_batch_that_completes_an_hour_adds_it_and_a_replay_changes_nothing(db):
     add_sensor(db, "reseau_elec>tableau_elec:elec", "cpt_c", gap=10)
     first = send(db, [("cpt_c", at(27, 8), 100.0), ("cpt_c", at(27, 10), 130.0)], NOW)
-    assert first["accepted"] == 2 and hourly("cpt_c") == {}                            # 9 h et 8 h : aucune lecture à la borne de 9 h
+    assert first["accepted"] == 2 and hourly("cpt_c") == {at(27, 8): 15.0, at(27, 9): 15.0}      # aucune lecture à 9 h : l'avance de l'index (30) est répartie
     send(db, [("cpt_c", at(27, 9), 112.0)], NOW)
     assert hourly("cpt_c") == {at(27, 8): 12.0, at(27, 9): 18.0}
     before = sql("SELECT sensor_id, ts, value, received_at FROM sensor_reading ORDER BY sensor_id, ts")
@@ -376,16 +376,19 @@ def test_a_sensor_hour_wins_over_a_lower_priority_estimate_and_the_estimate_fill
     db.execute("""INSERT INTO flow_source (code, flow_id, kind, method, params, priority, status, origin)
                   SELECT 'est_p', flow_id, 'estimate', 'fixed_rate', '{"quantity_per_hour": 3}'::jsonb, 2, 'active', 'app' FROM flow WHERE code = %s""", (flow,))
     send(db, [("cpt_p", at(21, 5), 0.0), ("cpt_p", at(21, 6), 20.0), ("cpt_p", at(21, 7), 40.0), ("cpt_p", at(21, 10), 100.0)], at(21, 14))
-    assert hourly("cpt_p") == {at(21, 5): 20.0, at(21, 6): 20.0}
+    # silence de 7 h à 10 h : l'avance de l'index (60) est répartie sur les trois heures, en valeur ESTIMÉE ; elle l'emporte sur l'estimation de relais
+    assert hourly("cpt_p") == {at(21, h): 20.0 for h in range(5, 10)}
     ref = reference(flow)
     assert (ref[at(21, 5)]["quantity"], ref[at(21, 5)]["quality"], ref[at(21, 5)]["source"]) == (20.0, 0, "cpt_p")
     assert (ref[at(21, 6)]["quantity"], ref[at(21, 6)]["quality"]) == (20.0, 0)
-    # une heure sans lecture complète n'a AUCUNE valeur de capteur ; la référence vient de l'estimation (qualité 1, origine « computed »), jamais d'un 0
-    for h in (7, 8, 9, 10):
+    for h in (7, 8, 9):
+        assert (ref[at(21, h)]["source"], ref[at(21, h)]["quality"], ref[at(21, h)]["origin"]) == ("cpt_p", 1, "sensor")
+    # un silence qui dure encore n'a AUCUNE valeur de capteur ; la référence vient de l'estimation (qualité 1, origine « computed »), jamais d'un 0
+    for h in (10,):
         assert at(21, h) not in hourly("cpt_p")
         assert (ref[at(21, h)]["source"], ref[at(21, h)]["quality"], ref[at(21, h)]["quantity"], ref[at(21, h)]["origin"]) == ("est_p", 1, 3.0, "computed")
     events = sql("SELECT e.kind, e.detail FROM flow_source_event e JOIN flow f USING (flow_id) WHERE f.code = %s AND e.kind = 'fallback'", (flow,))
-    assert events and {e["detail"]["fallback_to"] for e in events} == {"est_p"}         # les bascules sont celles du résolveur existant (heure 4, puis heures 7 à 10)
+    assert events and {e["detail"]["fallback_to"] for e in events} == {"est_p"}         # les bascules sont celles du résolveur existant (heure 4, puis heure 10)
 
 
 @needs_db
@@ -498,7 +501,8 @@ def test_nothing_is_computed_before_the_first_real_data_of_the_factory(db):
     ref = reference(flow)
     assert first - HOUR not in ref                                                      # l'heure d'avant la première lecture : rien (ni 4, ni 0)
     assert [ref[first + dt.timedelta(hours=i)]["source"] for i in range(3)] == ["cpt_premier"] * 3
-    assert ref[at(10, 9, month=1)]["source"] == "est_premier"                           # APRÈS la première donnée, l'estimation relaie comme avant
+    assert ref[at(10, 9, month=1)]["source"] == "cpt_premier" and ref[at(10, 9, month=1)]["quality"] == 1      # silence de 8 h à 12 h : moyenne de l'index
+    assert ref[at(10, 12, month=1)]["source"] == "est_premier"                          # APRÈS la première donnée, l'estimation relaie comme avant
     starts = [e["started_at"].astimezone(UTC) for e in sql(
         "SELECT e.started_at FROM flow_source_event e JOIN flow f USING (flow_id) WHERE f.code = %s AND e.kind = 'fallback'", (flow,))]
     assert starts and min(starts) >= first                                              # aucune bascule d'une heure avant les lectures

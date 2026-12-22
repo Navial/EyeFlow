@@ -42,6 +42,7 @@ describe('état d’un capteur', () => {
   })
   it('sous le NOK, la cause : durée du silence, rien reçu, en défaut ; sans inventer de durée quand rien n’a été reçu', () => {
     expect(viewHint('ok', ok, NOW)).toBeNull()
+    expect(viewHint('ok', older, NOW)).toBe('Dernière lecture il y a 1 j 5 h')       // sonde qui ne parle qu'au changement : OK, mais on le dit
     expect(viewHint('never', never, NOW)).toBe('Aucune lecture reçue pour l\'instant')
     expect(viewHint('silent', silent, NOW)).toBe('Muet depuis 5 h')
     expect(viewHint('silent', older, NOW)).toBe('Muet depuis 1 j 5 h')

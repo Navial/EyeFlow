@@ -105,11 +105,18 @@ export function sensorLink(s: Pick<SensorRow, 'kind' | 'flow_code' | 'level_enti
   return s.level_entity ? { route: 'consommations', params: { entity: s.level_entity }, label: 'admin.sensors.act.level' } : null
 }
 
-/** Sous le NOK : la cause (muet depuis combien de temps, rien reçu, en défaut, retiré...). Sous un capteur simulé : une phrase de démonstration. Rien pour un OK. */
+/** Une sonde qui ne parle qu'au changement reste OK pendant son silence : au-delà de ces heures, on dit de quand date sa dernière lecture. */
+const QUIET_HOURS = 3
+
+/** Sous le NOK : la cause (muet depuis combien de temps, rien reçu, en défaut, retiré...). Sous un OK silencieux : l'âge de la dernière lecture. Sous un capteur simulé : une phrase de démonstration. */
 export function viewHint(view: SensorView, s: Pick<SensorRow, 'status' | 'kind' | 'flow_code' | 'level_entity' | 'last_reading'>, now: number): string | null {
   if (view === 'silent') {
     const h = hoursSinceReading(s, now)
     return h ? translate('admin.sensors.state.silentFor', { d: hoursLabel(h) }) : translate('admin.sensors.state.silent')
+  }
+  if (view === 'ok') {
+    const h = hoursSinceReading(s, now)
+    return h !== null && h >= QUIET_HOURS ? translate('admin.sensors.state.quietFor', { d: hoursLabel(h) }) : null
   }
   if (view === 'never') return translate('admin.sensors.state.never')
   if (view === 'off') return translate(`admin.sensors.hint.off.${offReason(s)}`)

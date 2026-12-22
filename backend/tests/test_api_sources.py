@@ -257,16 +257,17 @@ def test_state_depends_on_the_end_of_the_period(admin):
 def test_series_compare_the_reference_with_every_source(admin):
     r = j(admin, f"/flows/{F1}/sources/series?{WEEK}&granularity=hour")
     assert r["flow"] == {"code": F1, "unit": "kWh"} and r["granularity"] == "hour" and r["period"] == {"from": local(0), "to": local(HOURS)}
-    assert len(r["reference"]) == 168 and r["reference"][0] == {"t": local(0), "v": 10, "hours": 1} and r["reference"][-1] == {"t": local(167), "v": 8, "hours": 1}
+    assert len(r["reference"]) == 168 and r["reference"][0] == {"t": local(0), "v": 10, "hours": 1, "estimated": 0, "source": "cpt_main"}
+    assert r["reference"][-1] == {"t": local(167), "v": 8, "hours": 1, "estimated": 1, "source": "est_fixed"}        # la source UTILISÉE, heure par heure
     s = {x["code"]: x["points"] for x in r["sources"]}
     assert list(s) == ["cpt_main", "est_fixed", "rel_manual", "cpt_future"]
-    assert [len(s[c]) for c in s] == [132, 168, 24, 0] and s["rel_manual"][0] == {"t": local(24), "v": 9, "hours": 1}
+    assert [len(s[c]) for c in s] == [132, 168, 24, 0] and s["rel_manual"][0] == {"t": local(24), "v": 9, "hours": 1, "estimated": 1}
     d = j(admin, f"/flows/{F1}/sources/series?{WEEK}&granularity=day")
     assert d["granularity"] == "day" and [p["t"] for p in d["reference"]] == [f"2026-10-{n:02d}" for n in range(5, 12)]
     assert [p["v"] for p in d["reference"]] == [240, 240, 240, 240, 240, 10 * 12 + 8 * 12, 192]               # somme par jour local ; le samedi bascule à midi
     assert [p["hours"] for p in d["reference"]] == [24] * 7
     assert [p["v"] for p in {x["code"]: x["points"] for x in d["sources"]}["est_fixed"]] == [192] * 7
-    assert {x["code"]: x["points"] for x in d["sources"]}["rel_manual"] == [{"t": "2026-10-06", "v": 216, "hours": 24}]
+    assert {x["code"]: x["points"] for x in d["sources"]}["rel_manual"] == [{"t": "2026-10-06", "v": 216, "hours": 24, "estimated": 24}]
     j(admin, f"/flows/{F1}/sources/series?{WEEK}&granularity=week", 422)
     j(admin, f"/flows/inconnu/sources/series?{WEEK}", 404)
 
