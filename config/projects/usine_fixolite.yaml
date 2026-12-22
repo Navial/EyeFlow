@@ -73,10 +73,10 @@ resources:
   - { code: vapeur,      name: { en: "Steam", fr: "Vapeur", it: "Vapore" },              unit: kg,  category: energy,  color: "#8E44AD", icon: cloud-fog }
   - { code: chaleur,     name: { en: "Waste heat", fr: "Chaleur perdue", it: "Calore di scarto" },      unit: kWh, category: energy,  color: "#E74C3C", icon: thermometer-sun }
   - { code: air,         name: { en: "Compressed air", fr: "Air comprimé", it: "Aria compressa" },        unit: m3,  category: utility, color: "#27AE60", icon: wind }
-  - { code: eau_brute,   name: { en: "Raw water (mains or rain)", fr: "Eau brute (ville ou pluie)", it: "Acqua grezza (rete idrica o piovana)" }, unit: m3, category: water, color: "#1F618D", icon: droplet, valuation: tariff }
-  - { code: eau_douce,   name: { en: "Softened water", fr: "Eau adoucie", it: "Acqua addolcita" },         unit: m3,  category: water,   color: "#3498DB", icon: droplets }
+  - { code: eau_brute,   name: { en: "Raw water (mains or rain)", fr: "Eau brute (ville ou pluie)", it: "Acqua grezza (rete idrica o piovana)" }, unit: L, category: water, color: "#1F618D", icon: droplet, valuation: tariff }
+  - { code: eau_douce,   name: { en: "Softened water", fr: "Eau adoucie", it: "Acqua addolcita" },         unit: L,  category: water,   color: "#3498DB", icon: droplets }
   - { code: eau_osmosee, name: { en: "Reverse-osmosis water", fr: "Eau osmosée", it: "Acqua osmotizzata" },         unit: L,   category: water,   color: "#00BCD4", icon: glass-water }
-  - { code: eau_sale,    name: { en: "Wastewater (discharge)", fr: "Eau sale (rejets)", it: "Acque reflue (scarichi)" },   unit: m3,  category: water,   color: "#7D6608", icon: droplet-off }
+  - { code: eau_sale,    name: { en: "Wastewater (discharge)", fr: "Eau sale (rejets)", it: "Acque reflue (scarichi)" },   unit: L,  category: water,   color: "#7D6608", icon: droplet-off }
   - { code: polystyrene, name: { en: "Polystyrene (raw beads)", fr: "Polystyrène (billes brutes)", it: "Polistirene (perle grezze)" }, unit: kg, category: material, color: "#90A4AE", icon: grip, valuation: tariff }
   - { code: polystyrene_preexpanse, name: { en: "Pre-expanded polystyrene", fr: "Polystyrène pré-expansé", it: "Polistirene preespanso" }, unit: kg, category: material, color: "#F06292", icon: popcorn }
   - { code: produit_fini, name: { en: "Moulded parts (finished product)", fr: "Pièces moulées (produit fini)", it: "Pezzi stampati (prodotto finito)" }, unit: kg, category: material, color: "#C0CA33", icon: package }
@@ -142,7 +142,7 @@ entities:
   - { code: cuve_c1,     name: { en: "Tank C1 (raw water)", fr: "Cuve C1 (eau brute)", it: "Serbatoio C1 (acqua grezza)" }, zone: utilites, display: { icon: cylinder },
       description: "Cuve tampon d'eau brute (puits, eau de ville, eau de pluie). Capacité 3 000 L d'après le nom de l'appareil « Cuve 3k » (le synoptique dit 2 000 L : à confirmer). Capteur de niveau installé (Home Assistant)",
       level_sensor: { code: c1_eau_dur, protocol: other, model: "Sonde de niveau Tuya « Cuve 3k » (via Home Assistant : sensor.cuve_3k_niveau_du_liquide, % de la capacité)", status: installed,
-                      factor: 0.03, max_gap_minutes: 10080 } }
+                      factor: 30, max_gap_minutes: 10080 } }
   - { code: col1,        name: { en: "Manifold 1 (raw water)", fr: "Collecteur 1 (eau brute)", it: "Collettore 1 (acqua grezza)" }, zone: utilites, display: { icon: network },
       description: "Collecteur COL 1 : eau brute de C1 (surpresseur PO-C1) vers les adoucisseurs T1 et T2" }
   - { code: adoucisseur_t1, name: { en: "Water softener T1", fr: "Adoucisseur T1", it: "Addolcitore T1" }, zone: utilites, display: { icon: flask-conical } }
@@ -154,7 +154,7 @@ entities:
   - { code: cuve_c5,     name: { en: "Tank C5 (softened water)", fr: "Cuve C5 (eau adoucie)", it: "Serbatoio C5 (acqua addolcita)" }, zone: utilites, display: { icon: cylinder },
       description: "Cuve noire, réserve d'eau adoucie, pompe immergée PO-C5 en appoint de C2. Capacité 15 000 L. Capteur de niveau installé (Home Assistant)",
       level_sensor: { code: c5_eau_douce, protocol: other, model: "Sonde de niveau Tuya « Cuve noire 15k eau douce » (via Home Assistant : sensor.cuve_noire_15k_eau_douce_niveau_du_liquide, %)", status: installed,
-                      factor: 0.15, max_gap_minutes: 10080 } }
+                      factor: 150, max_gap_minutes: 10080 } }
   - { code: cuve_c3,     name: { en: "Tank C3 (RO water)", fr: "Cuve C3 (eau osmosée)", it: "Serbatoio C3 (acqua osmotizzata)" }, zone: utilites, display: { icon: cylinder },
       description: "Cuve bleue, eau osmosée pour la chaudière. Capacité 15 000 L (confirmée le 22/12/2026). Capteur de niveau installé (Home Assistant)",
       level_sensor: { code: c3_eau_osmosee, protocol: other, model: "Sonde de niveau Tuya « Cuve bleue osmose 15k » (via Home Assistant : sensor.cuve_bleue_osmose_15k_niveau_du_liquide, %)", status: installed,
@@ -166,7 +166,7 @@ entities:
   - { code: cuve_c2,     name: { en: "Tank C2 (cold process water)", fr: "Cuve C2 (eau froide)", it: "Serbatoio C2 (acqua fredda)" }, zone: utilites, display: { icon: cylinder },
       description: "Cuve grise, eau recyclée froide qui alimente les formeuses (pompes P01, P02 en secours). Capacité 10 000 L. Capteur de niveau installé (Home Assistant)",
       level_sensor: { code: c2_eau_recyclee, protocol: other, model: "Sonde de niveau Tuya « Cuve grise 10k eau recyclée » (via Home Assistant : sensor.cuve_grise_10k_eau_recyclee_niveau_du_liquide, %)", status: installed,
-                      factor: 0.10, max_gap_minutes: 10080 } }
+                      factor: 100, max_gap_minutes: 10080 } }
   - { code: cuve_c4,     name: { en: "Tank C4 (hot water)", fr: "Cuve C4 (eau chaude)", it: "Serbatoio C4 (acqua calda)" }, zone: utilites, display: { icon: cylinder },
       description: "Eau chaude de retour des formeuses, avant la tour de refroidissement (pompe PO-TR). Capacité 15 000 L d'après le synoptique. Pas de capteur de niveau" }
   - { code: tour_refroidissement, name: { en: "Cooling tower", fr: "Tour de refroidissement", it: "Torre di raffreddamento" }, zone: utilites, display: { icon: fan },
@@ -388,8 +388,9 @@ flows:
     sources:
       # Index du compteur de ville, saisi à la main (Flux > Eau de ville > Saisir un relevé) : consommation répartie à parts égales entre deux relevés, puis
       # prolongée après le dernier relevé à la moyenne des deux derniers. Sans relevé : aucune valeur.
+      # L'index se saisit en LITRES : les m³ du compteur x 1000 (souvent : tous les chiffres, rouges compris).
       - { code: rel_eau_ville_index, kind: manual, stale_after_hours: 1,
-          name: { en: "Meter reading", fr: "Relevé du compteur", it: "Lettura del contatore" },
+          name: { en: "Meter reading (in litres: m³ x 1000)", fr: "Relevé du compteur (en litres : m³ x 1000)", it: "Lettura del contatore (in litri: m³ x 1000)" },
           params: { distribute: flat } }
       - { code: est_eau_ville_profil, kind: estimate, method: hourly_profile,
           name: { en: "Average of the last two meter readings", fr: "Moyenne des deux derniers relevés", it: "Media delle ultime due letture" },
@@ -404,7 +405,7 @@ flows:
     to: cuve_c1
     resource: eau_brute
     usage: storage
-    max: 3                           # m³ : capacité de C1 (3 000 L d'après le nom du capteur, à confirmer)
+    max: 3000                        # L : capacité de C1 (3 000 L d'après le nom du capteur, à confirmer)
   - from: cuve_c1
     to: col1
     resource: eau_brute
@@ -433,19 +434,19 @@ flows:
     to: cuve_c2
     resource: eau_douce
     usage: storage
-    max: 10                          # m³ : capacité de C2
+    max: 10000                       # L : capacité de C2
     description: { en: "Automatic top-up", fr: "Appoint automatique", it: "Rabbocco automatico" }
   - from: col2
     to: cuve_c5
     resource: eau_douce
     usage: storage
-    max: 15                          # m³ : capacité de C5
+    max: 15000                       # L : capacité de C5
     sources:
       # C5 est une réserve : quand son niveau monte, elle se remplit ; quand il baisse, elle alimente C2 (jamais les deux en même temps : c'est ce que dit `ignore`).
-      # `min_change` 0,15 m³ = 1 % de la cuve : un tremblement d'un point de la sonde n'est pas un débit.
+      # `min_change` 150 L = 1 % de la cuve : un tremblement d'un point de la sonde n'est pas un débit.
       - { code: est_c5_remplissage, kind: estimate, method: stock_balance,
           name: { en: "Rise of the C5 level (6 h average)", fr: "Hausse du niveau de C5 (moyenne sur 6 h)", it: "Aumento del livello di C5 (media su 6 ore)" },
-          params: { stock: cuve_c5, window_hours: 6, ignore: ["cuve_c5>cuve_c2:eau_douce"], min_change: 0.15 } }
+          params: { stock: cuve_c5, window_hours: 6, ignore: ["cuve_c5>cuve_c2:eau_douce"], min_change: 150 } }
   - from: col2
     to: osmoseur
     resource: eau_douce
@@ -454,7 +455,7 @@ flows:
       # industrie) : à contrôler dès que le compteur d'eau adoucie sera relié.
       - { code: est_eau_douce_ratio, kind: estimate, method: flow_ratio,
           name: { en: "10 L per litre of RO water", fr: "10 L par litre d'eau osmosée", it: "10 L per litro di acqua osmotizzata" },
-          params: { flow: "osmoseur>cuve_c3:eau_osmosee", ratio: 0.01 } }     # 10 L par L, en m³
+          params: { flow: "osmoseur>cuve_c3:eau_osmosee", ratio: 10 } }
   - from: col2
     to: radiateur
     resource: eau_douce
@@ -466,7 +467,7 @@ flows:
     sources:
       - { code: est_c5_appoint, kind: estimate, method: stock_balance,
           name: { en: "Drop of the C5 level (6 h average)", fr: "Baisse du niveau de C5 (moyenne sur 6 h)", it: "Calo del livello di C5 (media su 6 ore)" },
-          params: { stock: cuve_c5, window_hours: 6, ignore: ["col2>cuve_c5:eau_douce"], min_change: 0.15 } }
+          params: { stock: cuve_c5, window_hours: 6, ignore: ["col2>cuve_c5:eau_douce"], min_change: 150 } }
   - from: osmoseur
     to: cuve_c3
     resource: eau_osmosee
@@ -553,7 +554,7 @@ flows:
     to: cuve_c4
     resource: eau_douce
     usage: storage
-    max: 15                          # m³ : capacité de C4 d'après le synoptique
+    max: 15000                       # L : capacité de C4 d'après le synoptique
     description: { en: "Pump PO-RECUP", fr: "Pompe PO-RECUP", it: "Pompa PO-RECUP" }
   - from: cuve_c4
     to: tour_refroidissement
@@ -641,7 +642,7 @@ flows:
     sources:
       - { code: est_rejet_osmoseur, kind: estimate, method: flow_ratio,                # 10 L entrés - 1 L produit
           name: { en: "9 L per litre of RO water", fr: "9 L par litre d'eau osmosée", it: "9 L per litro di acqua osmotizzata" },
-          params: { flow: "osmoseur>cuve_c3:eau_osmosee", ratio: 0.009 } }     # 9 L par L, en m³
+          params: { flow: "osmoseur>cuve_c3:eau_osmosee", ratio: 9 } }
   # Pertes : plus de flux « calculé d'un bilan » (le bilan n'existe pas encore : il n'aurait aucune valeur). Une pesée quand il y en a une, sinon une ESTIMATION
   # déclarée (ratio d'un autre flux ou audit) : elles s'affichent comme estimées (≈) et reposent sur les capteurs des flux dont elles dépendent.
   - from: compresseur
@@ -723,7 +724,7 @@ flows:
 conversions:
   - { entity: compresseur, input: elec,      output: air,         nominal_ratio: 9.0,  note: "≈ 0,11 kWh par m³ d'air (exemple)" }
   - { entity: chaudiere,   input: mazout,    output: vapeur,      nominal_ratio: 12.5, note: "kg de vapeur par litre de mazout (bilan thermique, à confirmer)" }
-  - { entity: osmoseur,    input: eau_douce, output: eau_osmosee, nominal_ratio: 100, note: "L d'eau osmosée par m³ d'eau douce : 10 L pour 1 L (donné par l'usine)" }
+  - { entity: osmoseur,    input: eau_douce, output: eau_osmosee, nominal_ratio: 0.1, note: "L d'eau osmosée par L d'eau douce : 10 L pour 1 L (donné par l'usine)" }
   - { entity: premousseur, input: polystyrene, output: polystyrene_preexpanse, nominal_ratio: 0.99,
       note: "1 % de perte de matière (exemple)" }
   - { entity: formeuse_m1, input: polystyrene_preexpanse, output: produit_fini, nominal_ratio: 0.97,
@@ -800,7 +801,7 @@ tariffs:
     entity: eau_ville
     valid_from: 2026-01-01
     periods:
-      - { name: unique, hours: [0, 24], unit_price: 4.5000 }
+      - { name: unique, hours: [0, 24], unit_price: 0.0045 }     # €/L, soit 4,50 €/m³
 
   - code: eau_pluie_2026
     resource: eau_brute

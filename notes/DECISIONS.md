@@ -14,7 +14,7 @@ Le détail des analyses reste dans `NOTES_*.md` ; le Kanban n'est qu'une vue et 
 *Hypothèses à confirmer, comparées à des équipements courants :* 0,08 L de mazout par litre d'eau (plage 0,074 à 0,086 ; à recaler sur la baisse de la citerne), 12 % de pertes de la chaudière (plage 10 à 15 %).
 *Reporté, faute de mesure :* électricité, air, polystyrène, partage de la vapeur entre machines, boucle C2 / C4, puits, eau adoucie totale (relier le compteur existant).
 
-**L'eau osmosée se compte en litres** (cuve C3 : 15 000 L, confirmé par Victor). L'eau brute et l'eau adoucie restent en m³.
+**Toutes les eaux se comptent en litres** (brute, adoucie, osmosée, rejets ; cuves C1 à C5), demandé par Victor. C3 : 15 000 L, confirmé. Conséquences : prix de l'eau de ville en €/L (0,0045 = 4,50 €/m³), index du compteur de ville saisi en litres. Seul l'air comprimé reste en m³.
 
 **Méthode d'estimation « bilan de stock » (`stock_balance`, migration 029).** Flux inconnu = variation du niveau de la cuve + autres flux de la cuve, en moyenne glissante sur `window_hours` (une sonde lit à 1 % près). Pas de valeur s'il manque un niveau ou un autre flux ; `ignore` déclare un flux nul ; `min_change` néglige le tremblement de la sonde. Réglable dans l'application.
 
