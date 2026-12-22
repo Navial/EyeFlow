@@ -9,7 +9,7 @@ import { prettyUnit } from '../../lib/format'
 import { ServerError } from './ConfirmDialog'
 import {
   DEFAULT_DRIFT_TOLERANCE, KINDS, METHODS, buildInput, nameClash, siblingNames, emptyForm, flowChoices, formFromSource, hardwareStatusChoices, isDayEntry, newSourceCode, nextPriority, problemFor,
-  validateForm, type FieldKey, type FlowChoice, type Problem, type ProblemCode, type SourceForm,
+  stockChoices, validateForm, type FieldKey, type FlowChoice, type Problem, type ProblemCode, type SourceForm, type StockChoice,
 } from './model'
 import { ScheduleEditor } from './ScheduleEditor'
 import { WeightsEditor } from './WeightsEditor'
@@ -19,9 +19,11 @@ export const KIND_TEXT: Record<SourceKind, TKey> = { sensor: 'sources.kind.senso
 
 export const METHOD_KEY: Record<SourceMethod, TKey> = {
   fixed_rate: 'sources.method.fixedRate', flow_ratio: 'sources.method.flowRatio', nominal_power: 'sources.method.nominalPower', hourly_profile: 'sources.method.hourlyProfile',
+  stock_balance: 'sources.method.stockBalance',
 }
 const METHOD_TEXT: Record<SourceMethod, TKey> = {
   fixed_rate: 'sources.method.fixedRate.text', flow_ratio: 'sources.method.flowRatio.text', nominal_power: 'sources.method.nominalPower.text', hourly_profile: 'sources.method.hourlyProfile.text',
+  stock_balance: 'sources.method.stockBalance.text',
 }
 const HARDWARE_KEY: Record<string, TKey> = {
   planned: 'sources.hw.planned', installed: 'sources.hw.installed', faulty: 'sources.hw.faulty', removed: 'sources.hw.removed', simulated: 'sources.hw.simulated',
@@ -34,6 +36,7 @@ const PROBLEM_KEY: Record<ProblemCode, TKey> = {
   flow_same: 'sources.problem.flowSame', flow_unknown: 'sources.problem.flowUnknown', ratio_invalid: 'sources.problem.ratio', offset_invalid: 'sources.problem.offset',
   power_invalid: 'sources.problem.power', threshold_invalid: 'sources.problem.threshold', load_invalid: 'sources.problem.load', idle_invalid: 'sources.problem.idle',
   weights_invalid: 'sources.problem.weightsInvalid', weights_zero: 'sources.problem.weightsZero', total_invalid: 'sources.problem.total', anchor_required: 'sources.problem.anchor',
+  stock_required: 'sources.problem.stock', window_invalid: 'sources.problem.window', min_change_invalid: 'sources.problem.minChange',
 }
 
 /** Un champ étiqueté : libellé, aide, message d'erreur relié au champ (`aria-describedby`). */
@@ -76,6 +79,7 @@ export function SourceDialog({ flow, unit, sources, source, initialKind, onClose
   const update = useUpdateSource()
   const graph = useGraph(null).data
   const choices = useMemo(() => flowChoices(graph, flow), [graph, flow])
+  const stocks = useMemo(() => stockChoices(graph, flow), [graph, flow])
   const [form, setForm] = useState<SourceForm>(() => (source ? formFromSource(source) : emptyForm(initialKind ?? 'sensor', nextPriority(sources))))
   const [attempts, setAttempts] = useState(0)
   const formRef = useRef<HTMLFormElement>(null)
@@ -169,7 +173,7 @@ export function SourceDialog({ flow, unit, sources, source, initialKind, onClose
         )}
 
         {k === 'estimate' && (
-          <EstimateFields uid={uid} form={form} set={set} setForm={setForm} unit={u} choices={choices} anchors={sources.filter((s) => anchors.has(s.code))}
+          <EstimateFields uid={uid} form={form} set={set} setForm={setForm} unit={u} choices={choices} stocks={stocks} anchors={sources.filter((s) => anchors.has(s.code))}
             problems={shown} err={err} msg={msg} />
         )}
 
@@ -246,13 +250,14 @@ export function SourceDialog({ flow, unit, sources, source, initialKind, onClose
 }
 
 // ----------------------------------------------------------------------------- estimation : champs de chaque méthode
-function EstimateFields({ uid, form, set, setForm, unit, choices, anchors, problems, err, msg }: {
+function EstimateFields({ uid, form, set, setForm, unit, choices, stocks, anchors, problems, err, msg }: {
   uid: string
   form: SourceForm
   set: <K extends keyof SourceForm>(k: K, v: SourceForm[K]) => void
   setForm: (f: (prev: SourceForm) => SourceForm) => void
   unit: string
   choices: readonly FlowChoice[]
+  stocks: readonly StockChoice[]
   anchors: readonly FlowSource[]
   problems: readonly Problem[]
   err: (field: FieldKey) => string | null
@@ -260,6 +265,7 @@ function EstimateFields({ uid, form, set, setForm, unit, choices, anchors, probl
 }) {
   const t = useT()
   const m = form.method
+  const others = stocks.find((s) => s.code === form.stock)?.others ?? []
   const thresholdUnit = choices.find((c) => c.code === form.runningFlow)?.unit
   // Un flux déjà enregistré mais absent de la liste (retiré de l'usine) reste visible pour pouvoir être remplacé.
   const flowSelect = (field: 'ratioFlow' | 'runningFlow', problemField: FieldKey, label: string, hint?: string) => {
@@ -372,6 +378,43 @@ function EstimateFields({ uid, form, set, setForm, unit, choices, anchors, probl
                 {anchors.map((a) => <option key={a.code} value={a.code}>{a.name || a.code}</option>)}
               </select>
             </Field>
+          )}
+        </>
+      )}
+
+      {m === 'stock_balance' && (
+        <>
+          <Field id={`${uid}-stock`} label={t('sources.balance.stock')} error={err('stock')} hint={t('sources.balance.stockHint')} wide>
+            <select {...aria(`${uid}-stock`, err('stock'), true)} value={form.stock} onChange={(e) => setForm((f) => ({ ...f, stock: e.target.value, ignoredFlows: [] }))}
+              disabled={stocks.length === 0 && !form.stock}>
+              <option value="">{t(stocks.length === 0 ? 'sources.balance.stockNone' : 'sources.balance.stockPick')}</option>
+              {form.stock && !stocks.some((s) => s.code === form.stock) && <option value={form.stock}>{form.stock}</option>}
+              {stocks.map((s) => <option key={s.code} value={s.code}>{s.name}</option>)}
+            </select>
+          </Field>
+          <div className="src-grid">
+            <Field id={`${uid}-window`} label={t('sources.balance.window')} error={err('window')} hint={t('sources.balance.windowHint')}>
+              <input {...aria(`${uid}-window`, err('window'), true)} inputMode="numeric" autoComplete="off" value={form.windowHours} onChange={(e) => set('windowHours', e.target.value)} />
+            </Field>
+            <Field id={`${uid}-minchange`} label={t('sources.balance.minChange')} error={err('minChange')} hint={t('sources.balance.minChangeHint')}>
+              <span className="src-unit-input">
+                <input {...aria(`${uid}-minchange`, err('minChange'), true)} inputMode="decimal" autoComplete="off" value={form.minChange} onChange={(e) => set('minChange', e.target.value)} />
+                <span className="src-unit">{unit}</span>
+              </span>
+            </Field>
+          </div>
+          {others.length > 0 && (
+            <fieldset className="src-radios">
+              <legend>{t('sources.balance.ignore')}</legend>
+              {others.map((c) => (
+                <label className="check" key={c.code}>
+                  <input type="checkbox" checked={form.ignoredFlows.includes(c.code)}
+                    onChange={(e) => set('ignoredFlows', e.target.checked ? [...form.ignoredFlows, c.code] : form.ignoredFlows.filter((x) => x !== c.code))} />
+                  {c.label}
+                </label>
+              ))}
+              <div className="field-hint">{t('sources.balance.ignoreHint')}</div>
+            </fieldset>
           )}
         </>
       )}

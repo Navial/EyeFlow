@@ -21,10 +21,11 @@ const TZ = 'Europe/Brussels'
 const FLOW = 'compresseur>reseau_air:air'
 const graph = {
   resources: [{ code: 'elec', name: 'Électricité', unit: 'kWh' }, { code: 'air', name: 'Air comprimé', unit: 'Nm3' }],
-  nodes: [{ code: 'tab', name: 'Tableau' }, { code: 'comp', name: 'Compresseur' }, { code: 'res', name: 'Réseau d’air' }],
+  nodes: [{ code: 'tab', name: 'Tableau' }, { code: 'comp', name: 'Compresseur' }, { code: 'res', name: 'Réseau d’air', storage: [{ resource: 'air' }] }, { code: 'use', name: 'Atelier' }],
   edges: [
     { code: 'tab>comp:elec', from_entity: 'tab', to_entity: 'comp', resource: 'elec' },
     { code: FLOW, from_entity: 'comp', to_entity: 'res', resource: 'air' },
+    { code: 'res>use:air', from_entity: 'res', to_entity: 'use', resource: 'air' },
   ],
 } as unknown as GraphResponse
 
@@ -145,6 +146,15 @@ describe('fenêtre de source : modification, un formulaire par méthode', () => 
     expect(h).toContain('Charge')
     expect(h).toContain('value="80"')
     expect(h).toContain('Débit au ralenti (par heure)')
+  })
+  it('bilan de stock : seulement un bout du flux qui stocke la ressource, ses autres flux à cocher', () => {
+    const s = src({ code: 'e', method: 'stock_balance', params: { stock: 'res', window_hours: 24, ignore: ['res>use:air'], min_change: 0.5 } })
+    const h = dialog(s, [s])
+    expect(h).toMatch(/<option value="res" selected="">Réseau d’air/)
+    expect(h).not.toContain('<option value="comp"')
+    expect(h).toContain('value="24"')
+    expect(h).toContain('value="0.5"')
+    expect(h).toMatch(/type="checkbox" checked=""\/>Air comprimé : Réseau d’air → Atelier/)
   })
   it('profil horaire : 24 cases semaine + 24 cases week-end, collage de 24 nombres, total par jour', () => {
     const s = src({ code: 'e', method: 'hourly_profile', params: { weekday: profile24, weekend: Array(24).fill(0), total_per_day: 2400 } })

@@ -549,8 +549,8 @@ def _config_errors(conn, flow: dict, entry: dict, tz) -> list[str]:
     appliquées à toute l'usine (les autres sources de la base y figurent, pour les codes uniques, les ancres et les cycles) ;
     seules les erreurs que cette source ajoute sont renvoyées."""
     flows: dict[str, dict] = {r["code"]: {"code": r["code"], "from": r["from_entity"], "to": r["to_entity"], "resource": r["resource_code"],
-                                           "mode": r["measurement_mode"], "sources": []}
-                              for r in conn.execute("SELECT code, from_entity, to_entity, resource_code, measurement_mode FROM flow").fetchall()}
+                                           "mode": r["measurement_mode"], "usage": r["usage"], "sources": []}
+                              for r in conn.execute("SELECT code, from_entity, to_entity, resource_code, measurement_mode, usage FROM flow").fetchall()}
     for r in conn.execute(SOURCE_SELECT + " ORDER BY s.priority, s.source_id").fetchall():
         if r["code"] != entry.get("_own_code"):
             flows[r["flow_code"]]["sources"].append(_yaml_entry(_entry_of_row(r), tz))

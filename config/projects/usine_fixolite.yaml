@@ -1,9 +1,9 @@
 # =====================================================================
 # USINE FIXOLITE : projet de l'usine réelle, créé comme COPIE de config/projects/usine_pilote.yaml (15/12/2026), à améliorer par incréments.
 #
-# Ce qui est repris tel quel du pilote : équipements, flux, sources, ressources, zones, tarifs, horaires et fermetures.
-# Ce qui est donc ENCORE FICTIF et à remplacer par la réalité au fil des visites : toutes les valeurs numériques (prix, puissances, capacités,
-# rendements, ratios), les noms et la topologie des équipements, les horaires d'ouverture et les fermetures.
+# Ce qui est repris tel quel du pilote : équipements hors circuit d'eau, ressources, zones, tarifs, horaires et fermetures.
+# Ce qui est donc ENCORE FICTIF et à remplacer par la réalité au fil des visites : les prix, les puissances, la capacité des silos, les horaires d'ouverture et
+# les fermetures. Aucune ESTIMATION du pilote n'est gardée : voir « D'où vient chaque valeur » ci-dessous.
 # Ce qui change par rapport au pilote : le fichier ne déclare QUE les capteurs réels (6 au 18/12/2026, lus par Home Assistant : niveaux de la citerne de mazout et des
 # cuves C1, C2, C3, C5 ; compteur d'eau d'alimentation de la chaudière).
 # Circuit d'eau, cuves, vapeur et formeuses M1 à M4 : repris du synoptique « FIXOLITE — Portail Supervision » remis par le manager de l'usine (18/12/2026) :
@@ -13,6 +13,23 @@
 # « Ajouter un capteur »), au fil des visites ; un capteur ajouté ou réglé dans l'application n'est plus modifié par ce fichier (voir la check-list de visite et
 # RASPBERRY_PI.md pour le branchement au collecteur).
 # Le jeton d'envoi de cette usine est propre à ce projet : `flowmon ingest-token create --name "Collecteur Pi usine" --project usine_fixolite` (jamais dans le dépôt).
+#
+# D'OÙ VIENT CHAQUE VALEUR (révision complète du 22/12/2026)
+#   MESURÉ (Home Assistant) : niveaux de la citerne, de C1, C2, C3 et C5 ; eau d'alimentation de la chaudière (compteur).
+#   DÉDUIT des mesures, sans hypothèse chiffrée :
+#     C3 -> bâche               = compteur d'alimentation (la bâche est petite)
+#     osmoseur -> C3            = hausse du niveau de C3 + eau partie vers la chaudière (bilan de stock)
+#     COL 2 -> C5, C5 -> C2     = hausses et baisses du niveau de C5
+#     chaudière -> accumulateur = 1 kg de vapeur par litre d'eau (purges non déduites)
+#     livraisons de mazout      = hausses du niveau de la citerne
+#   DÉDUIT avec un chiffre donné par l'usine (Victor, 22/12/2026) :
+#     osmoseur                  = 10 L d'eau douce pour 1 L d'eau osmosée, donc 9 L à l'égout
+#   DÉDUIT avec UNE hypothèse, à confirmer (marquée HYPOTHÈSE à l'endroit où elle sert) :
+#     mazout brûlé              = 0,08 L par litre d'eau (bilan thermique) ; à recaler sur la baisse de la citerne (« Recoupement » de la citerne)
+#     pertes de la chaudière    = 12 % de l'énergie du mazout (10 à 15 % pour une chaudière à tubes de fumée sans récupérateur)
+#   SAISI à la main : index du compteur d'eau de ville.
+#   SANS VALEUR, faute de mesure (jamais un chiffre inventé) : toute l'électricité, l'air comprimé, le polystyrène, le partage de la vapeur entre les formeuses et
+#     le prémousseur, la boucle C2 -> formeuses -> C4 -> tour, le puits, la pluie, l'eau adoucie totale (son compteur existe : le relier à Home Assistant).
 # =====================================================================
 
 version: 1
@@ -58,7 +75,7 @@ resources:
   - { code: air,         name: { en: "Compressed air", fr: "Air comprimé", it: "Aria compressa" },        unit: m3,  category: utility, color: "#27AE60", icon: wind }
   - { code: eau_brute,   name: { en: "Raw water (mains or rain)", fr: "Eau brute (ville ou pluie)", it: "Acqua grezza (rete idrica o piovana)" }, unit: m3, category: water, color: "#1F618D", icon: droplet, valuation: tariff }
   - { code: eau_douce,   name: { en: "Softened water", fr: "Eau adoucie", it: "Acqua addolcita" },         unit: m3,  category: water,   color: "#3498DB", icon: droplets }
-  - { code: eau_osmosee, name: { en: "Reverse-osmosis water", fr: "Eau osmosée", it: "Acqua osmotizzata" },         unit: m3,  category: water,   color: "#00BCD4", icon: glass-water }
+  - { code: eau_osmosee, name: { en: "Reverse-osmosis water", fr: "Eau osmosée", it: "Acqua osmotizzata" },         unit: L,   category: water,   color: "#00BCD4", icon: glass-water }
   - { code: eau_sale,    name: { en: "Wastewater (discharge)", fr: "Eau sale (rejets)", it: "Acque reflue (scarichi)" },   unit: m3,  category: water,   color: "#7D6608", icon: droplet-off }
   - { code: polystyrene, name: { en: "Polystyrene (raw beads)", fr: "Polystyrène (billes brutes)", it: "Polistirene (perle grezze)" }, unit: kg, category: material, color: "#90A4AE", icon: grip, valuation: tariff }
   - { code: polystyrene_preexpanse, name: { en: "Pre-expanded polystyrene", fr: "Polystyrène pré-expansé", it: "Polistirene preespanso" }, unit: kg, category: material, color: "#F06292", icon: popcorn }
@@ -82,6 +99,10 @@ zones:
 #   display : aide optionnelle au dessin : icon (pictogramme, ex. { icon: flame }) ; le diagramme se place automatiquement.
 # ---------------------------------------------------------------------
 entities:
+  # Capteurs de NIVEAU, `max_gap_minutes` : durée pendant laquelle on tient la dernière lecture pour encore vraie. HYPOTHÈSE : ces sondes ne parlent guère que
+  # lorsque le niveau change (à vérifier avec `check` du collecteur). Avec 30 minutes, chaque heure stable était un trou. Citerne et C3, qui bougent chaque
+  # jour de travail : 3 jours (un week-end). C1, C2 et C5, qui peuvent rester stables longtemps : 7 jours. Prix à payer : une sonde en panne garde son dernier
+  # niveau pendant ce temps (elle est affichée « silencieuse » après 3 h).
   # --- Sources (producteurs / fournisseurs) ---
   - { code: reseau_elec,     name: { en: "Electrical grid", fr: "Réseau électrique", it: "Rete elettrica" }, zone: exterieur_in, display: { icon: plug-zap },
       description: "Soutirage ET injection du surplus solaire" }
@@ -98,7 +119,7 @@ entities:
       # PROVISOIRE : factor 250 = 25 000 L / 100 (capacité tirée du nom de l'appareil, conversion LINÉAIRE : exacte seulement si la cuve est verticale ;
       # un cylindre couché demande une autre conversion, que flowmon ne fait pas). À corriger (factor, capacité, `max` du flux de livraison) dès confirmation.
       level_sensor: { code: citerne_mazout, protocol: other, model: "Sonde de niveau à ultrasons Tuya « Réservoir Mazout 25k » (via Home Assistant, envoie le % de la capacité)", status: installed,
-                      factor: 250, max_gap_minutes: 30 } }
+                      factor: 250, max_gap_minutes: 4320 } }
   - { code: fournisseur_mazout, name: { en: "Heating oil supplier", fr: "Fournisseur de mazout", it: "Fornitore di olio combustibile" }, zone: exterieur_in, display: { icon: truck } }
   - { code: fournisseur_pse, name: { en: "Polystyrene supplier", fr: "Fournisseur de polystyrène", it: "Fornitore di polistirene" }, zone: exterieur_in, display: { icon: truck },
       description: "Billes de polystyrène expansible (matière première), livrées par camion dans le silo de billes brutes" }
@@ -112,7 +133,7 @@ entities:
 
   # --- Machines : utilités ---
   - { code: chaudiere,   name: { en: "Boiler", fr: "Chaudière", it: "Caldaia" },   zone: utilites, display: { icon: flame },
-      description: "Puissance : 400 kW, combustible : mazout" }
+      description: "Combustible : mazout. Puissance à lire sur la plaque" }
   - { code: compresseur, name: { en: "Compressor", fr: "Compresseur", it: "Compressore" }, zone: utilites, display: { icon: gauge },
       description: "Puissance : 37 kW" }
   # --- Circuit d'eau (synoptique du manager, 18/12/2026) ---
@@ -121,7 +142,7 @@ entities:
   - { code: cuve_c1,     name: { en: "Tank C1 (raw water)", fr: "Cuve C1 (eau brute)", it: "Serbatoio C1 (acqua grezza)" }, zone: utilites, display: { icon: cylinder },
       description: "Cuve tampon d'eau brute (puits, eau de ville, eau de pluie). Capacité 3 000 L d'après le nom de l'appareil « Cuve 3k » (le synoptique dit 2 000 L : à confirmer). Capteur de niveau installé (Home Assistant)",
       level_sensor: { code: c1_eau_dur, protocol: other, model: "Sonde de niveau Tuya « Cuve 3k » (via Home Assistant : sensor.cuve_3k_niveau_du_liquide, % de la capacité)", status: installed,
-                      factor: 0.03, max_gap_minutes: 30 } }
+                      factor: 0.03, max_gap_minutes: 10080 } }
   - { code: col1,        name: { en: "Manifold 1 (raw water)", fr: "Collecteur 1 (eau brute)", it: "Collettore 1 (acqua grezza)" }, zone: utilites, display: { icon: network },
       description: "Collecteur COL 1 : eau brute de C1 (surpresseur PO-C1) vers les adoucisseurs T1 et T2" }
   - { code: adoucisseur_t1, name: { en: "Water softener T1", fr: "Adoucisseur T1", it: "Addolcitore T1" }, zone: utilites, display: { icon: flask-conical } }
@@ -133,11 +154,11 @@ entities:
   - { code: cuve_c5,     name: { en: "Tank C5 (softened water)", fr: "Cuve C5 (eau adoucie)", it: "Serbatoio C5 (acqua addolcita)" }, zone: utilites, display: { icon: cylinder },
       description: "Cuve noire, réserve d'eau adoucie, pompe immergée PO-C5 en appoint de C2. Capacité 15 000 L. Capteur de niveau installé (Home Assistant)",
       level_sensor: { code: c5_eau_douce, protocol: other, model: "Sonde de niveau Tuya « Cuve noire 15k eau douce » (via Home Assistant : sensor.cuve_noire_15k_eau_douce_niveau_du_liquide, %)", status: installed,
-                      factor: 0.15, max_gap_minutes: 30 } }
+                      factor: 0.15, max_gap_minutes: 10080 } }
   - { code: cuve_c3,     name: { en: "Tank C3 (RO water)", fr: "Cuve C3 (eau osmosée)", it: "Serbatoio C3 (acqua osmotizzata)" }, zone: utilites, display: { icon: cylinder },
-      description: "Cuve bleue, eau osmosée pour la chaudière. Capacité 15 000 L d'après le nom de l'appareil « Cuve bleue osmose 15k » (le synoptique dit 10 000 L : à confirmer). Capteur de niveau installé (Home Assistant)",
+      description: "Cuve bleue, eau osmosée pour la chaudière. Capacité 15 000 L (confirmée le 22/12/2026). Capteur de niveau installé (Home Assistant)",
       level_sensor: { code: c3_eau_osmosee, protocol: other, model: "Sonde de niveau Tuya « Cuve bleue osmose 15k » (via Home Assistant : sensor.cuve_bleue_osmose_15k_niveau_du_liquide, %)", status: installed,
-                      factor: 0.15, max_gap_minutes: 30 } }
+                      factor: 150, max_gap_minutes: 4320 } }
   - { code: bache_chaudiere, name: { en: "Boiler feed tank", fr: "Bâche d'alimentation chaudière", it: "Vasca di alimentazione caldaia" }, zone: utilites, display: { icon: container },
       description: "Bâche dégazée : eau osmosée de C3 (pompe P05) vers la chaudière" }
   - { code: accumulateur_vapeur, name: { en: "Steam accumulator", fr: "Accumulateur vapeur", it: "Accumulatore di vapore" }, zone: utilites, display: { icon: cloud-fog },
@@ -145,7 +166,7 @@ entities:
   - { code: cuve_c2,     name: { en: "Tank C2 (cold process water)", fr: "Cuve C2 (eau froide)", it: "Serbatoio C2 (acqua fredda)" }, zone: utilites, display: { icon: cylinder },
       description: "Cuve grise, eau recyclée froide qui alimente les formeuses (pompes P01, P02 en secours). Capacité 10 000 L. Capteur de niveau installé (Home Assistant)",
       level_sensor: { code: c2_eau_recyclee, protocol: other, model: "Sonde de niveau Tuya « Cuve grise 10k eau recyclée » (via Home Assistant : sensor.cuve_grise_10k_eau_recyclee_niveau_du_liquide, %)", status: installed,
-                      factor: 0.10, max_gap_minutes: 30 } }
+                      factor: 0.10, max_gap_minutes: 10080 } }
   - { code: cuve_c4,     name: { en: "Tank C4 (hot water)", fr: "Cuve C4 (eau chaude)", it: "Serbatoio C4 (acqua calda)" }, zone: utilites, display: { icon: cylinder },
       description: "Eau chaude de retour des formeuses, avant la tour de refroidissement (pompe PO-TR). Capacité 15 000 L d'après le synoptique. Pas de capteur de niveau" }
   - { code: tour_refroidissement, name: { en: "Cooling tower", fr: "Tour de refroidissement", it: "Torre di raffreddamento" }, zone: utilites, display: { icon: fan },
@@ -229,15 +250,8 @@ flows:
     to: chaudiere
     resource: elec
     description: { en: "Burner, pumps", fr: "Brûleur, pompes", it: "Bruciatore, pompe" }       # HYPOTHÈSE
-    sources:
-      - { code: est_chaudiere_nominale, kind: estimate, method: nominal_power,
-          name: { en: "Nominal power x running time", fr: "Puissance nominale x marche", it: "Potenza nominale x funzionamento" },
-          params: { power_per_hour: 4.5, running_flow: "citerne_mazout>chaudiere:mazout", running_threshold: 2, idle_per_hour: 3.0 } }
-      - { code: est_chaudiere_profil, kind: estimate, method: hourly_profile,
-          name: { en: "Typical daily profile", fr: "Profil journalier type", it: "Profilo giornaliero tipo" },
-          params: { weekday: [3, 3, 3, 3, 3.3, 3.3, 4.7, 4.7, 4.7, 4.7, 4.7, 4.7, 4.7, 4.7, 4.7, 4.7, 4.4, 4.4, 4.4, 4.4, 4.4, 4.4, 3, 3],
-                    weekend: [3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3],
-                    total_per_day: 115 } }
+    # Sans valeur : aucun capteur ne la donne. À débloquer par un compteur, ou par la puissance lue sur les plaques du brûleur et des pompes (méthode « Puissance
+    # nominale », flux « en marche » = mazout de la chaudière).
   - from: tableau_elec
     to: osmoseur
     resource: elec
@@ -270,19 +284,24 @@ flows:
   - from: citerne_mazout
     to: chaudiere
     resource: mazout
-    max: 60                          # capacité du brûleur (L/h) : seul le pic du lundi matin (remise en température) la dépasse parfois (alerte « maximum dépassé »)
     sources:
-      - { code: est_mazout_fixe, kind: estimate, method: fixed_rate,
-          name: { en: "Fixed rate during working hours", fr: "Débit fixe pendant les horaires", it: "Portata fissa negli orari di lavoro" },
-          params: { quantity_per_hour: 32, schedule: [ { days: [1, 2, 3, 4, 5], from: 4, to: 22 } ] } }
+      # HYPOTHÈSE 0,08 L de mazout par litre d'eau vaporisée. Vaporiser 1 kg d'eau à 8,4 bar demande 0,65 à 0,75 kWh selon que la bâche est à 100 ou à 20 °C ; un
+      # litre de mazout contient environ 10 kWh, dont 88 % passent dans la vapeur : 0,075 à 0,085 L. À recaler après quelques semaines sur la citerne.
+      - { code: est_mazout_eau, kind: estimate, method: flow_ratio,
+          name: { en: "0.08 L per litre of boiler feed water (heat balance)", fr: "0,08 L par litre d'eau de la chaudière (bilan thermique)", it: "0,08 L per litro d'acqua della caldaia (bilancio termico)" },
+          params: { flow: "bache_chaudiere>chaudiere:eau_osmosee", ratio: 0.08 } }
+      # Relais si le compteur d'eau se tait, et contrôle du ratio : 1 % de la citerne = 250 L, d'où une moyenne sur 24 h.
+      - { code: est_mazout_citerne, kind: estimate, method: stock_balance,
+          name: { en: "Drop of the tank level (24 h average)", fr: "Baisse du niveau de la citerne (moyenne sur 24 h)", it: "Calo del livello della cisterna (media su 24 ore)" },
+          params: { stock: citerne_mazout, window_hours: 24 } }
   - from: chaudiere
     to: accumulateur_vapeur
     resource: vapeur
     usage: transit
     sources:
       - { code: est_vapeur_eau_alimentee, kind: estimate, method: flow_ratio,
-          name: { en: "1,000 kg per m³ of feed water (blowdown not deducted)", fr: "1 000 kg par m³ d'eau alimentée (purges non déduites)", it: "1 000 kg per m³ di acqua di alimentazione (spurghi non dedotti)" },
-          params: { flow: "bache_chaudiere>chaudiere:eau_osmosee", ratio: 1000 } }
+          name: { en: "1 kg per litre of feed water (blowdown not deducted)", fr: "1 kg par litre d'eau alimentée (purges non déduites)", it: "1 kg per litro di acqua di alimentazione (spurghi non dedotti)" },
+          params: { flow: "bache_chaudiere>chaudiere:eau_osmosee", ratio: 1 } }
   - from: accumulateur_vapeur
     to: formeuse_m1
     resource: vapeur
@@ -315,10 +334,6 @@ flows:
   - from: compresseur
     to: premousseur
     resource: air
-    sources:
-      - { code: est_air_premousseur_ratio, kind: estimate, method: flow_ratio,
-          name: { en: "Ratio to raw beads (old setting)", fr: "Ratio des billes brutes (ancien réglage)", it: "Rapporto con le perle grezze (vecchia taratura)" },
-          params: { flow: "silo_pse_brut>premousseur:polystyrene", ratio: 0.35 } }
 
   - from: fournisseur_pse
     to: silo_pse_brut
@@ -371,18 +386,15 @@ flows:
     resource: eau_brute
     usage: storage
     sources:
+      # Index du compteur de ville, saisi à la main (Flux > Eau de ville > Saisir un relevé) : consommation répartie à parts égales entre deux relevés, puis
+      # prolongée après le dernier relevé à la moyenne des deux derniers. Sans relevé : aucune valeur.
       - { code: rel_eau_ville_index, kind: manual, stale_after_hours: 1,
           name: { en: "Meter reading", fr: "Relevé du compteur", it: "Lettura del contatore" },
-          params: { distribute: profile,
-                    weekday: [0, 0, 0, 0, 1, 1, 4.7, 4.7, 4.7, 4.7, 4.7, 4.7, 4.7, 4.7, 4.7, 4.7, 3.7, 3.7, 3.7, 3.7, 3.7, 3.7, 0, 0],
-                    weekend: [0, 0, 0, 0, 0.5, 0.5, 2.3, 2.3, 2.3, 2.3, 1.8, 1.8, 1.8, 1.8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] } }
-      - { code: est_eau_ville_fixe, kind: estimate, method: fixed_rate,
-          name: { en: "Fixed rate during working hours", fr: "Débit fixe pendant les horaires", it: "Portata fissa negli orari di lavoro" },
-          params: { quantity_per_hour: 0.33, schedule: [ { days: [1, 2, 3, 4, 5], from: 4, to: 22 } ] } }
+          params: { distribute: flat } }
       - { code: est_eau_ville_profil, kind: estimate, method: hourly_profile,
-          name: { en: "Profile scaled to the meter readings", fr: "Profil calé sur les relevés", it: "Profilo basato sulle letture" },
-          params: { weekday: [0, 0, 0, 0, 1, 1, 4.7, 4.7, 4.7, 4.7, 4.7, 4.7, 4.7, 4.7, 4.7, 4.7, 3.7, 3.7, 3.7, 3.7, 3.7, 3.7, 0, 0],
-                    weekend: [0, 0, 0, 0, 0.5, 0.5, 2.3, 2.3, 2.3, 2.3, 1.8, 1.8, 1.8, 1.8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+          name: { en: "Average of the last two meter readings", fr: "Moyenne des deux derniers relevés", it: "Media delle ultime due letture" },
+          params: { weekday: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+                    weekend: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
                     anchor: rel_eau_ville_index } }
   - from: eau_pluie
     to: cuve_c1
@@ -428,13 +440,21 @@ flows:
     resource: eau_douce
     usage: storage
     max: 15                          # m³ : capacité de C5
+    sources:
+      # C5 est une réserve : quand son niveau monte, elle se remplit ; quand il baisse, elle alimente C2 (jamais les deux en même temps : c'est ce que dit `ignore`).
+      # `min_change` 0,15 m³ = 1 % de la cuve : un tremblement d'un point de la sonde n'est pas un débit.
+      - { code: est_c5_remplissage, kind: estimate, method: stock_balance,
+          name: { en: "Rise of the C5 level (6 h average)", fr: "Hausse du niveau de C5 (moyenne sur 6 h)", it: "Aumento del livello di C5 (media su 6 ore)" },
+          params: { stock: cuve_c5, window_hours: 6, ignore: ["cuve_c5>cuve_c2:eau_douce"], min_change: 0.15 } }
   - from: col2
     to: osmoseur
     resource: eau_douce
     sources:
+      # Donné par l'usine : 10 L d'eau douce entrent pour 1 L d'eau osmosée, 9 L partent à l'égout. C'est très peu (50 à 75 % de récupération est courant en
+      # industrie) : à contrôler dès que le compteur d'eau adoucie sera relié.
       - { code: est_eau_douce_ratio, kind: estimate, method: flow_ratio,
-          name: { en: "Ratio to the osmosis water (1 / 0.73)", fr: "Ratio de l'eau osmosée (1 / 0,73)", it: "Rapporto con l'acqua osmotizzata (1 / 0,73)" },
-          params: { flow: "osmoseur>cuve_c3:eau_osmosee", ratio: 1.37 } }
+          name: { en: "10 L per litre of RO water", fr: "10 L par litre d'eau osmosée", it: "10 L per litro di acqua osmotizzata" },
+          params: { flow: "osmoseur>cuve_c3:eau_osmosee", ratio: 0.01 } }     # 10 L par L, en m³
   - from: col2
     to: radiateur
     resource: eau_douce
@@ -443,11 +463,19 @@ flows:
     resource: eau_douce
     usage: storage
     description: { en: "Top-up (submersible pump PO-C5)", fr: "Appoint (pompe immergée PO-C5)", it: "Rabbocco (pompa sommersa PO-C5)" }
+    sources:
+      - { code: est_c5_appoint, kind: estimate, method: stock_balance,
+          name: { en: "Drop of the C5 level (6 h average)", fr: "Baisse du niveau de C5 (moyenne sur 6 h)", it: "Calo del livello di C5 (media su 6 ore)" },
+          params: { stock: cuve_c5, window_hours: 6, ignore: ["col2>cuve_c5:eau_douce"], min_change: 0.15 } }
   - from: osmoseur
     to: cuve_c3
     resource: eau_osmosee
     usage: storage
-    max: 15                          # m³ : capacité de C3 (15 000 L d'après le nom du capteur, à confirmer)
+    max: 15000                       # L : capacité de C3
+    sources:
+      - { code: est_production_osmoseur, kind: estimate, method: stock_balance,
+          name: { en: "Rise of the C3 level + water sent to the boiler (6 h average)", fr: "Hausse du niveau de C3 + eau partie vers la chaudière (moyenne sur 6 h)", it: "Aumento del livello di C3 + acqua inviata alla caldaia (media su 6 ore)" },
+          params: { stock: cuve_c3, window_hours: 6 } }
   - from: cuve_c3
     to: bache_chaudiere
     resource: eau_osmosee
@@ -463,8 +491,9 @@ flows:
     sources:
       # RÉEL : compteur d'eau « Alimentation chaudière » lu par Home Assistant (sensor.alimentation_chaudiere_total_water_usage, index total en L).
       # Placé ici (bâche -> chaudière) d'après son nom. Le compteur « session » du même appareil n'est pas utilisé (il repart de zéro : pas un index).
-      - { code: debit_eau_osmosee_chaudiere_total, kind: sensor, protocol: other, status: installed, nature: index, factor: 0.001, max_gap_minutes: 30,
-          model: "Compteur d'eau « Alimentation chaudière » (via Home Assistant, index total en L ; facteur 0,001 : L vers m³)",
+      # 120 minutes : une lecture par heure suffit ; le total reste exact, une consommation peut seulement être comptée jusqu'à deux heures plus tard.
+      - { code: debit_eau_osmosee_chaudiere_total, kind: sensor, protocol: other, status: installed, nature: index, factor: 1, max_gap_minutes: 120,
+          model: "Compteur d'eau « Alimentation chaudière » (via Home Assistant, index total en L)",
           name: { en: "Boiler feed water meter", fr: "Compteur d'eau d'alimentation chaudière", it: "Contatore acqua di alimentazione caldaia" } }
 
   # Circuit de process (synoptique) : C2 -> pompes P01 / P02 -> réservoirs de vide -> formeuses -> bâche récup. -> C4 -> tour -> C2.
@@ -609,6 +638,10 @@ flows:
     resource: eau_sale
     loss: true
     description: { en: "Concentrate discharge", fr: "Rejet du concentrat", it: "Scarico del concentrato" }
+    sources:
+      - { code: est_rejet_osmoseur, kind: estimate, method: flow_ratio,                # 10 L entrés - 1 L produit
+          name: { en: "9 L per litre of RO water", fr: "9 L par litre d'eau osmosée", it: "9 L per litro di acqua osmotizzata" },
+          params: { flow: "osmoseur>cuve_c3:eau_osmosee", ratio: 0.009 } }     # 9 L par L, en m³
   # Pertes : plus de flux « calculé d'un bilan » (le bilan n'existe pas encore : il n'aurait aucune valeur). Une pesée quand il y en a une, sinon une ESTIMATION
   # déclarée (ratio d'un autre flux ou audit) : elles s'affichent comme estimées (≈) et reposent sur les capteurs des flux dont elles dépendent.
   - from: compresseur
@@ -616,10 +649,6 @@ flows:
     resource: air
     loss: true
     description: { en: "Leaky network (normal operation)", fr: "Réseau non étanche (fonctionnement normal)", it: "Rete non a tenuta (funzionamento normale)" }
-    sources:
-      - { code: est_fuites_audit, kind: estimate, method: fixed_rate,
-          name: { en: "Leak survey (ultrasound audit)", fr: "Audit des fuites (ultrasons)", it: "Verifica delle perdite (ultrasuoni)" },
-          params: { quantity_per_hour: 55 } }
   - from: compresseur
     to: pertes_chaleur
     resource: chaleur
@@ -635,8 +664,10 @@ flows:
     loss: true
     description: { en: "Flue gas and casing", fr: "Fumées et enveloppe", it: "Fumi e involucro" }
     sources:
+      # HYPOTHÈSE : 10 kWh par litre de mazout x 12 %. Chaudière à tubes de fumée sans récupérateur : 9 à 10 % dans les fumées (à 220 °C) + 1 à 2 % par l'enveloppe.
+      # À remplacer par le rendement de la dernière attestation d'entretien du brûleur.
       - { code: est_chaleur_chaudiere, kind: estimate, method: flow_ratio,
-          name: { en: "Ratio to the fuel burnt (12 % of the energy)", fr: "Ratio du mazout brûlé (12 % de l'énergie)", it: "Rapporto con l'olio bruciato (12 % dell'energia)" },
+          name: { en: "12 % of the fuel energy (to be confirmed)", fr: "12 % de l'énergie du mazout (à confirmer)", it: "12 % dell'energia dell'olio (da confermare)" },
           params: { flow: "citerne_mazout>chaudiere:mazout", ratio: 1.2 } }
   - from: formeuse_m1
     to: pertes_chaleur
@@ -663,19 +694,11 @@ flows:
     resource: chaleur
     loss: true
     description: { en: "Pre-expansion exhaust", fr: "Rejets de la pré-expansion", it: "Scarichi della preespansione" }
-    sources:
-      - { code: est_chaleur_premousseur, kind: estimate, method: flow_ratio,
-          name: { en: "Ratio to the steam received", fr: "Ratio de la vapeur reçue", it: "Rapporto con il vapore ricevuto" },
-          params: { flow: "accumulateur_vapeur>premousseur:vapeur", ratio: 0.15 } }
   - from: premousseur
     to: dechets_matiere
     resource: polystyrene
     loss: true
     description: { en: "Dust and discarded beads", fr: "Poussières et billes écartées", it: "Polveri e perle scartate" }
-    sources:
-      - { code: est_dechets_premousseur, kind: estimate, method: flow_ratio,
-          name: { en: "1 % of the raw beads", fr: "1 % des billes brutes", it: "1 % delle perle grezze" },
-          params: { flow: "silo_pse_brut>premousseur:polystyrene", ratio: 0.01 } }
   - from: formeuse_m1
     to: dechets_matiere
     resource: polystyrene_preexpanse
@@ -699,8 +722,8 @@ flows:
 
 conversions:
   - { entity: compresseur, input: elec,      output: air,         nominal_ratio: 9.0,  note: "≈ 0,11 kWh par m³ d'air (exemple)" }
-  - { entity: chaudiere,   input: mazout,    output: vapeur,      nominal_ratio: 12.0, note: "kg de vapeur par litre de mazout (exemple)" }
-  - { entity: osmoseur,    input: eau_douce, output: eau_osmosee, nominal_ratio: 0.75, note: "75 % de récupération (exemple)" }
+  - { entity: chaudiere,   input: mazout,    output: vapeur,      nominal_ratio: 12.5, note: "kg de vapeur par litre de mazout (bilan thermique, à confirmer)" }
+  - { entity: osmoseur,    input: eau_douce, output: eau_osmosee, nominal_ratio: 100, note: "L d'eau osmosée par m³ d'eau douce : 10 L pour 1 L (donné par l'usine)" }
   - { entity: premousseur, input: polystyrene, output: polystyrene_preexpanse, nominal_ratio: 0.99,
       note: "1 % de perte de matière (exemple)" }
   - { entity: formeuse_m1, input: polystyrene_preexpanse, output: produit_fini, nominal_ratio: 0.97,

@@ -28,6 +28,8 @@ CAPTEUR DE NIVEAU D'UN STOCK (NOTES_O.md §17.1) : ligne `sensor` rattachée à 
 * Valeur de l'heure H (`storage_reading.level`, ts = H) = niveau À LA FIN de l'heure = DERNIÈRE lecture dans ]H + 1 h - max_gap, H + 1 h] x `factor` ; aucune lecture
   assez proche : PAS de ligne. Lecture négative refusée (`bad_value`). Écrit avec `origin = 'sensor'` : remplace une ligne `simulated` de la même heure, jamais une
   ligne `manual` ; une heure devenue sans lecture perd sa ligne `sensor` (jamais celle d'une autre origine).
+* Une sonde qui ne parle qu'au changement se tait tant que le niveau est stable : `settle_levels` (planificateur, chaque heure) écrit les heures terminées
+  depuis sa dernière lecture, dans la limite de `max_gap_minutes`.
 * Après écriture : `storage.detect_refills` (depuis la première heure modifiée) puis `storage.rebuild_fill_tariffs`, comme la simulation des citernes. Limite
   héritée de `storage.py` : un plein déjà détecté n'est jamais modifié ni supprimé si une correction ultérieure fait disparaître la hausse.
 """
@@ -542,6 +544,7 @@ def aggregate(conn, infos: dict, ranges_by_sensor: dict, now: dt.datetime) -> di
     Retourne {"hours": heures modifiées, "flows": flux rafraîchis, "refills": pleins nouvellement détectés}."""
     from . import sources, storage
     touched: dict[str, list[tuple[dt.datetime, dt.datetime]]] = defaultdict(list)
+    levels: list[tuple[dt.datetime, dt.datetime]] = []
     stocks: dict[tuple[str, str], dt.datetime] = {}
     total = 0
     for sensor_id, ranges in sorted(ranges_by_sensor.items()):
@@ -551,6 +554,7 @@ def aggregate(conn, infos: dict, ranges_by_sensor: dict, now: dt.datetime) -> di
         if hours and info.kind == LEVEL:
             key = (info.entity_code, info.resource_code)
             stocks[key] = min(hours[0], stocks.get(key, hours[0]))
+            levels.append((hours[0], hours[-1] + HOUR))
         elif hours and info.flow_code:
             touched[info.flow_code].append(span)
     refills: list[int] = []
@@ -558,6 +562,9 @@ def aggregate(conn, infos: dict, ranges_by_sensor: dict, now: dt.datetime) -> di
         created = storage.detect_refills(conn, entity, resource, since=since)
         storage.rebuild_fill_tariffs(conn, entity, resource)
         refills.extend(created)
+    if stocks:                                     # un niveau a changé : les flux estimés par le bilan de ce stock sont recalculés
+        for code in sources.balance_flow_codes(conn, stocks):
+            touched[code].extend(levels)
     if touched:                                    # toute l'étendue recalculée : les heures SANS valeur de capteur y basculent aussi sur la source suivante
         every = [edge for spans in touched.values() for span in spans for edge in span]
         # ... mais jamais avant la première donnée réelle de l'usine : l'heure qui précède la première lecture n'a pas de valeur de capteur, et une
@@ -569,6 +576,22 @@ def aggregate(conn, infos: dict, ranges_by_sensor: dict, now: dt.datetime) -> di
     return {"hours": total, "flows": sorted(touched), "refills": refills}
 
 
+def settle_levels(conn, now: dt.datetime) -> dict:
+    """Écrit les niveaux des heures terminées depuis la dernière lecture de chaque capteur de niveau, tant que cette lecture est assez récente (`max_gap_minutes`).
+
+    Une sonde qui ne parle qu'au changement n'envoie rien pendant qu'un niveau est stable : sans cette passe (planificateur, chaque heure), la courbe et les
+    bilans de stock attendraient sa prochaine lecture. À appeler dans une transaction."""
+    rows = _q(conn, """SELECT s.sensor_id, max(r.ts) AS last FROM sensor s JOIN sensor_reading r ON r.sensor_id = s.sensor_id
+                       WHERE s.flow_id IS NULL GROUP BY s.sensor_id""")
+    if not rows:
+        return {"hours": 0, "flows": [], "refills": []}
+    _x(conn, "SELECT sensor_id FROM sensor WHERE sensor_id = ANY(%s::int[]) ORDER BY sensor_id FOR NO KEY UPDATE", ([r["sensor_id"] for r in rows],))
+    infos = {k: v for k, v in load_sensors(conn, ids=[r["sensor_id"] for r in rows]).items() if v.reason is None}
+    ranges = {r["sensor_id"]: [(_rank(r["last"]), min(_rank(now), _rank(r["last"] + infos[r["sensor_id"]].settings.gap) + 1))]
+              for r in rows if r["sensor_id"] in infos}
+    return aggregate(conn, infos, ranges, now)
+
+
 def recompute_sensors(conn, sensor_ids, now: dt.datetime) -> dict:
     """Recalcule TOUTES les heures terminées d'un capteur d'après ses lectures (après un changement de `nature`, `factor`, `rollover` ou `max_gap_minutes`),
     capteurs de niveau compris (`storage_reading`)."""
@@ -577,5 +600,5 @@ def recompute_sensors(conn, sensor_ids, now: dt.datetime) -> dict:
     for sensor_id, info in infos.items():
         first = _q(conn, "SELECT min(ts) AS first FROM sensor_reading WHERE sensor_id = %s", (sensor_id,))[0]["first"]
         if first is not None and info.reason is None:
-            ranges[sensor_id] = [(_rank(first), _rank(now))]
+            ranges[sensor_id] = [(influenced_ranks(_utc(first), info.settings)[0], _rank(now))]    # une lecture pile à l'heure donne aussi le niveau de l'heure qui finit
     return aggregate(conn, infos, ranges, now)

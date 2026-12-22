@@ -13,7 +13,7 @@ Un flux peut avoir **plusieurs sources** : un compteur, un deuxième compteur de
 | **Estimation** | une valeur calculée, quand il n'y a pas de mesure | puissance nominale × temps de marche |
 | **Manuel** | l'index d'un compteur relevé à la main | compteur d'eau de ville relevé chaque lundi |
 
-Les quatre **méthodes d'estimation** :
+Les cinq **méthodes d'estimation** :
 
 | Méthode | Principe |
 |---|---|
@@ -21,6 +21,9 @@ Les quatre **méthodes d'estimation** :
 | **Ratio d'un autre flux** | la valeur d'un autre flux × un ratio (+ un décalage) ; l'air d'une formeuse suit son électricité |
 | **Puissance nominale** | le débit à pleine charge, compté seulement quand un autre flux montre que la machine tourne |
 | **Profil horaire** | un total par jour réparti sur les heures selon une journée type (semaine, week-end) ; le total peut être calé sur les relevés manuels |
+| **Bilan de stock** | ce qui entre ou sort d'une cuve, déduit de la variation de son niveau et de ses autres flux ; par exemple l'eau produite par un osmoseur = hausse de la cuve + eau qui en est partie |
+
+Le **bilan de stock** demande un capteur de niveau sur la cuve. Une sonde n'est précise qu'à 1 % près : la valeur est donc une **moyenne** sur les dernières heures (réglable), pas le débit de l'heure exacte ; le total, lui, reste juste dans la durée. S'il manque le niveau ou la valeur d'un autre flux de la cuve, l'estimation n'a pas de valeur, sauf pour les flux que vous déclarez nuls et pour une livraison (pas de plein détecté = rien de livré).
 
 Un **relevé manuel** se saisit sous forme d'**index** (le chiffre du compteur). flowmon répartit la consommation entre deux relevés sur les heures qui les séparent, à parts égales ou selon un profil horaire.
 

@@ -306,6 +306,15 @@ describe('construction du corps SourceInput', () => {
     expect(buildInput(f).params).toEqual({ flow: 'elec_comp', ratio: 0.8 })
     expect(buildInput({ ...f, offsetPerHour: '-1,5' }).params).toEqual({ flow: 'elec_comp', ratio: 0.8, offset_per_hour: -1.5 })
   })
+  it('estimation bilan de stock : validation, corps envoyé, relecture', () => {
+    const f = { ...named(emptyForm('estimate', 1)), method: 'stock_balance' as const }
+    expect(validateForm({ ...f, windowHours: '0', minChange: '-1' }, CTX).map((p) => p.code)).toEqual(['stock_required', 'window_invalid', 'min_change_invalid'])
+    const full = { ...f, stock: 'cuve', windowHours: '24', ignoredFlows: ['a>cuve:eau'], minChange: '0,15' }
+    expect(validateForm(full, CTX)).toEqual([])
+    const params = { stock: 'cuve', window_hours: 24, ignore: ['a>cuve:eau'], min_change: 0.15 }
+    expect(buildInput(full).params).toEqual(params)
+    expect(buildInput({ ...full, ignoredFlows: [], minChange: '' }).params).toEqual({ stock: 'cuve', window_hours: 24 })
+  })
   it('estimation puissance nominale : la charge en % devient une fraction 0..1', () => {
     const f = { ...named(emptyForm('estimate', 1)), method: 'nominal_power' as const, powerPerHour: '120', runningFlow: 'elec_comp', runningThreshold: '1', loadPercent: '80', idlePerHour: '5' }
     expect(buildInput(f).params).toEqual({ power_per_hour: 120, running_flow: 'elec_comp', running_threshold: 1, load: 0.8, idle_per_hour: 5 })

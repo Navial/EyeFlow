@@ -102,7 +102,7 @@ def _note_reception_change(cur, code: str, settings: tuple, changed: list) -> No
         changed.append(row[0])
 
 
-def _apply_sources(cur, cfg: dict, flow_ids: dict, tz, summary: dict, changed: list | None = None) -> None:
+def _apply_sources(cur, cfg: dict, flow_ids: dict, tz, summary: dict, changed: list | None = None, touched: set | None = None) -> None:
     """Sources `sources:` des flux : créées / mises à jour (origin 'file'), capteurs compris ; celles qui ne sont plus dans le fichier passent
     en `retired` (leurs valeurs restent) ; celles créées dans l'application (origin 'app') ne sont JAMAIS touchées.
 
@@ -111,6 +111,7 @@ def _apply_sources(cur, cfg: dict, flow_ids: dict, tz, summary: dict, changed: l
     """
     stats = summary["sources"] = _stats()
     stats.update({"retired": [], "kept_app": []})
+    before = _source_rules(cur)
     sensors = summary["sensors"]
     kept = []
     for f in cfg["flows"]:
@@ -162,6 +163,33 @@ def _apply_sources(cur, cfg: dict, flow_ids: dict, tz, summary: dict, changed: l
     if stats["retired"]:
         cur.execute("""UPDATE sensor SET status = 'removed' WHERE status <> 'removed'
                           AND sensor_id IN (SELECT sensor_id FROM flow_source WHERE code = ANY(%s::text[]) AND sensor_id IS NOT NULL)""", (stats["retired"],))
+    after = _source_rules(cur)
+    if touched is not None:                                          # flux dont une source est nouvelle, retirée ou réglée autrement
+        touched.update(rule[0] for code in before.keys() | after.keys() if before.get(code) != after.get(code) for rule in (before.get(code), after.get(code)) if rule)
+
+
+def _source_rules(cur) -> dict:
+    """Ce qui décide des valeurs d'une source : {code: (flux, type, méthode, paramètres, priorité, statut, validité)}."""
+    cur.execute("""SELECT s.code, f.code, s.kind, s.method, s.params, s.priority, s.status, s.valid_from, s.valid_to FROM flow_source s JOIN flow f USING (flow_id)""")
+    return {row[0]: row[1:] for row in cur.fetchall()}
+
+
+def _recompute_sources(conn, flow_codes: set, now: dt.datetime) -> None:
+    """Historique des flux dont les sources ont changé, recalculé avec les sources du moment, comme le fait l'application. Un flux en service qui n'a plus AUCUNE source
+    perd les valeurs de référence que ses anciennes ESTIMATIONS avaient calculées : une estimation retirée du fichier ne reste pas affichée. Les valeurs mesurées ou
+    saisies restent, et la série de chaque source retirée aussi (`flow_source_value`)."""
+    from . import sources
+    first = sources.first_real_hour(conn)
+    if not flow_codes or first is None:
+        return
+    with conn.cursor() as cur:
+        cur.execute("""DELETE FROM measurement m USING flow f, flow_source s
+                       WHERE f.flow_id = m.flow_id AND f.active AND f.code = ANY(%s::text[]) AND s.source_id = m.source_id AND s.kind = 'estimate' AND m.origin = 'computed'
+                         AND NOT EXISTS (SELECT 1 FROM flow_source x WHERE x.flow_id = f.flow_id AND x.status <> 'retired')""", (sorted(flow_codes),))
+        cur.execute("SELECT greatest((SELECT max(ts) FROM measurement), (SELECT max(ts) FROM flow_source_value), (SELECT max(ts) FROM storage_reading))")
+        last = cur.fetchone()[0]
+    if last is not None:
+        sources.refresh_all(conn, first, last + dt.timedelta(hours=1), now=now, flow_codes=sorted(flow_codes))
 
 
 def apply_config(conn, cfg: dict, *, allow_site_change: bool = False, now: dt.datetime | None = None) -> dict:
@@ -298,6 +326,7 @@ def apply_config(conn, cfg: dict, *, allow_site_change: bool = False, now: dt.da
         stats["deactivated"] = sorted(c for (c,) in cur.fetchall())
 
         # ---------------------------------------------------------------- capteurs
+        sources_changed: set[str] = set()                 # flux dont les sources changent : leur historique est recalculé plus bas
         reception_changed: list[int] = []                 # capteurs dont les réglages de réception changent : leurs lectures sont relues plus bas (NOTES_O.md §15.1)
         stats = summary["sensors"] = _stats()
         for f in cfg["flows"]:
@@ -347,7 +376,7 @@ def apply_config(conn, cfg: dict, *, allow_site_change: bool = False, now: dt.da
         cur.execute("""UPDATE sensor SET status = 'removed' WHERE entity_code IS NOT NULL AND origin = 'file' AND code <> ALL(%s::text[]) AND status <> 'removed'""", (level_codes,))
 
         # ---------------------------------------------------------------- sources de valeur des flux (NOTES_H.md)
-        _apply_sources(cur, cfg, flow_ids, tz, summary, reception_changed)
+        _apply_sources(cur, cfg, flow_ids, tz, summary, reception_changed, sources_changed)
 
         # ---------------------------------------------------------------- rendements (sans historique : remplacés)
         stats = summary["conversions"] = _stats()
@@ -445,6 +474,7 @@ def apply_config(conn, cfg: dict, *, allow_site_change: bool = False, now: dt.da
     if reception_changed:                                  # valeurs horaires des capteurs réels recalculées avec les nouveaux réglages (rien si aucune lecture reçue)
         from .ingest import recompute_sensors
         recompute_sensors(conn, sorted(set(reception_changed)), now or dt.datetime.now(dt.timezone.utc))
+    _recompute_sources(conn, sources_changed, now or dt.datetime.now(dt.timezone.utc))
     summary["timezone_change"] = None
     if previous_tz is not None and previous_tz != site["timezone"]:
         from .projects import ProjectError, apply_timezone_change

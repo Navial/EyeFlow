@@ -5,6 +5,7 @@ Sans simulation, rien ne rappelait `sources.refresh_all` ni `alerts.evaluate` qu
 de fond (fil démon, même motif que live.py) qui fait une PASSE au démarrage puis à chaque heure pleine (+ la marge de live.py) :
 
   pour chaque projet (projet par défaut d'abord, puis les autres usines) :
+    0. `ingest.settle_levels` : niveau des heures terminées depuis la dernière lecture d'une sonde qui ne parle qu'au changement ;
     1. `sources.refresh_all` sur les `hours` dernières heures terminées (48 par défaut) avec `now` = l'heure réelle : estimations, répartition des
        relevés manuels, valeur de référence, événements de bascule et de dérive ;
     2. `alerts.evaluate(as_of = fin de la fenêtre, since = début de la fenêtre)` : alertes et notifications (idempotent : une alerte déjà connue
@@ -35,7 +36,7 @@ from typing import Callable
 import psycopg
 from psycopg.rows import dict_row
 
-from . import alerts, projects
+from . import alerts, ingest, projects
 from .live import DEFAULT_MARGIN, FALSE_WORDS, TRUE_WORDS, _close, _first_line, last_complete_hour, next_hour_due, utc_now
 
 log = logging.getLogger("flowmon.scheduler")
@@ -162,6 +163,8 @@ def evaluate_project(conn, project: dict, *, now: dt.datetime, hours: int, margi
     with projects.use_schema(conn, schema):
         if _one(conn, "SELECT 1 AS x FROM site") is None:
             return {**result, "status": "skipped", "reason": "no_site"}
+        with conn.transaction():
+            ingest.settle_levels(conn, now)
         result["refresh"] = _refresh(conn, start, end, now)
         result["alerts"] = alerts.evaluate(conn, as_of=end, since=start, notify=notify)
     return result

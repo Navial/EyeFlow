@@ -21,12 +21,15 @@ export const NEUTRAL_PROTOCOL = 'other'
 /** État du matériel proposé à la saisie (`simulated` n'est conservé que pour un capteur qui l'a déjà : voir `hardwareStatusChoices`). */
 /** « Prévu » n'est plus proposé (un capteur existe ou n'existe pas) ; un ancien statut `planned` reste affiché tel quel. */
 export const HARDWARE_STATUSES = ['installed', 'faulty', 'removed'] as const
-export const METHODS: readonly SourceMethod[] = ['fixed_rate', 'flow_ratio', 'nominal_power', 'hourly_profile']
+export const METHODS: readonly SourceMethod[] = ['fixed_rate', 'flow_ratio', 'nominal_power', 'hourly_profile', 'stock_balance']
 export const KINDS: readonly SourceKind[] = ['sensor', 'estimate', 'manual']
 /** Jours ISO : 1 = lundi ... 7 = dimanche. */
 export const ISO_DAYS = [1, 2, 3, 4, 5, 6, 7] as const
 export const DEFAULT_STALE_HOURS = 3
 export const MAX_STALE_HOURS = 720
+/** Bilan de stock : fenêtre la plus longue acceptée par le serveur (une semaine), et celle proposée à l'ajout. */
+export const MAX_BALANCE_WINDOW = 168
+export const DEFAULT_BALANCE_WINDOW = 6
 /** Écart toléré par défaut entre deux sources (en %), appliqué par le serveur quand la source n'a pas de valeur propre (NOTES_H.md §11.1). */
 export const DEFAULT_DRIFT_TOLERANCE = 15
 /** Réglages de lecture d'un capteur par défaut (contrat NOTES_O §15.2). */
@@ -143,6 +146,11 @@ export interface SourceForm {
   totalMode: 'daily' | 'anchor'
   totalPerDay: string
   anchor: string
+  /** Bilan de stock : le stock dont le niveau est mesuré, la fenêtre (heures), les autres flux du stock supposés nuls, la variation négligée. */
+  stock: string
+  windowHours: string
+  ignoredFlows: string[]
+  minChange: string
   // profil horaire (estimation « profil » ET source manuelle répartie selon un profil)
   weekday: string[]
   weekend: string[]
@@ -158,7 +166,7 @@ export function emptyForm(kind: SourceKind, priority: number): SourceForm {
     model: '', hardwareStatus: 'installed', nature: DEFAULT_SENSOR_NATURE, factor: String(DEFAULT_SENSOR_FACTOR), rollover: '', maxGapMinutes: String(DEFAULT_MAX_GAP_MINUTES),
     method: 'fixed_rate', quantityPerHour: '', schedule: [], ratioFlow: '', ratio: '', offsetPerHour: '',
     powerPerHour: '', runningFlow: '', runningThreshold: '0', loadPercent: '100', idlePerHour: '0',
-    totalMode: 'daily', totalPerDay: '', anchor: '', weekday: emptyCells(), weekend: emptyCells(), distribute: 'flat', entry: 'index',
+    totalMode: 'daily', totalPerDay: '', anchor: '', stock: '', windowHours: String(DEFAULT_BALANCE_WINDOW), ignoredFlows: [], minChange: '', weekday: emptyCells(), weekend: emptyCells(), distribute: 'flat', entry: 'index',
   }
 }
 
@@ -203,6 +211,10 @@ export function formFromSource(s: FlowSource): SourceForm {
     f.runningThreshold = typeof p.running_threshold === 'number' ? numberText(p.running_threshold) : '0'
     f.loadPercent = typeof p.load === 'number' ? numberText(Math.round(p.load * 1e4) / 100) : '100'
     f.idlePerHour = typeof p.idle_per_hour === 'number' ? numberText(p.idle_per_hour) : '0'
+    f.stock = asString(p.stock)
+    if (typeof p.window_hours === 'number') f.windowHours = numberText(p.window_hours)
+    f.ignoredFlows = Array.isArray(p.ignore) ? p.ignore.filter((c): c is string => typeof c === 'string') : []
+    f.minChange = numberText(p.min_change)
     f.weekday = asCells(p.weekday)
     f.weekend = asCells(p.weekend)
     if (typeof p.anchor === 'string' && p.anchor) { f.totalMode = 'anchor'; f.anchor = p.anchor } else f.totalPerDay = numberText(p.total_per_day)
@@ -220,13 +232,13 @@ export function formFromSource(s: FlowSource): SourceForm {
 export type FieldKey =
   | 'name' | 'priority' | 'validFrom' | 'validTo' | 'stale' | 'tolerance'
   | 'quantity' | 'schedule' | 'ratioFlow' | 'ratio' | 'offset' | 'power' | 'runningFlow' | 'threshold' | 'load' | 'idle'
-  | 'weekday' | 'weekend' | 'total' | 'anchor' | 'factor' | 'rollover'
+  | 'weekday' | 'weekend' | 'total' | 'anchor' | 'factor' | 'rollover' | 'stock' | 'window' | 'minChange'
 
 export type ProblemCode =
   | 'name_required' | 'priority_invalid' | 'date_invalid' | 'dates_order' | 'stale_invalid' | 'tolerance_invalid'
   | 'quantity_invalid' | 'schedule_days' | 'schedule_hours' | 'flow_required' | 'flow_same' | 'flow_unknown' | 'ratio_invalid' | 'offset_invalid'
   | 'power_invalid' | 'threshold_invalid' | 'load_invalid' | 'idle_invalid' | 'weights_invalid' | 'weights_zero' | 'total_invalid' | 'anchor_required'
-  | 'factor_invalid' | 'rollover_invalid' | 'name_taken'
+  | 'factor_invalid' | 'rollover_invalid' | 'name_taken' | 'stock_required' | 'window_invalid' | 'min_change_invalid'
 
 export interface Problem { field: FieldKey; code: ProblemCode; /** Rang de la plage horaire fautive (champ `schedule`). */ index?: number }
 
@@ -356,6 +368,10 @@ export function validateForm(f: SourceForm, ctx: FormContext): Problem[] {
       const load = f.loadPercent.trim() === '' ? 100 : parseNumber(f.loadPercent)
       if (load === null || load < 0 || load > 100) out.push({ field: 'load', code: 'load_invalid' })
       if (f.idlePerHour.trim() !== '' && parseNonNegative(f.idlePerHour) === null) out.push({ field: 'idle', code: 'idle_invalid' })
+    } else if (f.method === 'stock_balance') {
+      if (!f.stock) out.push({ field: 'stock', code: 'stock_required' })
+      if (parseIntegerIn(f.windowHours, 1, MAX_BALANCE_WINDOW) === null) out.push({ field: 'window', code: 'window_invalid' })
+      if (f.minChange.trim() !== '' && parseNonNegative(f.minChange) === null) out.push({ field: 'minChange', code: 'min_change_invalid' })
     } else {
       out.push(...profileProblems(f))
       if (f.totalMode === 'daily') {
@@ -413,6 +429,12 @@ function estimateParams(f: SourceForm): Record<string, unknown> {
     if (f.runningThreshold.trim() !== '') params.running_threshold = parseNonNegative(f.runningThreshold)
     if (f.loadPercent.trim() !== '') params.load = Math.round((parseNumber(f.loadPercent) ?? 100) * 1e4) / 1e6
     if (f.idlePerHour.trim() !== '') params.idle_per_hour = parseNonNegative(f.idlePerHour)
+    return params
+  }
+  if (f.method === 'stock_balance') {
+    const params: Record<string, unknown> = { stock: f.stock, window_hours: parseIntegerIn(f.windowHours, 1, MAX_BALANCE_WINDOW) }
+    if (f.ignoredFlows.length > 0) params.ignore = [...f.ignoredFlows]
+    if (f.minChange.trim() !== '') params.min_change = parseNonNegative(f.minChange)
     return params
   }
   return { ...profileParams(f), ...(f.totalMode === 'anchor' ? { anchor: f.anchor } : { total_per_day: parseNonNegative(f.totalPerDay) }) }
@@ -506,6 +528,7 @@ const STATE_HINT: Record<SourceState, TKey> = {
  */
 export function stateHintKey(s: Pick<FlowSource, 'state' | 'relayed' | 'kind' | 'method'>): TKey {
   // « Jamais reçu » ne vaut que pour un capteur : une estimation ou des relevés manuels sans valeur disent pourquoi (le flux dont elle dépend n'a pas de valeur, aucun relevé saisi).
+  if (s.state === 'never' && s.kind === 'estimate' && s.method === 'stock_balance') return 'sources.state.never.balance.hint'
   if (s.state === 'never' && s.kind === 'estimate') return s.method === 'flow_ratio' || s.method === 'nominal_power' ? 'sources.state.never.estimateDep.hint' : 'sources.state.never.estimate.hint'
   if (s.state === 'never' && s.kind === 'manual') return 'sources.state.never.manual.hint'
   if (s.state === 'silent' && !s.relayed) return 'sources.state.silent.noRelay.hint'
@@ -631,6 +654,22 @@ export function flowChoices(graph: Pick<GraphResponse, 'edges' | 'nodes' | 'reso
       return { code: e.code, unit: r?.unit ?? '', label: `${r?.name ?? e.resource} : ${nodes.get(e.from_entity) ?? e.from_entity} → ${nodes.get(e.to_entity) ?? e.to_entity}` }
     })
     .sort((a, b) => a.label.localeCompare(b.label))
+}
+
+export interface StockChoice { code: string; name: string; /** Les autres flux de ce stock (même ressource) : ceux que le bilan lit, ou que l'on déclare nuls. */ others: FlowChoice[] }
+
+/** Stocks dont le bilan peut donner ce flux : l'un de ses deux bouts, s'il stocke la ressource du flux. */
+export function stockChoices(graph: Pick<GraphResponse, 'edges' | 'nodes' | 'resources'> | null | undefined, flow: string): StockChoice[] {
+  const own = graph?.edges.find((e) => e.code === flow)
+  if (!graph || !own) return []
+  const labels = new Map(flowChoices(graph, flow).map((c) => [c.code, c]))
+  return graph.nodes
+    .filter((n) => (n.code === own.from_entity || n.code === own.to_entity) && (n.storage ?? []).some((s) => s.resource === own.resource))
+    .map((n) => ({
+      code: n.code, name: n.name,
+      others: graph.edges.filter((e) => e.code !== flow && e.resource === own.resource && (e.from_entity === n.code || e.to_entity === n.code))
+        .flatMap((e) => labels.get(e.code) ?? []).sort((a, b) => a.label.localeCompare(b.label)),
+    }))
 }
 
 // ----------------------------------------------------------------------------- relevés d'index

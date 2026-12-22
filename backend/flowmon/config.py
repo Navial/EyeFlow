@@ -34,7 +34,7 @@ DEFAULT_SENSOR_MAX_GAP_MINUTES = 15
 # Sources de valeur d'un flux (lot H, NOTES_H.md)
 SOURCE_KINDS = ("sensor", "estimate", "manual")
 SOURCE_STATUSES = {"planned", "active", "faulty", "retired"}                # statuts d'une source (estimation, manuel) ; pour un capteur : celui du matériel
-ESTIMATE_METHODS = ("fixed_rate", "flow_ratio", "nominal_power", "hourly_profile")
+ESTIMATE_METHODS = ("fixed_rate", "flow_ratio", "nominal_power", "hourly_profile", "stock_balance")
 DEFAULT_STALE_AFTER_HOURS = 3
 DEFAULT_DRIFT_TOLERANCE_PCT = 15          # écart toléré par défaut (%) entre une source et la source de comparaison (NOTES_H.md §11.1) ; 0 = contrôle désactivé
 SOURCE_CODE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")                # le code sert dans les URL (/sources/{code}) : ni espace ni barre

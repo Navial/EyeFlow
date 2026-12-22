@@ -6,6 +6,23 @@ Le détail des analyses reste dans `NOTES_*.md` ; le Kanban n'est qu'une vue et 
 
 ---
 
+## 22/12/2026
+
+**Usine Fixolite : chaque valeur vient d'un capteur réel, ou n'existe pas.** Révision complète des sources de `config/projects/usine_fixolite.yaml` (tableau « D'où vient chaque valeur » en tête du fichier). Retirées, car reprises du pilote et sans base réelle : électricité de la chaudière (4,5 kW, 115 kWh/jour), mazout fixe (32 L/h), eau de ville fixe (0,33 m³/h), fuites d'air (55 m³/h), air, chaleur et déchets du prémousseur, maximum de 60 L/h du brûleur. Ajoutées : production de l'osmoseur, remplissage et puisage de C5, eau douce et rejet de l'osmoseur, mazout d'après l'eau vaporisée.
+*Raison :* Victor : « la chaudière consomme du mazout et de l'électricité, mais basé sur quoi ? ».
+*Donné par Victor :* l'osmoseur prend 10 L d'eau adoucie pour 1 L d'eau osmosée (9 L à l'égout) ; très bas face aux 50 à 75 % courants en industrie, à contrôler avec le compteur d'eau adoucie.
+*Hypothèses à confirmer, comparées à des équipements courants :* 0,08 L de mazout par litre d'eau (plage 0,074 à 0,086 ; à recaler sur la baisse de la citerne), 12 % de pertes de la chaudière (plage 10 à 15 %).
+*Reporté, faute de mesure :* électricité, air, polystyrène, partage de la vapeur entre machines, boucle C2 / C4, puits, eau adoucie totale (relier le compteur existant).
+
+**L'eau osmosée se compte en litres** (cuve C3 : 15 000 L, confirmé par Victor). L'eau brute et l'eau adoucie restent en m³.
+
+**Méthode d'estimation « bilan de stock » (`stock_balance`, migration 029).** Flux inconnu = variation du niveau de la cuve + autres flux de la cuve, en moyenne glissante sur `window_hours` (une sonde lit à 1 % près). Pas de valeur s'il manque un niveau ou un autre flux ; `ignore` déclare un flux nul ; `min_change` néglige le tremblement de la sonde. Réglable dans l'application.
+
+**Trous dans les niveaux : `max_gap_minutes` de 30 min à 3 jours (citerne, C3) et 7 jours (C1, C2, C5).** Hypothèse : ces sondes ne parlent guère que lorsque le niveau change. Prix à payer : une sonde en panne garde son dernier niveau pendant ce temps. La passe horaire écrit aussi le niveau d'une sonde silencieuse (`ingest.settle_levels`). Remplace la consigne du 18/12 (« relever à 90 min seulement si… »).
+*À vérifier :* cadence réelle des sondes Tuya (`check` du collecteur).
+
+**Recharger un fichier d'usine recalcule l'historique des flux dont les sources ont changé.** Un flux en service sans plus aucune source perd les valeurs que ses estimations retirées avaient calculées (les séries des sources restent en base ; les valeurs mesurées ne bougent pas).
+
 ## 09/12/2026
 
 **Fiche d'un stock : courbe « Niveau du stock ».** Sur la page Consommations, la fiche d'un stock (citerne, silo) affiche l'évolution de son niveau sur la période choisie (heure ou jour), avec la capacité en pointillés. Source : `GET /storage/{code}/level` (déjà existant) : niveau du capteur, ou niveau déduit (« ≈ », trait pointillé), ou calculé. Un trou de relevé reste un trou (jamais 0). La courbe garde TOUTE la période choisie (heure par heure jusqu'à 7 jours, puis jour par jour) : un historique plus court laisse une zone grisée « Pas de relevé » et une note (« Pas de relevé de niveau avant … ; niveau connu pour N points sur M »). Les pleins détectés ou livrés (non écartés) sont marqués « +quantité » sur la courbe (réservé aux personnes qui voient les coûts, comme la liste des pleins).
@@ -176,7 +193,7 @@ Remplace « lecture seule » et « prévu / en défaut / retiré » de la sectio
 - Toute la boucle de process (C2, formeuses, bâche récup., C4, tour) garde la ressource `eau_douce` ; « recyclée » n'est que le nom de la cuve C2.
 - Gardés tels quels : électricité, compresseur, prémousseur, silos, sel, égout, pertes. Le radiateur est gardé (alimenté par COL 2, aller-retour avec M1 à M4). L'eau de pluie va dans C1.
 - Estimations déduites des capteurs réels : C3 -> bâche = alimentation chaudière x 1 (petite bâche) ; vapeur chaudière -> accumulateur = 1 000 kg par m³ d'eau alimentée (plafond : purges non déduites).
-- À faire ensuite : méthode d'estimation « bilan de stock » (flux inconnu = variation du niveau + flux connus) pour le mazout brûlé (baisse de la citerne) et la production de l'osmoseur (sortie + hausse de C3). Limite : 1 % de niveau = 250 L de mazout, 150 L pour C3.
+- (Fait le 22/12/2026) méthode d'estimation « bilan de stock » (flux inconnu = variation du niveau + flux connus) pour le mazout brûlé (baisse de la citerne) et la production de l'osmoseur (sortie + hausse de C3). Limite : 1 % de niveau = 250 L de mazout, 150 L pour C3.
 
 ## Passe finale des écrans (10/12/2026)
 

@@ -10,15 +10,15 @@ Ce module ne dépend ni de la simulation ni de l'API. Les fonctions travaillent 
 (lignes-tuples ou dictionnaires), sont IDEMPOTENTES (rejouables sur la même fenêtre) et ouvrent leur propre transaction
 (un point de sauvegarde si l'appelant en a déjà une) : tout ou rien.
 
-1. ESTIMATIONS (`refresh_estimates`) : quatre méthodes (voir `_estimate_values`) qui lisent la valeur de référence d'AUTRES flux
-   (`measurement`). Sans entrée nécessaire, pas de ligne (jamais 0 inventé). La série d'une estimation est une fonction pure des
+1. ESTIMATIONS (`refresh_estimates`) : cinq méthodes (voir `_estimate_values`) qui lisent la valeur de référence d'AUTRES flux
+   (`measurement`) et, pour `stock_balance`, le niveau relevé d'un stock (`storage_reading`). Sans entrée nécessaire, pas de ligne (jamais 0 inventé). La série d'une estimation est une fonction pure des
    paramètres, de la validité de la source et des entrées : les lignes `computed` de la fenêtre qui ne sont plus produites sont retirées.
 2. SAISIES MANUELLES (`refresh_manual`) : la consommation entre deux relevés d'index est répartie sur les heures de l'intervalle, ou (`entry: day`)
    la quantité saisie pour un jour local est répartie sur les heures de ce jour.
 3. RÉFÉRENCE (`resolve`) : voir `_resolve_flow`. Quand une source est ajoutée, retirée ou réordonnée, rejouer la fenêtre réécrit
    l'historique de référence avec les sources du moment (un statut `retired` ne fournit plus jamais de valeur, même passée :
    pour terminer une source en gardant l'historique, lui donner `valid_to`).
-4. ORDRE : les flux sont traités dans l'ordre des dépendances (tri topologique : une estimation `flow_ratio` / `nominal_power` lit
+4. ORDRE : les flux sont traités dans l'ordre des dépendances (tri topologique : une estimation `flow_ratio` / `nominal_power` / `stock_balance` lit
    un AUTRE flux, qui doit être résolu avant). `refresh_all` est le point d'entrée (simulateur, API) : pour chaque flux, estimations
    puis référence, flux par flux.
 5. VALIDATION (`value_sources_config_errors`) : les règles de la section `sources:` du fichier d'usine. L'API peut l'appeler avec un
@@ -172,10 +172,37 @@ class _Source:
         return self.kind != "estimate"
 
 
-def _flow_dependencies(source: _Source, flow_ids: dict[str, int]) -> set[int]:
+class _StockFlow(NamedTuple):
+    """Flux actif, vu d'un stock : ses deux bouts, sa ressource, et s'il est la livraison déduite d'un stock livré (`storage.refill_flow_id`)."""
+    id: int
+    code: str
+    source: str
+    target: str
+    resource: str
+    delivery: bool
+
+
+def _balance_terms(source: _Source, flows: dict[int, _StockFlow]):
+    """Bilan de stock d'une estimation `stock_balance` : (ressource, signe, entrées, sorties) ; None si le flux ne touche pas le stock.
+
+    signe = +1 : le flux estimé ENTRE dans le stock ; -1 : il en SORT. entrées / sorties : les AUTRES flux actifs du stock (même ressource), sans
+    ceux que `ignore` déclare nuls."""
+    p, own = source.params or {}, flows.get(source.flow_id)
+    stock = p.get("stock")
+    if own is None or stock not in (own.source, own.target):
+        return None
+    ignored = set(p.get("ignore") or [])
+    others = [f for f in flows.values() if f.id != own.id and f.resource == own.resource and f.code not in ignored]
+    return (own.resource, 1 if own.target == stock else -1, [f for f in others if f.target == stock], [f for f in others if f.source == stock])
+
+
+def _flow_dependencies(source: _Source, flow_ids: dict[str, int], flows: dict[int, _StockFlow]) -> set[int]:
     """Flux (autres que le sien) dont la valeur de référence alimente cette estimation."""
     if source.kind != "estimate":
         return set()
+    if source.method == "stock_balance":
+        terms = _balance_terms(source, flows)
+        return {f.id for f in terms[2] + terms[3]} if terms else set()
     key = {"flow_ratio": "flow", "nominal_power": "running_flow"}.get(source.method)
     fid = flow_ids.get((source.params or {}).get(key)) if key else None
     return {fid} if fid is not None and fid != source.flow_id else set()
@@ -187,7 +214,11 @@ class _Context:
     def __init__(self, conn):
         site = _one(conn, "SELECT timezone FROM site")
         self.tz = ZoneInfo(site["timezone"]) if site else UTC
-        flows = _q(conn, "SELECT flow_id, code, active FROM flow")
+        flows = _q(conn, """SELECT f.flow_id, f.code, f.active, f.from_entity, f.to_entity, f.resource_code,
+                                   f.measurement_mode = 'computed' AND COALESCE(z.boundary = 'in', FALSE) AS delivery
+                            FROM flow f JOIN entity e ON e.code = f.from_entity LEFT JOIN zone z ON z.code = e.zone_code""")
+        self.stock_flows = {f["flow_id"]: _StockFlow(f["flow_id"], f["code"], f["from_entity"], f["to_entity"], f["resource_code"], f["delivery"])
+                            for f in flows if f["active"]}
         self.flow_ids = {f["code"]: f["flow_id"] for f in flows}
         self.flow_codes = {f["flow_id"]: f["code"] for f in flows}
         active = {f["flow_id"] for f in flows if f["active"]}
@@ -203,7 +234,7 @@ class _Context:
                                                       r["protocol"], None if r["drift_tolerance_pct"] is None else float(r["drift_tolerance_pct"])))
         for srcs in self.by_flow.values():
             srcs.sort(key=lambda s: (s.priority, s.id))
-        self.deps = {fid: set().union(*(_flow_dependencies(s, self.flow_ids) for s in srcs)) & set(self.by_flow)
+        self.deps = {fid: set().union(*(_flow_dependencies(s, self.flow_ids, self.stock_flows) for s in srcs)) & set(self.by_flow)
                      for fid, srcs in self.by_flow.items()}
         self.order = self._topological()
 
@@ -238,6 +269,21 @@ class _Context:
                         wanted.add(fid)
                         grew = True
         return [fid for fid in self.order if fid in wanted]
+
+    def balances(self, flow_ids) -> dict[int, int]:
+        """Parmi `flow_ids`, les flux portant une estimation `stock_balance` active -> sa fenêtre en heures (la plus longue)."""
+        out: dict[int, int] = {}
+        for fid in flow_ids:
+            for s in self.by_flow.get(fid, []):
+                if s.method == "stock_balance" and s.status == "active" and not estimate_params_errors(s.method, s.params):
+                    out[fid] = max(out.get(fid, 0), int(s.params["window_hours"]))
+        return out
+
+    def balance_flows_of(self, stocks) -> list[str]:
+        """Codes des flux dont une estimation `stock_balance` active lit le niveau d'un de ces stocks {(équipement, ressource)}."""
+        return sorted({self.flow_codes[s.flow_id] for srcs in self.by_flow.values() for s in srcs
+                       if s.method == "stock_balance" and s.status == "active" and s.flow_id in self.stock_flows
+                       and ((s.params or {}).get("stock"), self.stock_flows[s.flow_id].resource) in stocks})
 
 
 # ============================================================================ écriture des séries
@@ -328,7 +374,9 @@ _ESTIMATE_KEYS = {
     "flow_ratio": {"flow", "ratio", "offset_per_hour"},
     "nominal_power": {"power_per_hour", "running_flow", "running_threshold", "load", "idle_per_hour"},
     "hourly_profile": {"weekday", "weekend", "total_per_day", "anchor"},
+    "stock_balance": {"stock", "window_hours", "ignore", "min_change"},
 }
+MAX_BALANCE_WINDOW = 168                          # une semaine : au-delà, la moyenne ne dit plus rien de l'heure affichée
 _MANUAL_KEYS = {"entry", "distribute", "weekday", "weekend"}
 MANUAL_ENTRIES = ("index", "day")                 # saisie : index cumulé d'un compteur (défaut) ou quantité par jour local
 
@@ -378,6 +426,11 @@ def estimate_params_errors(method: str, params) -> list[str]:
         else:
             optional("total_per_day", non_negative, "nombre >= 0 : quantité par jour local")
             optional("anchor", text_code, "code d'une source manuelle du même flux")
+    elif method == "stock_balance":
+        need("stock", text_code, "code du stock dont le niveau est mesuré : un des deux bouts du flux")
+        need("window_hours", lambda v: _int(v) and 1 <= v <= MAX_BALANCE_WINDOW, f"nombre entier d'heures de 1 à {MAX_BALANCE_WINDOW}")
+        optional("ignore", lambda v: isinstance(v, list) and all(text_code(c) for c in v), "liste de codes de flux du stock supposés nuls")
+        optional("min_change", non_negative, "nombre >= 0 : variation de niveau négligée, dans l'unité de la ressource")
     return errors
 
 
@@ -493,14 +546,14 @@ def value_sources_config_errors(cfg) -> list[str]:
                 if s.get("connection") is not None and not isinstance(s["connection"], dict):
                     errors.append(f"{where} : `connection` doit être un dictionnaire")
             elif kind == "estimate":
-                _estimate_errors(s, f, where, flow_codes, manual_codes, errors, edges)
+                _estimate_errors(s, f, where, flow_codes, manual_codes, errors, edges, flows)
             elif kind == "manual":
                 errors += [f"{where} : {e}" for e in manual_params_errors(s.get("params"))]
     errors += _cycle_errors(edges)
     return errors
 
 
-def _estimate_errors(s, flow, where, flow_codes, manual_codes, errors, edges) -> None:
+def _estimate_errors(s, flow, where, flow_codes, manual_codes, errors, edges, flows=()) -> None:
     method = s.get("method")
     if method not in ESTIMATE_METHODS:
         errors.append(f"{where} : méthode '{method}' invalide (attendu : {', '.join(ESTIMATE_METHODS)})")
@@ -523,6 +576,26 @@ def _estimate_errors(s, flow, where, flow_codes, manual_codes, errors, edges) ->
     anchor = params.get("anchor")
     if method == "hourly_profile" and isinstance(anchor, str) and anchor and anchor not in manual_codes:
         errors.append(f"{where} : `anchor` : '{anchor}' n'est pas une source manuelle à relevés d'index (kind: manual, sans `entry: day`) du même flux")
+    if method == "stock_balance" and not shape:
+        _balance_errors(s, flow, where, flows, errors, edges)
+
+
+def _balance_errors(s, flow, where, flows, errors, edges) -> None:
+    """Bilan de stock : `stock` est un bout du flux et reçoit bien cette ressource en `storage` ; `ignore` ne nomme que d'autres flux de ce stock ;
+    l'estimation dépend de tous les flux du stock qu'elle n'ignore pas (cycles)."""
+    stock, own, resource = s["params"]["stock"], flow.get("code"), flow.get("resource")
+    if stock not in (flow.get("from"), flow.get("to")):
+        errors.append(f"{where} : `stock` : '{stock}' n'est ni l'origine ni la destination de ce flux")
+        return
+    if not any(f.get("to") == stock and f.get("resource") == resource and f.get("usage") == "storage" for f in flows):
+        errors.append(f"{where} : `stock` : '{stock}' n'est pas un stock de '{resource}' (aucun flux `usage: storage` de cette ressource n'y entre)")
+        return
+    others = {f["code"] for f in flows if f.get("code") and f["code"] != own and f.get("resource") == resource and stock in (f.get("from"), f.get("to"))}
+    ignored = set(s["params"].get("ignore") or [])
+    for code in sorted(ignored - others):
+        errors.append(f"{where} : `ignore` : '{code}' n'est pas un autre flux du stock '{stock}' pour cette ressource")
+    if s.get("status") != "retired" and own:
+        edges[own] |= others - ignored
 
 
 def _cycle_errors(edges: dict[str, set[str]]) -> list[str]:
@@ -578,6 +651,8 @@ def _estimate_values(conn, ctx: _Context, src: _Source, table: list[_Hour], ws, 
     nominal_power  power_per_hour x load si référence(running_flow) > seuil, sinon idle_per_hour  (rien sans valeur)
     hourly_profile total du jour x poids[heure locale] / somme des poids du type de jour (semaine / week-end) ; le total est
                    `total_per_day`, ou la consommation moyenne par jour de l'intervalle de relevés de la source `anchor`
+    stock_balance  moyenne par heure, sur les `window_hours` heures qui FINISSENT avec l'heure, de ce que le niveau du stock impose à ce flux
+                   (voir `_balance_values`)
     Les paramètres sont ceux que la validation a acceptés ; des paramètres invalides (écrits à la main en base) ne donnent aucune ligne.
     """
     p = src.params or {}
@@ -623,6 +698,54 @@ def _estimate_values(conn, ctx: _Context, src: _Source, table: list[_Hour], ws, 
                 continue
             kind = "weekend" if h.weekend else "weekday"
             out[h.ts] = total * weights[kind][h.hour_int] / sums[kind] if sums[kind] > 0 else 0.0
+    elif src.method == "stock_balance":
+        out = _balance_values(conn, ctx, src, hours, ws, we)
+    return out
+
+
+def _balance_values(conn, ctx: _Context, src: _Source, hours: list[_Hour], ws, we) -> dict:
+    """Bilan de stock : ce qui entre - ce qui sort = la variation du niveau. Le seul flux inconnu du stock s'en déduit.
+
+    Entrée inconnue = hausse du niveau + sorties - autres entrées ; sortie inconnue = entrées - autres sorties - hausse du niveau. Le calcul porte sur les
+    `window_hours` heures qui finissent avec l'heure (une sonde lit à 1 % près : sur une seule heure, l'arrondi l'emporterait sur le débit) et le résultat est
+    étalé à parts égales : moyenne GLISSANTE, donc disponible dès la fin de l'heure et de total exact dans la durée. Négatif (bruit de la sonde) = 0.
+    Pas de ligne s'il manque le niveau à un bout de la fenêtre, ou UNE valeur d'un autre flux du stock. Exceptions : la livraison d'un stock livré
+    (pas de plein détecté = rien de livré) et les flux de `ignore` (supposés nuls par la personne qui règle l'estimation).
+    `min_change` : une variation de niveau qui ne le dépasse pas compte pour nulle (tremblement de la sonde)."""
+    terms = _balance_terms(src, ctx.stock_flows)
+    if terms is None or not hours:
+        return {}
+    resource, sign, entries, exits = terms
+    window, floor = int(src.params["window_hours"]), float(src.params.get("min_change") or 0.0)
+    start = ws - window * HOUR
+    levels = {_utc(ts): level for ts, level in _tuples(
+        conn, "SELECT ts, level FROM storage_reading WHERE entity_code = %s AND resource_code = %s AND ts >= %s AND ts < %s",
+        (src.params["stock"], resource, start, we))}
+    if not levels:
+        return {}
+    known = [(f.delivery, 1 if side is entries else -1, _reference_of(conn, f.id, start, we)) for side in (entries, exits) for f in side]
+    net: dict = {}                                                # entrées - sorties connues de l'heure ; absente = une valeur manque
+    ts = start
+    while ts < we:
+        total = 0.0
+        for delivery, way, values in known:
+            quantity = values.get(ts, 0.0 if delivery else None)
+            if quantity is None:
+                break
+            total += way * quantity
+        else:
+            net[ts] = total
+        ts += HOUR
+    out = {}
+    for h in hours:
+        before, after = levels.get(h.ts - window * HOUR), levels.get(h.ts)
+        span = [net.get(h.ts - k * HOUR) for k in range(window)]
+        if before is None or after is None or None in span:
+            continue
+        change = after - before
+        if abs(change) <= floor + 1e-9:
+            change = 0.0
+        out[h.ts] = max(0.0, sign * (change - math.fsum(span))) / window
     return out
 
 
@@ -1052,7 +1175,8 @@ def _close_orphan_events(conn, ctx: _Context, now, only: set | None = None) -> i
 def refresh_all(conn, start, end, now=None, flow_codes=None) -> dict:
     """Point d'entrée du simulateur et de l'API : relevés manuels, puis, flux par flux dans l'ordre des dépendances, estimations et référence.
 
-    Si `flow_codes` est donné, les flux dont une estimation lit (même de loin) un flux demandé sont recalculés aussi.
+    Si `flow_codes` est donné, les flux dont une estimation lit (même de loin) un flux demandé sont recalculés aussi. Une estimation `stock_balance` lit les
+    heures PRÉCÉDENTES : ses heures terminées qui suivent [start, end[ de moins d'une fenêtre sont donc rejouées aussi (avec les flux qui en dépendent).
     Retourne {"estimates", "manual", "written", "events_opened", "events_closed"}. À appeler dans la transaction de l'appelant.
     """
     now = _aware(now) if now is not None else dt.datetime.now(UTC)
@@ -1073,6 +1197,17 @@ def refresh_all(conn, start, end, now=None, flow_codes=None) -> dict:
                 result["written"] += written
                 result["events_opened"] += opened
                 result["events_closed"] += closed
+            windows = ctx.balances(selected)
+            later = _hours(table[-1].ts + HOUR, min(table[-1].ts + HOUR * (1 + sum(windows.values())), _floor_hour(now))) if windows else []
+            if later:
+                table = _hour_table(later, ctx.tz)
+                affected = set(ctx.select([ctx.flow_codes[fid] for fid in windows], with_dependents=True))
+                for fid in selected:
+                    if fid in affected:
+                        result["estimates"] += _estimate_flow(conn, ctx, fid, table)
+                        _, opened, closed = _resolve_flow(conn, ctx, fid, table, now)
+                        result["events_opened"] += opened
+                        result["events_closed"] += closed
             result["events_closed"] += _close_orphan_events(conn, ctx, now, _requested(ctx, flow_codes))
     return result
 
@@ -1086,6 +1221,11 @@ def first_real_hour(conn) -> dt.datetime | None:
                                      (SELECT min(ts) FROM flow_source_value WHERE origin <> 'computed'),
                                      (SELECT min(ts) FROM storage_reading)) AS first""")
     return _floor_hour(_utc(row["first"])) if row and row["first"] is not None else None
+
+
+def balance_flow_codes(conn, stocks) -> list[str]:
+    """Flux dont une estimation « bilan de stock » lit le niveau d'un de ces stocks {(équipement, ressource)}."""
+    return _Context(conn).balance_flows_of(set(stocks))
 
 
 def source_flow_codes(conn) -> list[str]:

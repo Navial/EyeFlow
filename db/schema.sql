@@ -772,7 +772,8 @@ CREATE TABLE IF NOT EXISTS flow_source (
     name              TEXT,
     name_i18n         JSONB       CHECK (name_i18n IS NULL OR jsonb_typeof(name_i18n) = 'object'),
     sensor_id         INTEGER     REFERENCES sensor(sensor_id) ON DELETE SET NULL,           -- kind = sensor : le matériel
-    method            TEXT        CHECK (method IN ('fixed_rate', 'flow_ratio', 'nominal_power', 'hourly_profile')),   -- kind = estimate
+    method            TEXT        CONSTRAINT flow_source_method_check                                -- kind = estimate ; `stock_balance` : migration 029
+                                  CHECK (method IN ('fixed_rate', 'flow_ratio', 'nominal_power', 'hourly_profile', 'stock_balance')),
     params            JSONB       NOT NULL DEFAULT '{}',
     priority          INTEGER     NOT NULL DEFAULT 100,                                       -- plus petit = prioritaire
     status            TEXT        NOT NULL DEFAULT 'active' CHECK (status IN ('planned', 'active', 'faulty', 'retired')),

@@ -599,7 +599,7 @@ export interface PriceVersionCreate extends PriceVersionBody { resource: string;
 export type SourceKind = 'sensor' | 'estimate' | 'manual'
 /** Nature des lectures d'un capteur : `index` = compteur cumulé (défaut), `rate` = débit ou puissance instantanés. */
 export type SensorNature = 'index' | 'rate'
-export type SourceMethod = 'fixed_rate' | 'flow_ratio' | 'nominal_power' | 'hourly_profile'
+export type SourceMethod = 'fixed_rate' | 'flow_ratio' | 'nominal_power' | 'hourly_profile' | 'stock_balance'
 export type SourceStatus = 'planned' | 'active' | 'faulty' | 'retired'
 /** État CALCULÉ : ok = fournit des valeurs ; silent = actif mais sans valeur récente ; never = actif mais n'a encore jamais fourni de valeur ;
  * les autres = son statut. Qu'une autre source la remplace ou non : `FlowSource.relayed`. */
