@@ -5,7 +5,7 @@ import { useLocalizer } from '../i18n'
 import { getJson, patchJson, postJson, putJson } from './client'
 import type { CostBillResponse, EditableModel, Project, ProjectCreateBody, SaveResult } from './types'
 import type { StockLevelResponse } from './types'
-import type { BalanceResponse, BillResponse, EntityDetail, EntityFlowsResponse, GraphResponse, Resource, SeriesResponse, SiteInfo, TreeNodeDto } from './types'
+import type { EntityDetail, EntityFlowsResponse, GraphResponse, Resource, SeriesResponse, SiteInfo, TreeNodeDto } from './types'
 import { toApiTime } from '../lib/time'
 
 const MINUTE = 60_000
@@ -135,29 +135,6 @@ export function useEntityFlows(entity: string | null, from: string, to: string |
     select: localize,
     enabled: entity !== null && from !== '',
     placeholderData: keepPreviousData,
-    staleTime: 30_000,
-  })
-}
-
-export function useBalance(entity: string | null, from: string, to: string | undefined) {
-  const localize = useLocalizer()
-  return useQuery({
-    queryKey: ['balance', entity, from, to],
-    queryFn: ({ signal }) => getJson<BalanceResponse>(`/entities/${entity}/balance`, { from, to }, signal),
-    select: localize,
-    enabled: entity !== null,
-    staleTime: 60_000,
-  })
-}
-
-/** Facture réelle par ressource sur une période (dates locales, `to` exclu) ; rafraîchie chaque minute si `live`. */
-export function useBill(from: string, to: string, enabled: boolean, live: boolean) {
-  return useQuery({
-    queryKey: ['bill', from, to],
-    queryFn: ({ signal }) => getJson<BillResponse>('/costs/bill', { from, to, group_by: 'resource' }, signal),
-    enabled,
-    placeholderData: keepPreviousData,
-    refetchInterval: live ? MINUTE : false,
     staleTime: 30_000,
   })
 }

@@ -57,7 +57,6 @@ export const WARNING_KEY: Record<string, TKey> = {
 }
 
 // ----------------------------------------------------------------------------- grille horaire (7 jours x 24 h)
-export const DAYS = [1, 2, 3, 4, 5, 6, 7] as const
 export const NO_BAND = -1
 export type Grid = number[][] // grid[jour 0..6][heure 0..23] = indice de plage, ou NO_BAND
 

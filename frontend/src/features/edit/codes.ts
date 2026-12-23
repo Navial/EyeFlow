@@ -2,23 +2,6 @@
 import type { ConfigName } from '../../api/types'
 import { LANGS, type Lang } from '../../i18n/core'
 
-export type NameFields = Record<Lang, string>
-
-/** Nom du fichier -> un champ par langue (encore utilisé par le dialogue des sources d'un flux). Un texte simple (valable pour toutes les langues) va dans le champ anglais. */
-export function nameFields(name: ConfigName | null | undefined): NameFields {
-  const out: NameFields = { en: '', fr: '', it: '' }
-  if (typeof name === 'string') out.en = name
-  else if (name) for (const l of LANGS) out[l] = name[l] ?? ''
-  return out
-}
-
-/** Champs -> ce qu'on écrit : un dictionnaire des langues remplies ; null si aucune ne l'est. */
-export function namePayload(fields: NameFields): Partial<Record<Lang, string>> | null {
-  const out: Partial<Record<Lang, string>> = {}
-  for (const l of LANGS) if (fields[l].trim()) out[l] = fields[l].trim()
-  return Object.keys(out).length ? out : null
-}
-
 /**
  * Texte du champ « Nom » (un seul champ, valable pour toutes les langues) : le texte simple du fichier, sinon sa traduction
  * française, sinon l'anglais, sinon la première langue remplie. Enregistrer l'élément remplace ses traductions par ce texte.

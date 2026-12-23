@@ -1,44 +1,51 @@
 ---
-title: Ajouter et modifier l'usine
-parent: guide
-order: 50
+title: Ajouter et modifier
+parent: configurer
+order: 20
 ---
-Les administrateurs et les responsables peuvent faire évoluer l'usine sans toucher à un fichier : le bouton **Ajouter** (en haut à droite) crée, la modification se fait depuis l'élément concerné.
+Le bouton **Ajouter**, en haut à droite, crée tous les éléments de l'usine.
 
 ![Le menu Ajouter](img:menu-ajouter.png)
 
-## Ce qu'on peut ajouter
+Pour **modifier** : cliquez sur l'équipement ou la flèche, puis sur le crayon. Pour une ressource ou une zone, le crayon se trouve sur sa ligne dans les menus de filtre.
 
-| Élément | À quoi ça sert |
-|---|---|
-| **Équipement** | une chaudière, un fournisseur, une cuve, une sortie… et ses flux |
-| **Ressource** | électricité, eau, matière… avec unité, couleur et pictogramme |
-| **Zone** | un regroupement d'équipements (un niveau de zoom) |
-| **Flux** | une flèche entre deux éléments, pour une ressource ; ouvre l'assistant de l'écran [Flux](wiki:flux) (trajet, puis première source de valeur) |
-| **Projet** | une autre usine, vide ou reprenant ressources et équipements d'une usine existante |
+## Règles communes
 
-## Créer un équipement
+- **Le nom** est le même dans toutes les langues et doit être unique parmi les éléments du même type.
+- **Le code** est proposé d'après le nom. C'est l'identifiant technique ; il ne change plus.
 
-Le formulaire demande le nom, la zone, le pictogramme, puis ses flux. Le **nom** est un seul texte, identique dans toutes les langues de l'interface ; il doit être **unique** parmi les équipements (une zone ou une ressource peut porter le même nom qu'un équipement), sans tenir compte des majuscules ni des espaces au début ou à la fin. Le formulaire le signale tout de suite si le nom est déjà pris. Même règle pour les zones (entre elles) et les ressources (entre elles).
+## Un équipement
 
-Un élément plus ancien peut encore avoir un nom traduit (français, anglais, italien) dans le fichier de l'usine : le formulaire montre son nom français, et l'enregistrer remplace les traductions par ce seul nom. Les éléments qu'on n'enregistre pas gardent leurs traductions. La description d'un flux (écran [Flux](wiki:flux)) suit la même règle, sans obligation d'unicité. Le champ **Documentation** permet de rédiger tout de suite la fiche de l'équipement (rôle, réglages, maintenance…) : voir [Fiches d'équipement](wiki:equipements).
+![Le formulaire d'un équipement](img:form-equipement.png)
 
-Le choix du **pictogramme** propose d'abord les **symboles techniques**, rangés par famille (stockage, machines, chaleur et froid, électricité, instruments…), puis les pictogrammes. Une ressource a aussi ses propres symboles (vapeur, liquide, gaz, granulés…). Dans la vue schématique, un pictogramme courant est remplacé par le symbole équivalent ; un symbole technique choisi est toujours respecté.
+Nom, zone, pictogramme et **documentation** (sa [fiche](wiki:equipements)). En bas du formulaire, **+ Input** et **+ Output** ajoutent ses flux en une fois.
 
-![Le formulaire d'un équipement](img:formulaire-equipement.png)
+![Les flux d'un équipement](img:form-equipement-flux.png)
 
-> **À savoir.** Les flux ne sont jamais repris quand on copie une usine : on les retrace dans le nouveau projet, avec **Ajouter > Flux**.
+## Une ressource
 
-## Les projets (plusieurs usines)
+![Le formulaire d'une ressource](img:form-ressource.png)
 
-Le sélecteur **Projet** (en haut à gauche) permet de passer d'une usine à l'autre. Chaque projet a ses propres équipements, mesures et documentation ; les comptes, eux, sont communs.
+- **Unité** : celle des mesures et des prix. La changer plus tard ne convertit rien.
+- **Famille** : le groupe dans le filtre des ressources.
+- **Euros** : à cocher pour voir ses coûts sur les écrans Usine et Consommations. Il faut aussi un [prix](wiki:prix).
 
-![Changer de projet](img:menu-projets.png)
+## Une zone
 
-Le nom, la description, les horaires et la suppression d'une usine se règlent dans [Paramètres de l'usine](wiki:projet). Un projet neuf est vide : il se remplit en ajoutant des ressources, des zones, des équipements, puis les flux entre eux. Les valeurs apparaissent quand des mesures arrivent.
+![Le formulaire d'une zone](img:form-zone.png)
 
-## Ranger l'ordre des équipements
+Une zone peut en contenir d'autres. Le champ **Extérieur de l'usine** marque les zones d'où l'on reçoit (**Input**) et vers lesquelles on envoie (**Output**). Une zone vide n'apparaît pas sur le schéma.
 
-Dans le filtre **Zones et équipements**, une poignée à gauche de chaque ligne permet de glisser un équipement ou une zone pour changer l'ordre du diagramme.
+## Un flux
 
-> **Côté fichier.** Tout cela est écrit dans le fichier de l'usine (`config/usine_demo.yaml`). Retirer un équipement le désactive : elle disparaît du diagramme mais ses mesures restent. Détails dans le [guide technique](wiki:technique).
+Il se crée avec l'assistant décrit dans [Flux](wiki:flux).
+
+## Changer l'ordre d'affichage
+
+Dans les menus **Zones et équipements** et **Ressources**, saisissez la poignée à gauche d'une ligne et glissez-la. L'ordre vaut pour tout le monde et influence le dessin de l'usine.
+
+## Retirer un élément
+
+L'application ne propose pas de bouton pour retirer un équipement, une ressource, une zone ou un flux. Cela se fait dans le [fichier de l'usine](wiki:fichier-usine), par une personne qui a accès au serveur. L'élément disparaît des écrans et son historique est conservé.
+
+Pour simplement ne plus le voir, décochez-le dans les filtres.

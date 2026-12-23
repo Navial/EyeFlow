@@ -11,7 +11,7 @@
 .dv-picker { display: flex; flex-direction: column; gap: 10px; }
 .dv-picker select { width: 100%; height: 34px; }
 .dv-search { display: flex; align-items: center; gap: 8px; border: 1px solid var(--line-strong); border-radius: 8px; padding: 0 10px; background: var(--surface); }
-.dv-search input { flex: 1; min-width: 0; border: 0; background: none; height: 32px; font: inherit; color: var(--ink); outline: none; }
+.dv-search input[type='search'] { flex: 1; min-width: 0; border: 0; background: none; height: 32px; font: inherit; color: var(--ink); outline: none; }
 .dv-search:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
 .dv-period { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px 10px; margin: 0; min-width: 0; }
 .dv-period legend { font-size: 13px; font-weight: 500; color: var(--ink-2); padding: 0 4px; }

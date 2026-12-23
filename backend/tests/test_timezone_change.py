@@ -6,8 +6,6 @@ ordinaire ; la voie « agrégat continu » (suppression / recréation de l'agré
 Fuseaux d'essai : très éloigné (Pacific/Auckland, +12 / +13 h), décalages de 30 et 45 minutes (Asia/Kolkata, Asia/Kathmandu).
 """
 import datetime as dt
-import os
-from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import psycopg
@@ -26,11 +24,10 @@ from flowmon.auth.store import create_user  # noqa: E402
 from flowmon.config import read_config  # noqa: E402
 from flowmon.live import LOCK_KEY  # noqa: E402
 from flowmon.loader import apply_config, apply_migrations  # noqa: E402
+from helpers import URL, check_test_db, demo_without_sources, needs_db  # noqa: E402
 
-URL = os.environ.get("TEST_DATABASE_URL")
-pytestmark = pytest.mark.skipif(not URL, reason="TEST_DATABASE_URL non défini (base de test PostgreSQL requise)")
+pytestmark = needs_db
 
-ROOT = Path(__file__).resolve().parents[2]
 TABLES = ("flow_source_event flow_source_reading flow_source_value flow_source storage_refill storage_reading measurement price_hourly sensor "
           "conversion tariff_period tariff flow entity zone price_series resource site config_load app_session app_user")
 ADMIN = ("tz-admin@example.test", "tz-admin-password")
@@ -45,12 +42,9 @@ HOURS = 168
 
 @pytest.fixture(scope="module")
 def env(tmp_path_factory):
-    name = psycopg.conninfo.conninfo_to_dict(URL).get("dbname") or ""
-    assert name.endswith("_test"), f"refus de vider la base '{name}' : le nom doit finir par _test"
+    check_test_db()
     folder = tmp_path_factory.mktemp("tz")
-    raw = yaml.safe_load((ROOT / "config" / "usine_demo.yaml").read_text(encoding="utf-8"))
-    for f in raw["flows"]:
-        f.pop("sources", None)
+    raw = demo_without_sources()
     cfg_path = folder / "usine.yaml"
     cfg_path.write_text(yaml.safe_dump(raw, allow_unicode=True, sort_keys=False), encoding="utf-8")
     with psycopg.connect(URL, autocommit=True) as conn:
@@ -187,10 +181,15 @@ def test_the_continuous_aggregate_statements_come_from_schema_sql():
     assert len(statements) == 2 and "'Asia/Kolkata'" in statements[0] and "Europe/Brussels" not in "".join(statements)
 
 
-def test_refresh_without_timescale_does_nothing(env):
+def aggregate_kind():
+    """`continuous` sur une base TimescaleDB, `view` sur un PostgreSQL ordinaire : les deux sont pris en charge."""
     with psycopg.connect(URL, autocommit=True) as conn:
-        assert projects.daily_aggregate_kind(conn) == "view"
-        assert projects.refresh_daily_aggregate(conn) is False
+        return projects.daily_aggregate_kind(conn)
+
+
+def test_refresh_only_acts_on_a_continuous_aggregate(env):
+    with psycopg.connect(URL, autocommit=True) as conn:
+        assert projects.refresh_daily_aggregate(conn) is (aggregate_kind() == "continuous")
 
 
 # ----------------------------------------------------------------------------- fichier, base, audit, permissions
@@ -202,7 +201,7 @@ def test_file_database_and_audit_follow(admin, env, brussels):
     rows = q("SELECT action, actor_email, project_code, details FROM public.audit_log WHERE action = 'config.timezone_change' ORDER BY audit_id DESC LIMIT 1")
     assert len(rows) == 1 and rows[0]["actor_email"] == ADMIN[0]
     d = rows[0]["details"]
-    assert d["changes"] == {"timezone": ["Europe/Brussels", "Asia/Kolkata"]} and d["aggregate"] == "view"
+    assert d["changes"] == {"timezone": ["Europe/Brussels", "Asia/Kolkata"]} and d["aggregate"] == aggregate_kind()
     assert set(d["rebased"]) == {"tariffs", "sources"}
 
 
@@ -363,7 +362,7 @@ def test_loading_a_file_with_another_zone_applies_the_change_too(env, admin, bru
         with conn.transaction():
             summary = apply_config(conn, cfg)
         assert summary["timezone_change"]["from"] == "Europe/Brussels" and summary["timezone_change"]["to"] == "Asia/Kolkata"
-        assert summary["timezone_change"]["aggregate"]["kind"] == "view"
+        assert summary["timezone_change"]["aggregate"]["kind"] == aggregate_kind()
     assert "Asia/Kolkata" in q("SELECT pg_get_viewdef('measurement_daily'::regclass) AS d")[0]["d"]
     assert {k.astimezone(UTC): v for k, v in days_of().items()} == expected_days("Asia/Kolkata")
     again = read_config(env[1])                                                 # le fichier du test dit toujours Bruxelles : on y revient

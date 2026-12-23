@@ -136,7 +136,7 @@ def load(conn, folder: Path = FOLDER, *, force: bool = False, translate: tuple[s
         images[name] = wiki.store_image(conn, user_id, name, base64.b64encode(path.read_bytes()).decode())["url"]
         report.images += 1
 
-    # 2. pages : créées si absentes (le rangement n'est fixé qu'à la création)
+    # 2. pages : créées si absentes (le rangement n'est fixé qu'à la création, ou avec `force`)
     ids: dict[str, int] = {}
     existing = {r["slug"]: r["id"] for r in conn.execute("SELECT id, slug FROM wiki_page WHERE slug IS NOT NULL").fetchall()}
     parent_of = {slug: next((v.parent for v in group if v.parent), None) for slug, group in by_slug.items()}
@@ -151,12 +151,14 @@ def load(conn, folder: Path = FOLDER, *, force: bool = False, translate: tuple[s
 
     for slug in sorted(by_slug, key=lambda s: (depth(s), min(v.order for v in by_slug[s]), s)):        # les parents avant leurs sous-pages
         source = next((v for v in by_slug[slug] if v.lang == "fr"), by_slug[slug][0])
-        if slug in existing:
-            ids[slug] = existing[slug]
-            continue
         parent_id = ids.get(source.parent) if source.parent else None
         if source.parent and parent_id is None:
             parent_id = existing.get(source.parent)
+        if slug in existing:
+            ids[slug] = existing[slug]
+            if force:                                    # rangement livré, même si quelqu'un a déplacé la page
+                _place(conn, ids[slug], parent_id, source.order, by_slug)
+            continue
         ids[slug] = wiki.create_page(conn, user_id, source.lang, source.title, "", parent_id, slug=slug)
         conn.execute("UPDATE wiki_translation SET seed_hash = NULL WHERE page_id = %s", (ids[slug],))
         _place(conn, ids[slug], parent_id, source.order, by_slug)
@@ -211,10 +213,6 @@ def _seed_version(conn, page_id: int, v: SeedVersion, body: str, force: bool, re
         report.updated.append(label)
     else:
         report.kept.append(label)
-
-
-def _source_lang(conn, page_id: int) -> str:
-    return conn.execute("SELECT source_lang FROM wiki_page WHERE id = %s", (page_id,)).fetchone()["source_lang"]
 
 
 def _auto(conn, page_id: int, slug: str, lang: str, report: Report, factory, user_id) -> None:

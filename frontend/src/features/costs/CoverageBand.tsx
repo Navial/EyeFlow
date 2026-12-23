@@ -1,7 +1,7 @@
 import { ChevronDown } from 'lucide-react'
 import { Icon } from '../../components/Icon'
 import { useT } from '../../i18n'
-import { coverageText, fmtShare } from '../../lib/provenance'
+import { coverageText } from '../../lib/provenance'
 import { coverageView } from './model'
 import { useCoverage } from './useCoverage'
 
@@ -46,22 +46,5 @@ export function CoverageBand({ period, resourceName }: { period: Period | null; 
         ))}
       </ul>
     </details>
-  )
-}
-
-/** Version compacte pour la bande de la vue Usine : « 82 % mesuré · 18 % estimé » (téléphone : « 18 % estimé »). */
-export function CoverageChip({ period, live }: { period: Period | null; live?: boolean }) {
-  const t = useT()
-  const view = coverageView(useCoverage(period, { live }).data)
-  if (!view) return null
-  const text = coverageText({ measured_share: view.measured, estimated_share: view.estimated })
-  return (
-    <span className="cost-res prov-cover-mini" title={`${t('prov.coverage.label')} : ${text}`}>
-      <span className="cost-stat">
-        <span className="cost-k cost-long">{t('prov.coverage.label')}</span>
-        <b className="cost-long">{text}</b>
-        <b className="cost-short">{t('prov.estimatedPct', { pct: fmtShare(view.estimated) })}</b>
-      </span>
-    </span>
   )
 }

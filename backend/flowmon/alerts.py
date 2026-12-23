@@ -32,11 +32,12 @@ from typing import Any, Callable, Iterable
 from zoneinfo import ZoneInfo
 
 import psycopg
-from psycopg.rows import dict_row, tuple_row
+from psycopg.rows import tuple_row
 from psycopg.types.json import Jsonb
 
 from . import schedule as sched
 from . import storage
+from .db import floor_hour, query as _q
 
 log = logging.getLogger("flowmon.alerts")
 
@@ -57,10 +58,6 @@ MIN_BASELINE_POINTS = 4                          # ... au moins 4 points
 
 # États d'une heure pour une règle
 BREACH, NORMAL, UNKNOWN, SKIP = "breach", "normal", "unknown", "skip"
-
-
-def floor_hour(ts: dt.datetime) -> dt.datetime:
-    return ts.astimezone(UTC).replace(minute=0, second=0, microsecond=0)
 
 
 def _hours(start: dt.datetime, end: dt.datetime) -> list[dt.datetime]:
@@ -499,11 +496,6 @@ def message_of(rule: str, detail: dict) -> dict:
 
 
 # ============================================================================ base de données : lecture
-def _q(conn, sql, params=None) -> list[dict]:
-    with conn.cursor(row_factory=dict_row) as cur:
-        return cur.execute(sql, params).fetchall()
-
-
 def data_end(conn) -> dt.datetime | None:
     """Fin (exclue) des données : heure qui suit la dernière mesure."""
     row = _q(conn, "SELECT max(ts) AS last FROM measurement")[0]
@@ -763,10 +755,6 @@ def _subjects_stock(conn, hours, start, end, params) -> list[Subject]:
 
 
 # ---------------------------------------------------------------------------- règles en miroir (événements de sources)
-def _source_names(row) -> tuple[str | None, dict | None]:
-    return row["name"] or row["code"], row["name_i18n"]
-
-
 def _mirror_events(conn, since: dt.datetime) -> list[dict]:
     return _q(conn, """SELECT e.event_id, e.flow_id, e.kind, e.started_at, e.ended_at, e.detail, f.code AS flow_code, f.from_entity, f.to_entity, f.is_loss,
                               f.resource_code, r.unit, s.code AS source_code, s.name AS source_name, s.name_i18n AS source_names

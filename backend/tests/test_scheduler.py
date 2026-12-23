@@ -5,9 +5,7 @@ Réglages et fenêtre : sans base. Le reste : VRAIE base PostgreSQL de test (`TE
 posées par le test (aucune valeur du simulateur).
 """
 import datetime as dt
-import os
 import time
-from pathlib import Path
 
 import psycopg
 import psycopg.conninfo
@@ -20,10 +18,8 @@ from flowmon.auth.store import create_user
 from flowmon.config import read_config
 from flowmon.loader import apply_config, apply_migrations
 from flowmon.scheduler import SchedulerSettingError, SchedulerSettings
+from helpers import URL, check_test_db, demo_without_sources, needs_db
 
-URL = os.environ.get("TEST_DATABASE_URL")
-needs_db = pytest.mark.skipif(not URL, reason="TEST_DATABASE_URL non défini (base de test PostgreSQL requise)")
-ROOT = Path(__file__).resolve().parents[2]
 UTC = dt.timezone.utc
 H = dt.timedelta(hours=1)
 FLOW = "tableau_elec>formeuse:elec"
@@ -91,19 +87,10 @@ def test_cli_has_the_evaluate_command_and_the_serve_option():
 
 
 # ============================================================================ base de test
-def sql(query, params=()):
-    with psycopg.connect(URL, autocommit=True, row_factory=dict_row) as conn:
-        cur = conn.execute(query, params)
-        return cur.fetchall() if cur.description else []
-
-
 @pytest.fixture(scope="module")
 def db(tmp_path_factory):
-    name = psycopg.conninfo.conninfo_to_dict(URL).get("dbname") or ""
-    assert name.endswith("_test"), f"refus de vider la base '{name}' : le nom doit finir par _test"
-    raw = yaml.safe_load((ROOT / "config" / "usine_demo.yaml").read_text(encoding="utf-8"))
-    for f in raw["flows"]:
-        f.pop("sources", None)                         # aucune source de la démo : le test pose les siennes
+    check_test_db()
+    raw = demo_without_sources()
     path = tmp_path_factory.mktemp("cfg") / "usine.yaml"
     path.write_text(yaml.safe_dump(raw, allow_unicode=True, sort_keys=False), encoding="utf-8")
     with psycopg.connect(URL, autocommit=True) as conn:

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import type { IngestToken, SensorRow } from '../../../api/sensors'
 import { setCurrentLang } from '../../../i18n/core'
 import {
-  DEFAULT_SENSOR_SORT, NO_SENSOR_FILTERS, applySensorFilters, collectorUrl, filterSensors, hasSensorFilters, healthText, hoursSinceReading, listedSensors, nextSensorSort,
+  DEFAULT_SENSOR_SORT, NO_SENSOR_FILTERS, applySensorFilters, collectorUrl, hasSensorFilters, healthText, hoursSinceReading, listedSensors, nextSensorSort,
   offReason, sensorCounts, sensorHealth, sensorLink, sensorTarget, sensorView, sortSensors, sortSensorsBy, sortTokens, tokenName, viewHint,
 } from './model'
 
@@ -60,10 +60,6 @@ describe('liste des capteurs', () => {
   it('pastille : les NOK (ni les OK ni les simulés n’en ont)', () => {
     expect(sensorCounts(ALL)).toEqual({ nok: 4 })
     expect(sensorCounts([ok, simulated])).toEqual({ nok: 0 })
-  })
-  it('un filtre garde les capteurs de son état ; sans filtre, tous', () => {
-    expect(filterSensors(ALL, 'nok').map((s) => s.code)).toEqual(['planned', 'never', 'silent', 'older'])
-    expect(filterSensors(ALL, null)).toHaveLength(6)
   })
   it('tri : le muet depuis le plus longtemps d’abord, puis jamais reçu, hors service, OK, simulés', () => {
     expect(sortSensors(ALL).map((s) => s.code)).toEqual(['older', 'silent', 'never', 'planned', 'ok', 'sim'])

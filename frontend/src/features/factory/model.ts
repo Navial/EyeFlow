@@ -135,6 +135,9 @@ export interface DisplayEdge {
   simulated: boolean
 }
 
+/** Somme de deux quantités dont l'une peut manquer : « 0 + inconnu » reste inconnu (jamais 0), « 5 + inconnu » vaut au moins 5. */
+export const addQuantity = (a: number | null, b: number | null): number | null => (a === null || b === null ? (a || b || null) : a + b)
+
 /** Réunit les flux qui relient les mêmes deux nœuds pour la même ressource ; supprime ceux internes à un groupe replié. */
 export function aggregateEdges(
   edges: GraphEdge[], s: Structure, collapsed: ReadonlySet<string>, accept: (e: GraphEdge) => boolean = () => true,
@@ -153,7 +156,7 @@ export function aggregateEdges(
       cur.count++
       cur.codes.push(e.code)
       members.get(key)!.push(e)
-      if (e.quantity !== null) cur.quantity = (cur.quantity ?? 0) + e.quantity
+      cur.quantity = addQuantity(cur.quantity, e.quantity)
       if (e.cost !== undefined && e.cost !== null) cur.cost = (cur.cost ?? 0) + e.cost
       if (e.gain !== undefined && e.gain !== null) cur.gain = (cur.gain ?? 0) + e.gain
       if (cur.mode !== e.mode) cur.mode = 'mixed'
@@ -203,7 +206,7 @@ export function chipsByNode(edges: DisplayEdge[]): Map<string, Chip[]> {
     const key = `${dir}:${e.resource}:${e.isLoss}`
     const c = m.get(key)
     if (c) {
-      if (e.quantity !== null) c.quantity = (c.quantity ?? 0) + e.quantity
+      c.quantity = addQuantity(c.quantity, e.quantity)
       if (e.cost !== null) c.cost = (c.cost ?? 0) + e.cost
       if (e.gain !== null) c.gain = (c.gain ?? 0) + e.gain
       shares.get(c)!.push({ weight: e.quantity, share: e.estimatedShare })
@@ -287,45 +290,4 @@ export function widthScale(edges: DisplayEdge[]): (e: DisplayEdge) => number {
     const m = max.get(e.resource) ?? 0
     return q > 0 && m > 0 ? 2.5 + 9.5 * Math.sqrt(q / m) : 1.6
   }
-}
-
-// ----------------------------------------------------------------------------- bandeau « argent »
-type PricedEdge = Pick<GraphEdge, 'resource' | 'from_entity' | 'to_entity' | 'quantity' | 'cost' | 'unit_price' | 'price_period'>
-
-/**
- * Facture de l'heure d'une ressource : somme des coûts des flux qui sortent d'une source (achats moins injection).
- * Un flux de quantité nulle coûte 0 même sans tarif (pas de livraison de mazout cette heure-là : 0 €, pas « — »).
- * Null s'il n'y a aucun flux chiffrable (ressource sans tarif ce jour-là).
- */
-export function hourBill(edges: readonly PricedEdge[], roles: Pick<NodeRoles, 'isIn'>): number | null {
-  const costs = edges
-    .filter((e) => roles.isIn(e.from_entity) || roles.isIn(e.to_entity))
-    .map((e) => e.cost ?? (e.quantity === 0 ? 0 : null))
-    .filter((c): c is number => c !== null)
-  return costs.length ? costs.reduce((a, c) => a + c, 0) : null
-}
-
-/**
- * Part (0..1) de la facture de l'heure calculée sur des quantités estimées : même flux que `hourBill`, pondérés par la valeur absolue de leur coût
- * (un revenu pèse comme une dépense). 0 si rien n'est chiffrable ou si rien n'est estimé.
- */
-export function hourBillShare(edges: readonly (PricedEdge & Pick<GraphEdge, 'estimated_share'>)[], roles: Pick<NodeRoles, 'isIn'>): number {
-  return weightedShare(
-    edges
-      .filter((e) => roles.isIn(e.from_entity) || roles.isIn(e.to_entity))
-      .filter((e) => e.cost !== null && e.cost !== undefined)
-      .map((e) => ({ weight: e.cost, share: e.estimated_share })),
-  )
-}
-
-/**
- * Prix à afficher pour une ressource : le plus gros achat de l'heure (flux d'une source vers autre chose qu'une source). Sans achat
- * cette heure-là (la citerne de mazout n'est livrée que de temps en temps), le prix de ce que le stock fournit : son prix moyen.
- */
-export function stripPrice(edges: readonly PricedEdge[], roles: Pick<NodeRoles, 'isIn' | 'isStock'>): { price: number | null; period: string | null } {
-  const biggest = (from: (e: string) => boolean, notTo?: (e: string) => boolean) => edges
-    .filter((e) => from(e.from_entity) && (notTo === undefined || !notTo(e.to_entity)) && (e.unit_price ?? 0) > 0)
-    .sort((a, b) => (b.quantity ?? 0) - (a.quantity ?? 0))[0]
-  const edge = biggest(roles.isIn, roles.isIn) ?? biggest(roles.isStock)
-  return { price: edge?.unit_price ?? null, period: edge?.price_period ?? null }
 }

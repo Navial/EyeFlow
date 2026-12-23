@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, Request, Response
 from psycopg.rows import tuple_row
 from pydantic import BaseModel, ConfigDict, Field
 
-from .. import audit, projects
+from .. import audit, projects, wiki, wiki_seed
 from ..config import ConfigError, parse_config
 from ..loader import LoaderError, apply_config
 from ..auth.ratelimit import LoginRateLimiter
@@ -123,7 +123,18 @@ def create_project(body: ProjectCreate, request: Request, conn=Depends(get_conn)
             raise
         finally:
             conn.row_factory = row_factory
+    _load_docs(conn, schema, code)
     return {"code": code, "name": body.name, "is_default": False}
+
+
+def _load_docs(conn, schema: str, code: str) -> None:
+    """Pages de documentation livrées avec l'application. Un échec n'annule pas la création : `flowmon load-docs` les recharge."""
+    try:
+        with projects.use_schema(conn, schema):
+            wiki_seed.load(conn)
+            wiki.adopt_entity_descriptions(conn)
+    except Exception:
+        log.warning("documentation non chargée pour le projet '%s'", code, exc_info=True)
 
 
 def _site_of(conn, origin: dict | None) -> dict:

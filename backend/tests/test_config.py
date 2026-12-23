@@ -1,12 +1,11 @@
 """Tests de la validation de configuration (sans base de données)."""
-from pathlib import Path
 
 import pytest
 import yaml
 
 from flowmon.config import ConfigError, normalize, parse_config, read_config, validate
+from helpers import ROOT, estimate, sensor
 
-ROOT = Path(__file__).resolve().parents[2]
 DEMO = ROOT / "config" / "usine_demo.yaml"
 
 
@@ -441,14 +440,6 @@ def mini_raw(**sources_by_flow):
 def source_errors(**sources_by_flow):
     errors, _ = validate(normalize(mini_raw(**sources_by_flow)))
     return errors
-
-
-def sensor(code="s1", **extra):
-    return {"code": code, "kind": "sensor", "protocol": "modbus", **extra}
-
-
-def estimate(code, method, **params):
-    return {"code": code, "kind": "estimate", "method": method, "params": params}
 
 
 WEEKDAY = [0] * 6 + [1, 3, 4, 4, 4, 4, 3, 4, 4, 4, 3, 1] + [0] * 6

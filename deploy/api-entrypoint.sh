@@ -7,7 +7,7 @@ FACTORY="${FLOWMON_CONFIG:-config/usine_demo.yaml}"
 echo ">> Chargement du fichier d'usine ($FACTORY) et des migrations"
 flowmon load-config "$FACTORY"
 
-# Pages de documentation livrées avec l'application (idempotent ; ne remplace jamais un texte modifié dans l'application).
+# Pages de documentation livrées avec l'application, dans toutes les usines (idempotent ; ne remplace jamais un texte modifié dans l'application).
 # Un échec ici ne doit pas empêcher l'API de démarrer.
 echo ">> Chargement de la documentation livrée"
 flowmon load-docs || echo ">> Avertissement : la documentation livrée n'a pas pu être chargée (l'application démarre quand même)"

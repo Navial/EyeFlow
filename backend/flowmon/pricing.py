@@ -26,9 +26,9 @@ import uuid
 from decimal import ROUND_HALF_UP, Decimal
 from zoneinfo import ZoneInfo
 
-from psycopg.rows import dict_row
 
-RHYTHMS = ("fixed", "schedule", "market", "period", "delivery")
+from .db import execute as _x, query as _q, query_one as _one
+
 WRITABLE = ("fixed", "schedule", "market", "period")           # les rythmes qu'on peut saisir (delivery est dérivé des pleins)
 STATUSES = ("estimated", "confirmed")
 ALL_DAYS = [1, 2, 3, 4, 5, 6, 7]
@@ -42,22 +42,6 @@ class PricingError(Exception):
     def __init__(self, code: str, status: int = 422, detail: str | None = None):
         super().__init__(code)
         self.code, self.status, self.detail = code, status, detail or code.replace("_", " ").capitalize()
-
-
-def _q(conn, sql, params=None) -> list[dict]:
-    with conn.cursor(row_factory=dict_row) as cur:
-        cur.execute(sql, params)
-        return cur.fetchall() if cur.description else []
-
-
-def _one(conn, sql, params=None) -> dict | None:
-    rows = _q(conn, sql, params)
-    return rows[0] if rows else None
-
-
-def _x(conn, sql, params=None) -> None:
-    with conn.cursor() as cur:
-        cur.execute(sql, params)
 
 
 # ============================================================================ validation

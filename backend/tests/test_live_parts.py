@@ -5,8 +5,6 @@ sans `TEST_DATABASE_URL` (base VIDÉE, nom finissant par `_test`).
 """
 import datetime as dt
 import logging
-import os
-from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import psycopg
@@ -19,11 +17,8 @@ from flowmon.live import (ALL_PARTS, LiveSettings, LiveSimulator, SimulationSett
                           settings_from_env, simulation_parts)
 from flowmon.loader import apply_config
 from flowmon.simulator import HOUR, generate, load_sim_config, split_series
+from helpers import ROOT, URL, needs_db
 
-URL = os.environ.get("TEST_DATABASE_URL")
-needs_db = pytest.mark.skipif(not URL, reason="TEST_DATABASE_URL non défini (base de test PostgreSQL requise)")
-
-ROOT = Path(__file__).resolve().parents[2]
 UTC = dt.timezone.utc
 TZ = ZoneInfo("Europe/Brussels")
 TABLES = ("storage_refill storage_reading storage_delivery storage_gauge flow_source_event flow_source_reading flow_source_value flow_source measurement "
@@ -170,16 +165,6 @@ class FakeClock:
 
     def __call__(self):
         return self.now
-
-
-@pytest.fixture(scope="module")
-def cfg():
-    return read_config(ROOT / "config" / "usine_demo.yaml")
-
-
-@pytest.fixture(scope="module")
-def sim():
-    return load_sim_config(ROOT / "config" / "usine_demo.simulation.yaml")
 
 
 @pytest.fixture(scope="module")

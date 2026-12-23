@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from .auth_deps import COST_KEYS, costs_visible, error, hide_costs
 from .i18n import Names, get_names
 from .queries import SERIES_COLUMNS, check_value, compute_series, series_rows
-from .util import (Period, floor_hour, format_param, get_conn, get_site, granularity_param, local_iso, parse_time,
+from .util import (Period, format_param, get_conn, get_site, granularity_param, local_iso, parse_time,
                    period_params, select_flows, table_response)
 
 router = APIRouter(tags=["Analyses"])

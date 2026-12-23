@@ -6,7 +6,6 @@ et la base doit avoir un nom finissant par `_test`. Ces tests n'ont besoin d'auc
 """
 import datetime as dt
 import logging
-import os
 import re
 import threading
 
@@ -26,34 +25,17 @@ from flowmon.auth.ratelimit import LoginRateLimiter, RegistrationLimiter  # noqa
 from flowmon.auth.settings import AuthSettings  # noqa: E402
 from flowmon.auth.tokens import hash_token  # noqa: E402
 from flowmon.loader import apply_migrations  # noqa: E402
+from helpers import JSON, URL, check_test_db, error_code as code, make_user, needs_db, run_cli, sql as execute, sql as rows  # noqa: E402
 
-URL = os.environ.get("TEST_DATABASE_URL")
-pytestmark = pytest.mark.skipif(not URL, reason="TEST_DATABASE_URL non défini (base de test PostgreSQL requise)")
+pytestmark = needs_db
 
 PW = "passe-de-test-1"
-JSON = {"Content-Type": "application/json"}
 ADMIN_FIELDS = {"id", "email", "display_name", "role", "status", "language", "created_at", "approved_at", "last_login_at",
                 "must_change_password"}
 ME_FIELDS = {"id", "email", "display_name", "role", "status", "language", "must_change_password", "permissions"}
 
 
 # --------------------------------------------------------------------- outils
-def rows(sql, params=()):
-    with psycopg.connect(URL, autocommit=True, row_factory=dict_row) as conn:
-        return conn.execute(sql, params).fetchall()
-
-
-def execute(sql, params=()):
-    with psycopg.connect(URL, autocommit=True) as conn:
-        conn.execute(sql, params)
-
-
-def make_user(email, password=PW, role="viewer", status="active", **kw):
-    with psycopg.connect(URL, autocommit=True) as conn:
-        return store.create_user(conn, email=email, password=password, display_name=kw.pop("display_name", email.split("@")[0]),
-                                 role=role, status=status, **kw)
-
-
 def u(path):
     return "/api/v1" + path
 
@@ -78,15 +60,9 @@ def logged_in(app, email, password=PW):
     return c
 
 
-def code(r, status):
-    assert r.status_code == status, f"{r.status_code} {r.text}"
-    return r.json().get("code")
-
-
 @pytest.fixture(autouse=True)
 def clean_accounts():
-    name = psycopg.conninfo.conninfo_to_dict(URL).get("dbname") or ""
-    assert name.endswith("_test"), f"refus de vider la base '{name}' : le nom doit finir par _test"
+    check_test_db()
     with psycopg.connect(URL, autocommit=True) as conn:
         apply_migrations(conn)                       # une base de test créée avant la migration 002 est rattrapée
         conn.execute("TRUNCATE app_session, app_user RESTART IDENTITY CASCADE")
@@ -745,12 +721,6 @@ def test_deleting_a_user_deletes_their_sessions():
 
 
 # --------------------------------------------------------------------- ligne de commande
-def run_cli(capsys, *argv):
-    code_ = cli.main(["--database-url", URL, *argv])
-    out = capsys.readouterr()
-    return code_, out.out, out.err
-
-
 def test_cli_create_list_and_reset(capsys, client):
     code_, out, _ = run_cli(capsys, "create-user", "--email", "Chef@Example.Test", "--name", "Le Chef", "--role", "admin",
                             "--password", "chef-passe-1")

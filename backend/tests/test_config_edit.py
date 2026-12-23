@@ -1,14 +1,13 @@
 """Modifications ciblées du fichier d'usine (config_edit) : sans base de données."""
 import difflib
-from pathlib import Path
 
 import pytest
 import yaml
 
 from flowmon import config_edit as ce
 from flowmon.config import ConfigError, parse_config
+from helpers import ROOT, changed_region
 
-ROOT = Path(__file__).resolve().parents[2]
 DEMO = (ROOT / "config" / "usine_demo.yaml").read_text(encoding="utf-8")
 
 
@@ -209,18 +208,6 @@ def test_resource_groups_order_is_written_before_the_resources_and_replaced_next
 # ----------------------------------------------------------------------------- update_flow (PATCH /flows/{code}, NOTES_H.md §11.2)
 def flow_of(text: str, code: str) -> dict:
     return next(f for f in yaml.safe_load(text)["flows"] if ce.flow_code(f) == code)
-
-
-def changed_region(before: str, after: str) -> tuple[list[str], list[str]]:
-    """Plage contiguë de lignes qui diffère (hors début et fin communs) : (avant, après)."""
-    a, b = before.splitlines(), after.splitlines()
-    i = 0
-    while i < min(len(a), len(b)) and a[i] == b[i]:
-        i += 1
-    j = 0
-    while j < min(len(a), len(b)) - i and a[-1 - j] == b[-1 - j]:
-        j += 1
-    return a[i:len(a) - j], b[i:len(b) - j]
 
 
 def test_update_flow_changes_only_what_is_given_and_leaves_the_rest_of_the_file_alone():

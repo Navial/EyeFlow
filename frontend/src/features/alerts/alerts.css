@@ -68,11 +68,10 @@
 .al-ack-info q { quotes: '« ' ' »'; font-style: italic; }
 
 /* ---- acquittement */
-.al-ack-form { display: flex; flex-direction: column; gap: 12px; min-width: min(480px, 80vw); }
-.al-ack-form textarea {
+.al-ack textarea {
   font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--line-strong); border-radius: 8px; padding: 8px 10px; resize: vertical; width: 100%;
 }
-.al-ack-form textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-color: var(--accent); }
+.al-ack textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-color: var(--accent); }
 .al-ack-alert { margin: 0; }
 .al-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 
@@ -134,7 +133,6 @@
   .al-day-actions { justify-content: flex-start; }
   .al-day-name { padding-top: 0; }
   .al-bar { grid-template-columns: 90px 1fr; }
-  .al-ack-form { min-width: 0; }
   .al-side .btn { flex: 1 1 auto; justify-content: center; }
 }
 @media (pointer: coarse) {

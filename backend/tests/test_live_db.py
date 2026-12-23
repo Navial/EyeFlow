@@ -5,25 +5,21 @@ Les horloges sont simulées : aucun test n'attend l'heure réelle.
 """
 import datetime as dt
 import logging
-import os
 import threading
 import time
-from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import psycopg
 import psycopg.conninfo
 import pytest
 
-from flowmon.config import read_config
 from flowmon.live import LiveError, LiveSettings, LiveSimulator, last_simulated_hour
 from flowmon.loader import apply_config
 from flowmon.simulator import HOUR, apply_data_gaps, generate, generate_prices, load_sim_config, split_series, write_measurements, write_prices
+from helpers import ROOT, URL, check_test_db, needs_db
 
-URL = os.environ.get("TEST_DATABASE_URL")
-pytestmark = pytest.mark.skipif(not URL, reason="TEST_DATABASE_URL non défini (base de test PostgreSQL requise)")
+pytestmark = needs_db
 
-ROOT = Path(__file__).resolve().parents[2]
 UTC = dt.timezone.utc
 TZ = ZoneInfo("Europe/Brussels")
 TABLES = ("storage_refill storage_reading flow_source_event flow_source_reading flow_source_value flow_source measurement price_hourly sensor "
@@ -51,19 +47,8 @@ class FakeClock:
 
 
 @pytest.fixture(scope="module")
-def cfg():
-    return read_config(ROOT / "config" / "usine_demo.yaml")
-
-
-@pytest.fixture(scope="module")
-def sim():
-    return load_sim_config(ROOT / "config" / "usine_demo.simulation.yaml")
-
-
-@pytest.fixture(scope="module")
 def db(cfg):
-    name = psycopg.conninfo.conninfo_to_dict(URL).get("dbname") or ""
-    assert name.endswith("_test"), f"refus de vider la base '{name}' : le nom doit finir par _test"
+    check_test_db()
     with psycopg.connect(URL, autocommit=True) as conn:
         conn.execute(f"TRUNCATE {TABLES.replace(' ', ', ')} RESTART IDENTITY CASCADE")
         with conn.transaction():

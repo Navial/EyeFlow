@@ -3,7 +3,7 @@ import { ApiError } from '../../../api/client'
 import { ErrorText } from '../../../components/ErrorText'
 import { Notice } from '../../../components/Form'
 import { useT } from '../../../i18n'
-import { fmtHourStart, zonedParts } from '../../../lib/time'
+import { fmtHourStart } from '../../../lib/time'
 import { dataErrorKey, isRepeatedHour, offsetLabel } from './model'
 
 /** Instant courant, relu chaque minute : une heure qui vient de se terminer devient visible (et corrigeable) sans recharger la page. */
@@ -36,6 +36,3 @@ export function hourText(t: string, tz: string): string {
   if (Number.isNaN(e)) return t
   return isRepeatedHour(t, tz) ? `${fmtHourStart(e, tz)} (${offsetLabel(t)})` : fmtHourStart(e, tz)
 }
-
-/** Heure murale sur deux chiffres : tri visuel dans les infobulles de graphique. */
-export const wallHour = (t: string, tz: string): number => zonedParts(Date.parse(t), tz).h

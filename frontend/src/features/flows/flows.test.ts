@@ -3,7 +3,7 @@ import type { FlowOverview, FlowSource, SourceEvent } from '../../api/types'
 import { setCurrentLang } from '../../i18n/core'
 import {
   NO_FILTERS, DEFAULT_SORT, alertCount, buildCreateBody, buildPatch, canCompare, comparisonSource, controlRows, descriptionText, draftFrom, filterFlows, findExisting,
-  flowCode, flowCounts, flowEvents, fold, groupByResource, hasFilters, hasNoValue, hasSensorIssue, isEstimated, isAlerting, isDirty, isWithoutSource, newFlowProblems, nextSort, originRank, originState, parseStep,
+  flowCode, flowCounts, flowEvents, fold, groupByResource, hasFilters, hasNoValue, hasSensorIssue, isEstimated, isAlerting, isWithoutSource, newFlowProblems, nextSort, originRank, originState, parseStep,
   pathLabel, sensorIssueText, sortFlows, toleranceValue, trajetProblems, usageSummary, hasLowPct, isLowPct, lowPctProblems, parseLowPct, type NewFlowDraft,
 } from './model'
 
@@ -208,7 +208,6 @@ describe('modification du trajet', () => {
   const base = flow('a>b:elec', { max: 40, description: 'Atelier' })
   it('rien changé = rien à envoyer', () => {
     expect(buildPatch(base, draftFrom(base))).toEqual({})
-    expect(isDirty(base, draftFrom(base))).toBe(false)
   })
   it('seulement les champs modifiés', () => {
     expect(buildPatch(base, { ...draftFrom(base), max: '60' })).toEqual({ max: 60 })

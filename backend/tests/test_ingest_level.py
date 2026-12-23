@@ -6,8 +6,6 @@ nom en `_test`). Décor : la démo SANS ses `sources:`, dont le capteur de la ci
 toutes les lectures sont posées par le test.
 """
 import datetime as dt
-import os
-from pathlib import Path
 
 import psycopg
 import psycopg.conninfo
@@ -18,21 +16,14 @@ from psycopg.rows import dict_row
 from flowmon.config import ConfigError, parse_config, read_config
 from flowmon.ingest import LEVEL, Settings, hour_value
 from flowmon.loader import apply_config, apply_migrations
+from helpers import JSON, URL, check_test_db, demo_without_sources, drop_project_schemas, needs_db, october as at, sql  # noqa: E402
 
-URL = os.environ.get("TEST_DATABASE_URL")
-needs_db = pytest.mark.skipif(not URL, reason="TEST_DATABASE_URL non défini (base de test PostgreSQL requise)")
-ROOT = Path(__file__).resolve().parents[2]
 UTC = dt.timezone.utc
 TANK, OIL, SENSOR = "citerne_mazout", "mazout", "niv_citerne_mazout"
 ADMIN = ("lvl-admin@example.test", "lvl-admin-password")
-JSON = {"Content-Type": "application/json"}
 TABLES = ("audit_log sensor_reading flow_source_day flow_source_event flow_source_reading flow_source_value flow_source storage_refill storage_delivery "
           "storage_gauge storage_reading measurement price_hourly sensor conversion tariff_period tariff flow entity zone price_series resource site "
           "config_load app_session app_user")
-
-
-def at(day, hour, minute=0, second=0):
-    return dt.datetime(2026, 10, day, hour, minute, second, tzinfo=UTC)
 
 
 NOW = at(28, 12, 30)
@@ -70,22 +61,13 @@ def test_a_reading_older_than_max_gap_before_the_end_gives_no_level_never_zero()
 
 
 # ============================================================================ base
-def sql(query, params=()):
-    with psycopg.connect(URL, autocommit=True, row_factory=dict_row) as conn:
-        cur = conn.execute(query, params or None)
-        return cur.fetchall() if cur.description else []
-
-
 def _drop_project_schemas(conn):
-    for (name,) in conn.execute("SELECT schema_name FROM information_schema.schemata WHERE schema_name LIKE 'p\\_%'").fetchall():
-        conn.execute(f'DROP SCHEMA "{name}" CASCADE')
+    drop_project_schemas(conn)
     conn.execute("DELETE FROM project WHERE NOT is_default")
 
 
 def demo(**level_sensor):
-    raw = yaml.safe_load((ROOT / "config" / "usine_demo.yaml").read_text(encoding="utf-8"))
-    for f in raw["flows"]:
-        f.pop("sources", None)
+    raw = demo_without_sources()
     tank = next(e for e in raw["entities"] if e["code"] == TANK)
     tank["level_sensor"] = {"code": SENSOR, "protocol": "modbus", "status": "installed", "model": "Sonde d'essai", **level_sensor}
     return raw
@@ -105,8 +87,7 @@ from flowmon.auth.store import create_user  # noqa: E402
 
 @pytest.fixture(scope="module")
 def setup(tmp_path_factory):
-    name = psycopg.conninfo.conninfo_to_dict(URL).get("dbname") or ""
-    assert name.endswith("_test"), f"refus de vider la base '{name}' : le nom doit finir par _test"
+    check_test_db()
     path = tmp_path_factory.mktemp("lvl") / "usine.yaml"
     write(path, demo())
     with psycopg.connect(URL, autocommit=True) as conn:

@@ -8,17 +8,14 @@ malgré les incidents, (4) le déterminisme : une heure, un jour ou deux mois d'
 import copy
 import datetime as dt
 import statistics
-from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pytest
 
-from flowmon.config import read_config
-from flowmon.simulator import (HOUR, SimulationError, apply_data_gaps, drift_checkpoints, generate, generate_prices, load_sim_config, manual_reading_times,
+from flowmon.simulator import (HOUR, SimulationError, apply_data_gaps, drift_checkpoints, generate, generate_prices, manual_reading_times,
                                parse_data_gaps, parse_incidents, price_gaps, sensor_bias_at, sensor_is_mute, sensor_models, validate_scenarios)
 from flowmon.tank_sim import simulate_levels, tank_params
 
-ROOT = Path(__file__).resolve().parents[2]
 UTC = dt.timezone.utc
 TZ = ZoneInfo("Europe/Brussels")
 TOL = 1e-3
@@ -28,16 +25,6 @@ FIVE_WEEKS_AGO = TODAY - dt.timedelta(days=35)
 
 def local(*a):
     return dt.datetime(*a, tzinfo=TZ).astimezone(UTC)
-
-
-@pytest.fixture(scope="module")
-def cfg():
-    return read_config(ROOT / "config" / "usine_demo.yaml")
-
-
-@pytest.fixture(scope="module")
-def sim():
-    return load_sim_config(ROOT / "config" / "usine_demo.simulation.yaml")
 
 
 def plain(sim, **changes):
@@ -229,7 +216,6 @@ def test_forgotten_mould_heating_only_burns_electricity_outside_production(cfg, 
     _, _, q0 = run(cfg, plain(sim), local(2026, 11, 10), local(2026, 11, 12))
     for i, t in enumerate(ts):
         extra = q("tableau_elec", "formeuse", "elec")[i] - q0("tableau_elec", "formeuse", "elec")[i]
-        hour = t.astimezone(TZ)
         producing = q("silo_pse", "formeuse", "polystyrene_preexpanse")[i] > 0
         if producing:
             assert extra == pytest.approx(0.0, abs=1e-3), t

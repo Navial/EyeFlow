@@ -48,7 +48,6 @@ UTC = dt.timezone.utc
 # Les 8 tables de données qui portent une origine `simulated` (toutes ont une colonne `ts`).
 TABLES = ("measurement", "flow_source_value", "flow_source_reading", "price_hourly",
           "storage_reading", "storage_refill", "storage_delivery", "storage_gauge")
-STORAGE_TABLES = ("storage_reading", "storage_refill", "storage_delivery", "storage_gauge")
 SOURCE_TABLES = ("measurement", "flow_source_value", "flow_source_reading")     # période à recalculer côté sources
 DERIVED_TABLES = ("flow_source_event", "alert", "alert_notification")
 

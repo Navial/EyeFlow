@@ -3,7 +3,6 @@ import base64
 import hashlib
 import re
 import string
-from pathlib import Path
 
 import pytest
 
@@ -14,8 +13,7 @@ from flowmon.auth.passwords import (MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, RE
 from flowmon.auth.ratelimit import LoginRateLimiter
 from flowmon.auth.settings import AuthSettings, SettingsError
 from flowmon.auth.tokens import hash_token, new_token, plausible_token
-
-ROOT = Path(__file__).resolve().parents[2]
+from helpers import ROOT
 
 
 # --------------------------------------------------------------------- hachage des mots de passe

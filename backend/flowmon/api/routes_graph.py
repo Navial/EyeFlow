@@ -369,7 +369,7 @@ def storage_level(code: str, period: Period = Depends(period_params), granularit
                   conn=Depends(get_conn)):
     """Selon `storage.level_mode` : `sensor` = relevés du capteur de niveau ; `deduced` = niveau déduit (jauge + livraisons - sorties), `estimated: true` ;
     sinon niveau calculé entrées - sorties (stock rempli par un équipement), comme avant. `net_change` = variation du niveau dans la période."""
-    e = _entity_or_404(conn, code)
+    _entity_or_404(conn, code)
     if not conn.execute("SELECT 1 FROM flow WHERE to_entity = %s AND usage = 'storage' AND active", (code,)).fetchone():
         raise HTTPException(422, f"'{code}' n'est pas un stock (aucune entrée d'usage « stockage »)")
     stored = storage.stock_resources(conn, code)

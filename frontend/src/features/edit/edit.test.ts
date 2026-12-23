@@ -1,16 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { codeFromName, displayName, nameFields, nameKey, namePayload, nameTakenBy, nameVariants, parseQuantity, singleName, uniqueCode } from './codes'
+import { codeFromName, displayName, nameKey, nameTakenBy, nameVariants, parseQuantity, singleName, uniqueCode } from './codes'
 
 describe('noms traduits', () => {
-  it('un texte simple remplit le champ anglais ; un dictionnaire, chaque langue', () => {
-    expect(nameFields('Boiler')).toEqual({ en: 'Boiler', fr: '', it: '' })
-    expect(nameFields({ en: 'Steam', fr: 'Vapeur' })).toEqual({ en: 'Steam', fr: 'Vapeur', it: '' })
-    expect(nameFields(null)).toEqual({ en: '', fr: '', it: '' })
-  })
-  it('seules les langues remplies sont écrites ; aucune = null', () => {
-    expect(namePayload({ en: ' Shredder ', fr: '', it: 'Trituratore' })).toEqual({ en: 'Shredder', it: 'Trituratore' })
-    expect(namePayload({ en: ' ', fr: '', it: '' })).toBeNull()
-  })
   it('nom affiché : la langue demandée, sinon l’anglais, sinon une autre, sinon le code', () => {
     expect(displayName({ en: 'Steam', fr: 'Vapeur' }, 'fr')).toBe('Vapeur')
     expect(displayName({ en: 'Steam', fr: 'Vapeur' }, 'it')).toBe('Steam')

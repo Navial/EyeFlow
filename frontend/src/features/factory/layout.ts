@@ -34,7 +34,7 @@ function getElk() {
   return elkPromise
 }
 
-const GROUP_PADDING = '[top=44,left=16,bottom=16,right=16]'
+const GROUP_PADDING = '[top=58,left=16,bottom=16,right=16]'
 const SCHEMA_PADDING = '[top=48,left=18,bottom=16,right=18]'
 
 /**

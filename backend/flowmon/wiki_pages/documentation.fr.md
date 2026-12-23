@@ -1,38 +1,43 @@
 ---
 title: Documentation
 parent: guide
-order: 60
+order: 70
 ---
-Cette page explique la documentation elle-même : une petite encyclopédie intégrée, en trois langues, que tout le monde lit et que les responsables écrivent.
+L'écran que vous lisez. Il contient les pages livrées avec l'application, les [fiches de vos équipements](wiki:equipements) et toutes les pages que vous ajoutez : consignes, procédures, contacts.
 
-![La page Documentation](img:documentation.png)
+![L'écran Documentation](img:documentation.png)
 
-## Naviguer
+## Trouver une page
 
-- **L'arbre** à gauche range les pages en sections et sous-sections. Les petites flèches déplient ; sur téléphone, il s'ouvre via « Toutes les pages ».
-- **La recherche** parcourt les titres et le texte des pages.
-- **Sur cette page** (à droite) liste les titres de la page ; un clic y mène.
-- Le **fil d'Ariane** indique où l'on est, et « Dans cette section » propose les sous-pages.
+- L'**arbre** à gauche range les pages en dossiers.
+- La **recherche** lit les titres et les textes. Elle ignore les accents et tolère les petites fautes.
+- **Sur cette page**, à droite, liste les titres.
+- Un clic sur une **image** l'agrandit.
+
+## Écrire
+
+Réservé aux administrateurs et aux responsables.
+
+1. **Nouvelle page**, ou **Sous-page** depuis une page existante.
+2. Rédigez : titres, listes, tableaux, liens, images (5 Mo au plus).
+3. **Enregistrer**. Tout le monde voit la page aussitôt.
+
+**Déplacer** range une page ailleurs ; on peut aussi la glisser dans l'arbre. La clé à molette de la barre d'outils insère un **lien vers un équipement**, qui ouvre l'écran Usine centré sur lui.
+
+Si un collègue a modifié la page pendant que vous écriviez, l'enregistrement est refusé et rien n'est écrasé.
 
 ## Les langues
 
-Chaque page existe en français, anglais et italien. L'onglet de langue montre l'état de chaque version :
+Chaque page peut exister en français, anglais et italien. Si la vôtre manque, la page s'affiche dans sa langue d'origine, avec un bandeau.
 
 | Étiquette | Sens |
 |---|---|
-| **source** | la langue dans laquelle la page a été écrite |
-| **automatique** | traduite par DeepL, pas encore relue |
-| **à mettre à jour** | le texte source a changé depuis |
-| *(rien)* | écrite ou relue par une personne |
+| **source** | la langue d'origine |
+| **automatique** | traduite par une machine, pas encore relue |
+| **à mettre à jour** | l'original a changé depuis |
 
-Si votre langue manque, la page s'affiche dans la langue source, avec un bandeau.
+Le bouton **Traduire automatiquement** n'apparaît que si le service DeepL est configuré sur le serveur. Le texte de la page lui est alors envoyé.
 
-## Écrire (administrateurs et responsables)
+## Les pages livrées avec l'application
 
-- **Nouvelle page** ou **Sous-page** ; **Modifier** ouvre l'éditeur (gras, listes, tableaux, liens, images).
-- **Déplacer** range la page ailleurs dans l'arbre ; on peut aussi glisser les pages dans l'arbre pour changer l'ordre.
-- **Traduire automatiquement** envoie le texte à DeepL. Une traduction relue par une personne n'est jamais remplacée sans confirmation ; **Marquer comme relue** valide une traduction.
-- Les images (PNG, JPEG, GIF, WebP, 5 Mo au plus) s'insèrent avec le bouton image de la barre d'outils.
-- Le bouton **Lien vers un équipement** crée un lien qui ouvre l'écran Usine sur cet équipement. Chaque équipement peut aussi avoir sa propre fiche : voir [Fiches d'équipement](wiki:equipements).
-
-> **À savoir.** Les pages livrées avec l'application sont rechargées à chaque mise à jour **sans écraser** ce que vous avez modifié.
+Vous pouvez les modifier : une mise à jour de flowmon ne remplace **jamais** une page que vous avez retouchée. En revanche, une page livrée que vous supprimez revient au redémarrage suivant.

@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import type { SiteSchedule } from '../../api/alertTypes'
 import {
-  WORKDAYS, buildSchedulePayload, closureOverlaps, closureProblems, copyDay, daySummary, draftFromSchedule, emptyDraft, formatTime, hasAnyInterval, intervalProblems,
+  WORKDAYS, buildSchedulePayload, closureOverlaps, closureProblems, copyDay, daySummary, draftFromSchedule, emptyWeek, formatTime, hasAnyInterval, intervalProblems,
   isScheduleDirty, isScheduleValid, isValidDate, newClosure, normalizeTime, parseTime, type ClosureDraft, type ScheduleDraft, type Weekday,
 } from './schedule'
 
 const week = (over: Partial<Record<Weekday, [string, string][]>> = {}): ScheduleDraft['weekly'] => {
-  const w = emptyDraft().weekly
+  const w = emptyWeek()
   for (const [d, list] of Object.entries(over)) w[Number(d) as Weekday] = list.map(([start, end]) => ({ start, end }))
   return w
 }
@@ -140,7 +140,7 @@ describe('brouillon et corps de PUT /site/schedule', () => {
     expect(isScheduleDirty(server, removed)).toBe(true)
   })
   it('« au moins un intervalle » : sans aucun, les horaires comptent comme non déclarés', () => {
-    expect(hasAnyInterval(emptyDraft())).toBe(false)
+    expect(hasAnyInterval({ weekly: emptyWeek(), closures: [] })).toBe(false)
     expect(hasAnyInterval({ weekly: week({ 7: [['', '']] }), closures: [] })).toBe(false)
     expect(hasAnyInterval({ weekly: week({ 7: [['08:00', '12:00']] }), closures: [] })).toBe(true)
   })

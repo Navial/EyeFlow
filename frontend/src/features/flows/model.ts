@@ -253,8 +253,6 @@ export function buildPatch(f: DraftSource, d: TrajetDraft): FlowPatchBody {
   return patch
 }
 
-export const isDirty = (f: Parameters<typeof buildPatch>[0], d: TrajetDraft): boolean => Object.keys(buildPatch(f, d)).length > 0
-
 // ----------------------------------------------------------------------------- assistant : création
 export interface NewFlowDraft extends TrajetDraft { resource: string; from: string; to: string }
 export type NewFlowProblem = 'ends' | 'same' | 'max_invalid' | 'exists'

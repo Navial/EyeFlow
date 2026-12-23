@@ -36,12 +36,6 @@ export function docsHref(page?: number | null, lang?: DocLang | null, edit = fal
 /** Adresse de l'écran Usine cadré sur un équipement, panneau d'information ouvert (`#/usine?entity=chaudiere`). */
 export const equipmentHref = (code: string): string => `#/usine?entity=${encodeURIComponent(code)}`
 
-/** Code de l'équipement visé par une adresse `#/usine?entity=...` (ou par son paramètre `entity`), sinon null. */
-export function equipmentOfHref(href: string): string | null {
-  const m = /^#\/usine\?(.*)$/.exec(href)
-  return m ? new URLSearchParams(m[1]).get('entity') : null
-}
-
 /**
  * Début d'une fiche pour le panneau de l'écran Usine : sans images, tableaux ni blocs de code (que le panneau ne sait pas dessiner),
  * coupé à la fin d'un paragraphe quand le texte dépasse `max` caractères. `more` : il reste du texte dans la fiche.
@@ -118,9 +112,6 @@ export function pieces(text: string, marks: readonly (readonly [number, number])
   if (at < text.length) out.push({ text: text.slice(at), mark: false })
   return out
 }
-
-/** Version « relue » : le même texte réenregistré par une personne (le serveur la marque alors comme écrite à la main). */
-export const isAutomatic = (origin: 'manual' | 'auto'): boolean => origin === 'auto'
 
 // ----------------------------------------------------------------------------- arborescence
 export interface DocNode {

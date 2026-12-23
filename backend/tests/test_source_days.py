@@ -9,30 +9,23 @@ un jour de 25 heures : fin de l'heure d'été). Horloge de l'application figée 
 """
 import datetime as dt
 import json
-import os
-import shutil
-from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import psycopg
 import psycopg.conninfo
 import pytest
 import yaml
-from psycopg.rows import dict_row
 
 from flowmon import audit, sources
 from flowmon.config import read_config
 from flowmon.loader import apply_config, apply_migrations
+from helpers import JSON, ROOT, URL, call, check_test_db, demo_without_sources, needs_db, open_session as login, sql  # noqa: E402
 
-URL = os.environ.get("TEST_DATABASE_URL")
-needs_db = pytest.mark.skipif(not URL, reason="TEST_DATABASE_URL non défini (base de test PostgreSQL requise)")
-ROOT = Path(__file__).resolve().parents[2]
 UTC = dt.timezone.utc
 BRUSSELS = ZoneInfo("Europe/Brussels")
 F1, F4 = "tableau_elec>osmoseur:elec", "tableau_elec>formeuse:elec"
 ADMIN = ("day-admin@example.test", "day-admin-password")
 PASSWORD = "day-password-1"
-JSON = {"Content-Type": "application/json"}
 NOW = dt.datetime(2026, 10, 28, 12, tzinfo=UTC)
 START = dt.datetime(2026, 10, 21, 22, tzinfo=UTC)                 # jeudi 22 octobre 2026 00:00 local (UTC+2)
 END = dt.datetime(2026, 10, 27, 23, tzinfo=UTC)                   # mercredi 28 octobre 00:00 local (UTC+1) : exclu
@@ -148,18 +141,10 @@ from flowmon.auth.settings import AuthSettings  # noqa: E402
 from flowmon.auth.store import create_user  # noqa: E402
 
 
-def sql(query, params=()):
-    with psycopg.connect(URL, autocommit=True, row_factory=dict_row) as conn:
-        return conn.execute(query, params).fetchall()
-
-
 @pytest.fixture(scope="module")
 def app(tmp_path_factory):
-    name = psycopg.conninfo.conninfo_to_dict(URL).get("dbname") or ""
-    assert name.endswith("_test"), f"refus de vider la base '{name}' : le nom doit finir par _test"
-    raw = yaml.safe_load((ROOT / "config" / "usine_demo.yaml").read_text(encoding="utf-8"))
-    for f in raw["flows"]:
-        f.pop("sources", None)
+    check_test_db()
+    raw = demo_without_sources()
     path = tmp_path_factory.mktemp("cfg") / "usine.yaml"
     path.write_text(yaml.safe_dump(raw, allow_unicode=True, sort_keys=False), encoding="utf-8")
     cfg = read_config(path)
@@ -178,13 +163,6 @@ def app(tmp_path_factory):
     return create_app(URL, auth=AuthSettings(enabled=True))
 
 
-def login(app, email, password):
-    c = TestClient(app)
-    r = c.post("/api/v1/auth/login", json={"email": email, "password": password})
-    assert r.status_code == 200, r.text
-    return c
-
-
 @pytest.fixture(scope="module")
 def admin(app):
     with TestClient(app) as c:
@@ -196,12 +174,6 @@ def admin(app):
 @pytest.fixture(scope="module")
 def roles(app, admin):
     return {role: login(app, f"day-{role}@example.test", PASSWORD) for role in ("manager", "viewer", "ouvrier")}
-
-
-def call(client, method, url, body=None, status=200):
-    r = client.request(method, "/api/v1" + url, json=body, headers=None if method == "GET" else JSON)
-    assert r.status_code == status, f"{method} {url} -> {r.status_code} {r.text[:500]}"
-    return r.json() if r.content else None
 
 
 def values_of(code):
@@ -327,7 +299,7 @@ def test_deleting_a_day_removes_its_hours_and_the_reference_they_gave(admin):
 @needs_db
 def test_invalid_entries_are_refused_and_change_nothing(admin):
     before = sql("SELECT count(*) AS n FROM flow_source_day")[0]["n"]
-    audits = sql("SELECT count(*) AS n FROM audit_log WHERE action LIKE 'config.source_day%%'")[0]["n"]
+    audits = sql("SELECT count(*) AS n FROM audit_log WHERE action LIKE 'config.source_day%'")[0]["n"]
     call(admin, "PUT", "/sources/jour_formeuse/days/2026-10-26", {"quantity": -1}, 422)                # négatif
     call(admin, "PUT", "/sources/jour_formeuse/days/2026-10-26", {"quantity": "beaucoup"}, 422)
     call(admin, "PUT", "/sources/jour_formeuse/days/2026-10-26", {}, 422)
@@ -340,7 +312,7 @@ def test_invalid_entries_are_refused_and_change_nothing(admin):
     # un capteur n'a pas de valeur du jour ; une estimation non plus
     call(admin, "PUT", "/sources/cpt_pm/days/2026-10-26", {"quantity": 1}, 422)
     assert sql("SELECT count(*) AS n FROM flow_source_day")[0]["n"] == before
-    assert sql("SELECT count(*) AS n FROM audit_log WHERE action LIKE 'config.source_day%%'")[0]["n"] == audits
+    assert sql("SELECT count(*) AS n FROM audit_log WHERE action LIKE 'config.source_day%'")[0]["n"] == audits
     # aujourd'hui (jour local de l'horloge) est accepté ; une quantité zéro saisie est une valeur
     call(admin, "PUT", "/sources/jour_formeuse/days/2026-10-28", {"quantity": 0}, 200)
     call(admin, "DELETE", "/sources/jour_formeuse/days/2026-10-28", None, 204)

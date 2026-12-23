@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 import { useT } from '../../../i18n'
-import { fmtQty } from '../../../lib/format'
+import { fmtExact, fmtQty } from '../../../lib/format'
 import { fmtDay, zonedParts } from '../../../lib/time'
 import type { ResolvedTheme } from '../../../state/theme'
 import { baseOption, esc, row, useEchart } from '../../costs/CostCharts'
@@ -36,7 +36,7 @@ export function DataChart({ model, unit, timezone, theme }: { model: ChartModel;
         type: 'category', data: labels, boundaryGap: false, axisLine: { lineStyle: { color: k.muted } }, axisTick: { show: false },
         axisLabel: { color: k.ink2, hideOverlap: true, margin: 8, interval: (i: number) => midnight(i), formatter: (_v: string, i: number) => fmtDay(Date.parse(model.times[i]), timezone) },
       },
-      yAxis: { type: 'value', axisLabel: { color: k.ink2 }, splitLine: { lineStyle: { color: k.line } } },
+      yAxis: { type: 'value', axisLabel: { color: k.ink2, formatter: fmtExact }, splitLine: { lineStyle: { color: k.line } } },
       series: [
         { name: unit, type: 'line', data: model.values, showSymbol: false, connectNulls: false, z: 3, color: main, itemStyle: { color: main }, lineStyle: { width: 2, color: main } },
         { name: t('dataview.state.corrected'), type: 'line', data: model.corrected, symbol: 'circle', symbolSize: 9, z: 5, color: corrected, itemStyle: { color: corrected, borderColor: k.surface, borderWidth: 1 }, lineStyle: { width: 0, opacity: 0 }, tooltip: { show: false } },

@@ -50,18 +50,6 @@ export function closedBuckets(axis: Axis, closed: ReadonlySet<number>): boolean[
   return open.map((n, i) => n === 0 && axis.expected[i] > 0 && elapsed[i] === axis.expected[i])
 }
 
-/** Deux barres, « ouverte » puis « fermée » : donne au calcul de l'écart d'un relais sa part usine fermée. */
-export function openClosedAxis(axis: Axis, closed: ReadonlySet<number>): Axis {
-  const slot = new Map<number, number>()
-  const expected = [0, 0]
-  for (const t of axis.slot.keys()) {
-    const i = closed.has(t) ? 1 : 0
-    slot.set(t, i)
-    expected[i] += 1
-  }
-  return { times: ['open', 'closed'], expected, slot }
-}
-
 export interface Amount {
   total: number
   /** Part consommée pendant que l'usine est fermée. */

@@ -4,7 +4,7 @@ import type { SeriesFlow } from '../../api/types'
 import { HOUR, startOfLocalDay, toApiTime } from '../../lib/time'
 import { buildAxis } from './buckets'
 import type { EntityInfo } from './buildLayers'
-import { closedBuckets, closedHours, commonHours, consumers, gapFigures, onlyHours, openClosedAxis, supplyOf } from './figures'
+import { closedBuckets, closedHours, commonHours, consumers, gapFigures, onlyHours, supplyOf } from './figures'
 import { computeGap } from './unattributed'
 
 const tz = 'Europe/Brussels'
@@ -30,7 +30,6 @@ describe('usine fermée', () => {
     expect(closed.has(Date.parse(at('2026-12-04', 22)))).toBe(true)
     expect(closed.size).toBe(8 + 24)
     expect(closedBuckets(axis, closed)).toEqual([false, true])
-    expect(openClosedAxis(axis, closed).expected).toEqual([16, 32])
   })
   it('une heure en partie ouverte compte comme ouverte', () => {
     expect(closedHours(schedule([], [['06:30', '22:00']]), axis, tz).has(Date.parse(at('2026-12-04', 6)))).toBe(false)

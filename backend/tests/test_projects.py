@@ -3,9 +3,7 @@
 Les tests sans base (codes, découpage SQL, fichier d'un nouveau projet) tournent toujours ; les autres exigent `TEST_DATABASE_URL`
 (base VIDÉE, nom finissant par `_test`, comme test_api.py). Les schémas `p_*` créés ici sont supprimés avant et après.
 """
-import os
 import shutil
-from pathlib import Path
 
 import psycopg
 import psycopg.conninfo
@@ -20,8 +18,8 @@ from flowmon.auth.settings import AuthSettings  # noqa: E402
 from flowmon.auth.store import create_user  # noqa: E402
 from flowmon.config import parse_config, read_config  # noqa: E402
 from flowmon.loader import apply_config, apply_migrations  # noqa: E402
+from helpers import ROOT, URL, check_test_db, drop_project_schemas, needs_db  # noqa: E402
 
-ROOT = Path(__file__).resolve().parents[2]
 DEMO = ROOT / "config" / "usine_demo.yaml"
 
 
@@ -81,8 +79,6 @@ def test_import_keeps_the_display_order_of_resources():
 
 
 # ----------------------------------------------------------------------------- avec base
-URL = os.environ.get("TEST_DATABASE_URL")
-needs_db = pytest.mark.skipif(not URL, reason="TEST_DATABASE_URL non défini (base de test PostgreSQL requise)")
 TABLES = ("storage_refill storage_reading measurement price_hourly sensor conversion tariff_period tariff flow entity zone price_series "
           "resource site config_load app_session app_user")
 ADMIN = ("proj-admin@example.test", "proj-admin-password")
@@ -92,15 +88,13 @@ THROTTLED = ("proj-throttled@example.test", "proj-throttled-password")       # a
 
 
 def _drop_project_schemas(conn):
-    for (name,) in conn.execute("SELECT schema_name FROM information_schema.schemata WHERE schema_name LIKE 'p\\_%'").fetchall():
-        conn.execute(f'DROP SCHEMA "{name}" CASCADE')
+    drop_project_schemas(conn)
     conn.execute("DELETE FROM project")
 
 
 @pytest.fixture(scope="module")
 def env(tmp_path_factory):
-    name = psycopg.conninfo.conninfo_to_dict(URL).get("dbname") or ""
-    assert name.endswith("_test"), f"refus de vider la base '{name}' : le nom doit finir par _test"
+    check_test_db()
     folder = tmp_path_factory.mktemp("proj")
     cfg_path = folder / "usine.yaml"
     shutil.copy(DEMO, cfg_path)
@@ -179,6 +173,7 @@ def test_empty_project_has_nothing_from_the_default_project(admin, env):
         assert admin.get(f"/api/v1/{path}?project=usine_nord").status_code == 200, path
     assert admin.get("/api/v1/resources?project=usine_nord").json() == []
     assert (env[1] / "usine_nord.yaml").is_file()
+    assert any(x["title"] == "Bienvenue dans flowmon" for x in admin.get("/api/v1/wiki/pages?project=usine_nord&lang=fr").json()["rows"])      # documentation livrée
     assert [x["code"] for x in admin.get("/api/v1/projects").json()] == ["usine_demo", "usine_nord"]
 
 

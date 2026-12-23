@@ -56,8 +56,7 @@ Analyse fonctionnelle (document partagé, à garder à jour) : https://claude.ai
 - **Euros en temps réel** : `resource.valuation = 'tariff'` (seule valeur pour l'instant ; électricité et mazout). Rien n'est stocké :
   `/graph` joint `v_flow_cost` à l'heure demandée et ne renvoie `cost`/`unit_price` que pour les ressources valorisées. Un montant par
   flux est une valeur au tarif du réseau (le solaire entre à 0 € : une sortie peut dépasser une entrée) ; la dépense réelle est la
-  facture nette (flux qui touchent une entité de la zone frontière `in` : achats moins injection), affichée dans la bande `CostStrip` (heure via `/graph`,
-  jour via `/costs/bill`). Les autres ressources seront valorisées plus tard par **commandes/livraisons saisies par commande**
+  facture nette (flux qui touchent une entité de la zone frontière `in` : achats moins injection), affichée sur l'écran Facture (`/costs/bill`). Les autres ressources seront valorisées plus tard par **commandes/livraisons saisies par commande**
   (quantité + prix) : `valuation: orders` est réservé, pas implémenté. Le mazout est le premier cas : voir « Citerne de mazout » ci-dessous.
 - **Migrations** : `db/migrations/NNN_*.sql`, idempotentes, appliquées par `apply_migrations(conn)` dans `flowmon load-config` (même
   transaction) et `flowmon serve` (au mieux). `db/schema.sql` contient aussi les nouveautés pour les bases neuves. Plus besoin de
@@ -89,7 +88,7 @@ Analyse fonctionnelle (document partagé, à garder à jour) : https://claude.ai
   Code : `flowmon/sources.py` (résolveur + méthodes ; `refresh_all` est le point d'entrée), `api/routes_sources.py`, `estimated_share` / `source_kind` dans graphe / séries / coûts, `GET /coverage`. Front : `features/sources/*` (gestion), `lib/provenance.ts` + `components/Provenance.tsx` (≈ et pointillés = valeur estimée).
   Démo : 5 flux à sources, pannes simulées. `flowmon load-config` avant `serve` / `simulate`. Retirer une source recalcule l'historique sans elle : utiliser `valid_to` pour la clore.
 - **Pleins de tout stock livré (flux F, `NOTES_F.md`)** : un plein = hausse du niveau d'un stock dont l'entrée `computed` vient d'une zone `boundary: in` (fournisseur) ; un stock rempli par un équipement interne (`silo_pse`) n'en a jamais, quelle que soit la ressource. Exemple détaillé avec la citerne de mazout : `citerne_mazout` est un stock `storage` AVEC capteur de niveau (`storage_reading`, niveau de fin d'heure) et un flux de livraison `fournisseur_mazout -> citerne_mazout`
-  (`measurement_mode: computed`). Quand le niveau monte, un plein est DÉTECTÉ (`storage_refill`, `flowmon/storage.py`) et son prix est demandé : fenêtre orange sur la vue Usine + liste dans la section Remplissages de l'écran Prix (`#/prix?section=pleins`)
+  (`measurement_mode: computed`). Quand le niveau monte, un plein est DÉTECTÉ (`storage_refill`, `flowmon/storage.py`) et son prix se saisit dans la section « Pleins et livraisons » de l'écran Prix (`#/prix?section=pleins`)
   (`finance.edit` = admin, manager ; `finance.read` pour la liste). Prix par litre (le total se déduit), jamais 0. Les coûts restent calculés : chaque prix saisi recalcule des tarifs dérivés `plein_<id>` (prix moyen
   pondéré du stock) et `achat_<id>` (facture du jour du plein) ; un plein non chiffré n'a pas de tarif. Recoupement niveau / débitmètre sur `GET /storage/{code}/consistency` (heures sans plein, ok <= 3 %, warning <= 8 %).
   Simulation : `flowmon/tank_sim.py` + bloc `tanks:` du YAML de simulation (déterministe ; `flowmon simulate` rejoue niveau, pleins et prix saisis) ; elle disparaît avec le vrai capteur, qui écrira `storage_reading`.
@@ -115,19 +114,15 @@ Analyse fonctionnelle (document partagé, à garder à jour) : https://claude.ai
 Fait : schéma SQL, configuration YAML de l'usine démo (12 ressources, 21 entités, 34 flux, 9 tarifs, 1 série de prix),
 validation + loader idempotent, simulateur cohérent (bilans respectés, fuites d'air 24 h/24, dérive du compresseur,
 silo équilibré chaque jour, prix du marché simulés), CLI (`check-config`, `load-config`, `simulate`, `status`),
-**API FastAPI** (`backend/flowmon/api/`, 31 routes de données + comptes sous `/api/v1`, `flowmon serve`, doc sur `/docs`),
-152 tests pytest sans base + 100 tests d'API/comptes/simulation sur une base `*_test` (`TEST_DATABASE_URL`, la base est VIDÉE) +
+**API FastAPI** (`backend/flowmon/api/`, routes sous `/api/v1`, `flowmon serve`, doc sur `/docs`),
+tests pytest, dont une partie sur une base `*_test` (`TEST_DATABASE_URL`, la base est VIDÉE ; aides communes dans `tests/helpers.py`) +
 `backend/scripts/verify_costs.py` (27 contrôles SQL). Vérifié sur PostgreSQL 16.
 Règles de l'API : périodes en dates locales (from inclus, to exclu), converties en UTC en interne (ne jamais soustraire deux dates de
 même fuseau : faux au changement d'heure) ; connexions avec `jit=off` (le JIT PostgreSQL multiplie par 20 le temps des vues de coûts) ;
 `/graph` renvoie tout et le navigateur filtre ; `/sankey` exige une seule ressource (unités non mélangeables).
 
-**Le schéma a changé** : une base créée avant (sans silo ni prix) doit être recréée : `docker compose down -v` puis
-`docker compose up -d` (le schéma ne s'applique qu'au premier démarrage).
-
-**Non vérifié** : la partie TimescaleDB de `db/schema.sql` (hypertable, compression, agrégat continu
-`measurement_daily`) n'a été vérifiée que syntaxiquement. Docker a démarré correctement chez l'utilisateur ;
-confirmer avec `docker compose logs db` et `flowmon status`.
+Vérifié sur TimescaleDB (23/12/2026) : schéma complet et changement de fuseau. Non vérifié : correction d'une valeur sur une
+tranche compressée.
 
 **Front (`frontend/`, version 1.2 faite)** : vue d'usine + écran « Consommations » (ex-« Couches ») + filtre commun (arbre à cases usine > zone > machine,
 ressources groupées par famille, pertes), thème clair/sombre, mobile, icônes SVG (lucide-react), vue schématique, euros. Détails à respecter :
@@ -148,7 +143,7 @@ ressources groupées par famille, pertes), thème clair/sombre, mobile, icônes 
   symbole (dessous, ou à droite en vertical : `schemaLabel`), conduites d'épaisseur unique (`SCHEMA_LINE`). Dans `layout.ts`, un PORT ELK par ressource et par sens : les flux qui
   le partagent forment une conduite qui se ramifie. Gris = flux nul ou sans valeur, tirets = perte, niveau connu = remplissage de la cuve. `schemaSymbol()` traduit les pictogrammes
   Lucide déjà choisis en symbole équivalent. lod forcé à 1, clé de layout préfixée `S`/`D`, mêmes filtres et même panneau. Téléphone : cadrage sur la première zone de l'usine.
-- Mode euros (`filters.euro`) : montants sur flèches/pastilles/panneau + `CostStrip` (hauteur via variable CSS `--strip-h`). Ne valorise que
+- Mode euros (`filters.euro`) : montants sur flèches/pastilles/panneau. Ne valorise que
   les ressources `valuation: tariff`. Direct = `at` nul, rafraîchi toutes les 60 s.
 - Filtres mémorisés dans `flowmon.filters.v2` (`state/storage.ts`, fonctions pures testées) : masqués + showLosses/animate/euro, et
   `schematic` / `direction` valant `null` tant que la personne n'a rien choisi (= suivre l'appareil : `resolveSchematic`,
@@ -158,9 +153,9 @@ ressources groupées par famille, pertes), thème clair/sombre, mobile, icônes 
   en plus l'écran est en portrait. Barre `.mbar` de 40 px + enveloppe `#app-chrome` (`display: contents` sur ordinateur ; sur téléphone
   masquée, ou feuille `position: fixed` par-dessus le diagramme avec `.chrome-backdrop`). Le menu s'ouvre/ferme via l'état `menuOpen`
   de `App.tsx` (jamais mémorisé : toujours rangé au chargement ; se ferme au changement d'écran, au toucher du fond, avec Échap).
-- Diagramme : `ReactFlow` est enveloppé dans `.canvas-area` (haut = `--strip-h` + `--tools-h`) car React Flow impose `height:100%` en
+- Diagramme : `ReactFlow` est enveloppé dans `.canvas-area` (haut = `--tools-h`) car React Flow impose `height:100%` en
   ligne, qui ignorait toute marge. Sur téléphone la rangée `.canvas-tools` est réservée (`--tools-h: 44px`), elle ne recouvre plus rien.
-- Commandes : `cd frontend; npm install; npm run dev` (proxy `/api` vers `flowmon serve`), `npm test` (vitest, 213 tests), `npm run build`.
+- Commandes : `cd frontend; npm install; npm run dev` (proxy `/api` vers `flowmon serve`), `npm test` (vitest), `npm run build`.
   `npm install` est obligatoire après la mise à jour qui ajoute `lucide-react`.
 - **Fiche d'un équipement** (`#/consommations?entity=`, `features/layers/EquipmentSheet.tsx`, calculs purs `sheet.ts`) : remplace le diagramme de Sankey (retiré, revue UX étape 4). Input / Output par ressource et par flux ; barres jamais comparées entre ressources ; « aucune valeur » (jamais 0) ; rendement seulement pour une conversion déclarée (`conversions:`), calculé sur les heures où tous ses flux sont mesurés ; coûts via `GET /entities/{code}/flows`, séries via `/entities/{code}/series` ; relais = entrée / sorties / écart, un stock n'a pas d'écart.
 - **Couches : chiffres justes (revue UX du 07/12/2026, étape 1)** : les séries de l'écran sont demandées HEURE PAR HEURE et regroupées côté navigateur (`features/layers/buckets.ts`) : toute la période est dessinée, barres sans mesure grisées, barres incomplètes marquées (« 5 h/24 »), bandeau `PeriodNote` (couverture des mesures et, en euros, des prix). « Non attribué » (`unattributed.ts`) = Input − Output (pertes comprises) d'un relais : équipement interne (hors zone frontière) dont tous les Input de la ressource sont `transit`, hors boucle ; calcul horaire, heure ignorée si un Input manque ; affiché « Non mesuré », TOUJOURS visible (aussi en euros, chiffré au prix de chaque heure, marqué ≈) ; absent du CSV. Avec un relais, chiffres et classement comparent tous les équipements sur les mêmes heures (`commonHours`). La boucle ne se cherche qu'à l'intérieur (un tableau qui injecte reste un relais). En euros, seuls les flux AFFICHÉS comptent (`priceCoverage` : heures complètes / heures avec un montant ; une barre n'est vide que sans aucun montant). Période dessinée : 1100 jours au plus (`MAX_PERIOD_DAYS`). Coût mesuré des séries horaires : ~0,8 s et ~400 ko compressés par an et par ressource (électricité) ; les séries EN EUROS sont lentes quel que soit le pas (~27 s pour un an, vue `v_flow_cost`, antérieur à ce changement). Étape 2 faite : « Consommation » par défaut, réglages « Tracé » et « Pas » retirés (bascule Par jour / Par heure jusqu'à 100 jours), pas de bordure sur les barres de moins de 10 px. Étape 3 faite : l'écran est une vue d'ensemble par ressource (`Overview.tsx` + `OverviewParts.tsx`, calculs purs `figures.ts` : classement, origines, heures de fermeture = même règle que `schedule.py`, heure en partie ouverte = ouverte), la fiche d'un équipement s'ouvre par `#/consommations?entity=` ; lectures Bilan / Production et bascule « Par ressource / Par équipement » retirées ; pas de comparaison à la période précédente (reportée). Étape 4 faite : voir la ligne « Fiche d'un équipement ». Étape 5 faite : l'écran s'appelle **Consommations** (en « Consumption », it « Consumi »), adresse `#/consommations` ; `#/couches` y redirige. Les noms internes restent (`features/layers/`, clés `layers.*`, page de doc `couches`). Revue UX terminée, hors comparaison à la période précédente.
@@ -223,7 +218,8 @@ flowmon status
 cd backend; pytest
 ```
 - Page « Flux » (`#/flux`, `features/flows/*`) : liste de tous les flux et fiche en 3 étapes (Trajet / Valeur / Contrôle) ; `GET /flows/overview`, `PATCH /flows/{code}` (usage, max, perte, description ; le trajet ne change pas). Dérive capteur ↔ estimation : événements `drift` (`flow_source_event`), tolérance `drift_tolerance_pct` par source (défaut 15 %, 0 = désactivé), comparaison sur 24 h glissantes (≥ 6 h communes). Contrat : NOTES_H.md §11.
-- **Simulation de démo enrichie (`NOTES_K.md`)** : 30 cas d'usage datés (incidents, météo, prix négatifs / sans prix, stocks, bascules et dérives, trous de données) pilotés par `config/usine_demo.simulation.yaml` (`incidents:`, `weather.overrides`, `data_gaps`, `prices.*.events`, `sensors.*.bias_changes`, `tanks.*.delays`...) ; catalogue + où les observer dans l'app : NOTES_K.md ; décalage des dates : §9. Documentation livrée : pages Flux, Origine de la valeur, Stocks livrés, Parcours de démonstration (`backend/flowmon/wiki_pages/`).
+- **Simulation de démo enrichie (`NOTES_K.md`)** : 30 cas d'usage datés (incidents, météo, prix négatifs / sans prix, stocks, bascules et dérives, trous de données) pilotés par `config/usine_demo.simulation.yaml` (`incidents:`, `weather.overrides`, `data_gaps`, `prices.*.events`, `sensors.*.bias_changes`, `tanks.*.delays`...) ; catalogue + où les observer dans l'app : NOTES_K.md ; décalage des dates : §9.
+- **Documentation livrée** (`backend/flowmon/wiki_pages/`, 49 pages en français, refaite le 23/12/2026) : `<slug>.fr.md` avec `title`, `parent`, `order` ; images dans `img/`. Chargée dans TOUTES les usines par `flowmon load-docs` (au démarrage du conteneur) et à la création d'une usine ; une page modifiée dans l'application n'est pas écrasée, sauf `--force` (qui remet aussi le rangement livré). Toute fonction ajoutée ou changée met à jour sa page ; jamais de fonction prévue. `test_wiki.py` contrôle liens, dossiers et images. Slugs utilisés par le code : `projet`, `equipements`, `capteurs`.
 
 - **Source manuelle « quantité par jour » (NOTES_O §13)** : `params.entry: day`, table `flow_source_day` (migration 023), routes `GET /sources/{code}/days`, `PUT|DELETE /sources/{code}/days/{day}` (`data.correct`), répartition par `refresh_manual`.
 - **Entrée des données réelles (NOTES_O §15, O6)** : `sensor` (+ `nature` index|rate, `factor`, `rollover`, `max_gap_minutes`), table `sensor_reading` (migration 024), jetons `ingest_token` (GLOBAL, migration 025 ; `fmi_…`, SHA-256, affiché une fois), `POST /ingest/readings` (Bearer, 5 000 lectures, 60 appels/min/jeton), `GET /sensors`, `GET|POST /ingest/tokens`, `DELETE /ingest/tokens/{id}`, CLI `flowmon ingest-token`, module `ingest.py` (agrégation horaire UTC : heure incomplète = pas de ligne ; écrit `flow_source_value` origin `sensor` puis `refresh_all`). Écran jetons / état des capteurs : Administration > Capteurs (O8 fait, `features/admin/sensors/`, droit `config.edit` ; `/sensors` renvoie aussi les noms traduits `from_name(s)`, `to_name(s)`, `level_entity_name(s)`). Pas encore : recalcul périodique des capteurs muets (O22).

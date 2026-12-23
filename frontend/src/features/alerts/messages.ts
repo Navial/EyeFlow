@@ -100,8 +100,11 @@ export function messageParams(params: Record<string, unknown> | null | undefined
   if (gap !== null) out.gap = fmtPercent(Math.abs(gap) / 100)
   const tolerance = toNumber(first(p, 'tolerance_pct', 'tolerance'))
   if (tolerance !== null) out.tolerance = fmtPercent(Math.abs(tolerance) / 100)
+  const lang = getLang()
+  const named = (key: string): unknown => (p[key] as Partial<Record<string, string>> | null | undefined)?.[lang]
   const texts: [string, unknown][] = [
-    ['flow', p.flow], ['entity', p.entity], ['source', first(p, 'source', 'source_name')], ['other', first(p, 'other', 'fallback_to', 'against')], ['rule', p.rule],
+    ['flow', p.flow], ['entity', p.entity], ['source', named('source_names') ?? first(p, 'source', 'source_name')],
+    ['other', named('other_names') ?? first(p, 'other', 'fallback_to', 'against')], ['rule', p.rule],
   ]
   for (const [k, v] of texts) { const s = toText(v); if (s !== null) out[k] = s }
   return out

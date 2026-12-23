@@ -5,15 +5,12 @@ Travaille sur une copie du fichier d'usine démo (le vrai fichier n'est jamais m
 un viewer lit seulement. Les mesures et les événements sont écrits ici en SQL, avec le dernier jour de données au 12 octobre 2026.
 """
 import datetime as dt
-import os
 import shutil
-from pathlib import Path
 
 import psycopg
 import psycopg.conninfo
 import pytest
 import yaml
-from psycopg.rows import dict_row
 
 pytest.importorskip("fastapi")
 from fastapi.testclient import TestClient  # noqa: E402
@@ -23,16 +20,14 @@ from flowmon.auth.settings import AuthSettings  # noqa: E402
 from flowmon.auth.store import create_user  # noqa: E402
 from flowmon.config import read_config  # noqa: E402
 from flowmon.loader import apply_config, apply_migrations  # noqa: E402
+from helpers import JSON, ROOT, URL, call, changed_region, check_test_db, login, needs_db, sql  # noqa: E402
 
-URL = os.environ.get("TEST_DATABASE_URL")
-pytestmark = pytest.mark.skipif(not URL, reason="TEST_DATABASE_URL non défini (base de test PostgreSQL requise)")
+pytestmark = needs_db
 
-ROOT = Path(__file__).resolve().parents[2]
 TABLES = ("flow_source_event flow_source_reading flow_source_value flow_source storage_refill storage_reading measurement price_hourly sensor "
           "conversion tariff_period tariff flow entity zone price_series resource site config_load app_session app_user")
 ADMIN = ("flows-admin@example.test", "flows-admin-password")
 VIEWER = ("flows-viewer@example.test", "flows-viewer-password")
-JSON = {"Content-Type": "application/json"}
 
 BOILER = "tableau_elec>chaudiere:elec"          # 3 sources dans la démo (capteur + 2 estimations)
 OSMOSIS = "tableau_elec>osmoseur:elec"          # mesures directes, sans source (son compteur simulé est retiré par `_seed`)
@@ -50,26 +45,9 @@ def h(n: int) -> dt.datetime:
     return START + dt.timedelta(hours=n)
 
 
-def sql(query, params=()):
-    with psycopg.connect(URL, autocommit=True, row_factory=dict_row) as conn:
-        return conn.execute(query, params).fetchall()
-
-
-def login(client, who):
-    r = client.post("/api/v1/auth/login", json={"email": who[0], "password": who[1]})
-    assert r.status_code == 200, r.text
-
-
-def call(client, method, url, body=None, status=200):
-    r = client.request(method, "/api/v1" + url, json=body, headers=None if method == "GET" else JSON)
-    assert r.status_code == status, f"{method} {url} -> {r.status_code} {r.text[:500]}"
-    return r.json() if r.content else None
-
-
 @pytest.fixture(scope="module")
 def setup(tmp_path_factory):
-    name = psycopg.conninfo.conninfo_to_dict(URL).get("dbname") or ""
-    assert name.endswith("_test"), f"refus de vider la base '{name}' : le nom doit finir par _test"
+    check_test_db()
     path = tmp_path_factory.mktemp("cfg") / "usine.yaml"
     shutil.copy(ROOT / "config" / "usine_demo.yaml", path)
     with psycopg.connect(URL, autocommit=True) as conn:
@@ -229,18 +207,6 @@ def test_the_overview_needs_a_session_and_carries_no_euro(setup):
 def flow_in_file(path, code):
     from flowmon import config_edit as ce
     return next(f for f in yaml.safe_load(path.read_text(encoding="utf-8"))["flows"] if ce.flow_code(f) == code)
-
-
-def changed_region(before: str, after: str) -> tuple[list[str], list[str]]:
-    """Plage contiguë de lignes qui diffère (hors début et fin communs) : (avant, après)."""
-    a, b = before.splitlines(), after.splitlines()
-    i = 0
-    while i < min(len(a), len(b)) and a[i] == b[i]:
-        i += 1
-    j = 0
-    while j < min(len(a), len(b)) - i and a[-1 - j] == b[-1 - j]:
-        j += 1
-    return a[i:len(a) - j], b[i:len(b) - j]
 
 
 def test_patching_the_maximum_rewrites_the_file_and_reloads_the_database(setup):

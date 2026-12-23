@@ -2,11 +2,10 @@
 import datetime as dt
 import importlib.util
 import sys
-from pathlib import Path
 
 import pytest
+from helpers import ROOT
 
-ROOT = Path(__file__).resolve().parents[2]
 KIT = ROOT / "tools" / "test_kit"
 sys.path.insert(0, str(KIT))
 spec = importlib.util.spec_from_file_location("simulation_pilote", KIT / "simulation_pilote.py")

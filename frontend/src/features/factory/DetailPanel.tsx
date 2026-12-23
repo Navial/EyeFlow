@@ -94,7 +94,7 @@ function GainSection({ rows, nameOf, labelOf, fmt }: { rows: DisplayEdge[]; name
   )
 }
 
-function FlowList({ title, rows, nameOf, fmt }: { title: string; rows: DisplayEdge[]; nameOf: (r: string) => string; fmt: Fmt }) {
+function FlowList({ title, rows, nameOf, otherEnd, fmt }: { title: string; rows: DisplayEdge[]; nameOf: (r: string) => string; otherEnd: (r: DisplayEdge) => string; fmt: Fmt }) {
   const t = useT()
   if (rows.length === 0) return null
   return (
@@ -104,7 +104,7 @@ function FlowList({ title, rows, nameOf, fmt }: { title: string; rows: DisplayEd
         {rows.map((r) => (
           <li key={r.id}>
             <ResIcon resource={r.resource} color={r.color} fmt={fmt} />
-            <span className="fl-name">{nameOf(r.resource)}{r.isLoss && <em> ({t('edge.loss')})</em>}{isMixed(r.estimatedShare) && <ShareNote share={r.estimatedShare} block />}</span>
+            <span className="fl-name">{nameOf(r.resource)}{r.isLoss && <em> ({t('edge.loss')})</em>}<small className="muted">{otherEnd(r)}</small>{isMixed(r.estimatedShare) && <ShareNote share={r.estimatedShare} block />}</span>
             <span className="fl-val">
               <Prov share={r.estimatedShare}>{fmtQty(r.quantity, r.unit)}</Prov>
               {r.valued && <Money cost={r.cost} currency={fmt.currency} share={r.estimatedShare} />}
@@ -223,8 +223,8 @@ export function DetailPanel({ site, graph, selection, structure, edges, onClose,
     body = (
       <>
         <button className="btn" onClick={() => onToggleGroup(content.groupId)}>{t('panel.expandZone')}</button>
-        <FlowList title={t('io.input')} rows={content.related.filter((e) => e.target === content.id)} nameOf={nameOf} fmt={fmt} />
-        <FlowList title={t('io.output')} rows={content.related.filter((e) => e.source === content.id)} nameOf={nameOf} fmt={fmt} />
+        <FlowList title={t('io.input')} rows={content.related.filter((e) => e.target === content.id)} nameOf={nameOf} otherEnd={(e) => `← ${labelOfNode(e.source)}`} fmt={fmt} />
+        <FlowList title={t('io.output')} rows={content.related.filter((e) => e.source === content.id)} nameOf={nameOf} otherEnd={(e) => `→ ${labelOfNode(e.target)}`} fmt={fmt} />
       </>
     )
   } else {
@@ -255,9 +255,9 @@ export function DetailPanel({ site, graph, selection, structure, edges, onClose,
           </section>
         )}
         <EquipmentDocSection code={n.code} legacy={n.description} />
-        <FlowList title={t('io.input')} rows={inflow} nameOf={nameOf} fmt={fmt} />
-        <FlowList title={t('io.output')} rows={outflow.filter((e) => !e.isLoss)} nameOf={nameOf} fmt={fmt} />
-        <FlowList title={t('io.losses')} rows={outflow.filter((e) => e.isLoss)} nameOf={nameOf} fmt={fmt} />
+        <FlowList title={t('io.input')} rows={inflow} nameOf={nameOf} otherEnd={(e) => `← ${labelOfNode(e.source)}`} fmt={fmt} />
+        <FlowList title={t('io.output')} rows={outflow.filter((e) => !e.isLoss)} nameOf={nameOf} otherEnd={(e) => `→ ${labelOfNode(e.target)}`} fmt={fmt} />
+        <FlowList title={t('io.losses')} rows={outflow.filter((e) => e.isLoss)} nameOf={nameOf} otherEnd={(e) => `→ ${labelOfNode(e.target)}`} fmt={fmt} />
         {storage && <StockSection entity={content.code} storage={storage} unit={resources.get(storage.resource)?.unit ?? ''} timezone={site.timezone} currency={fmt.currency} />}
       </>
     )

@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from .auth_deps import error, permission_flag
 from .i18n import Names, get_names
-from .util import HOUR, Period, floor_hour, format_param, get_conn, get_site, local_iso, period_params, table_response
+from .util import HOUR, Period, format_param, get_conn, get_site, local_iso, period_params, table_response
 
 router = APIRouter(tags=["Configuration et données"])
 

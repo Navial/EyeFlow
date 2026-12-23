@@ -20,7 +20,7 @@ export function AckDialog({ alert, onClose }: { alert: AlertRow; onClose: () => 
   }
   return (
     <Dialog title={t('alerts.ack.title')} onClose={onClose}>
-      <form className="al-ack-form" onSubmit={submit}>
+      <form className="dialog-body al-ack" onSubmit={submit}>
         <p className="al-ack-alert"><SeverityBadge severity={alert.severity} /> <b>{alertText(alert)}</b></p>
         <p className="muted">{t('alerts.ack.text')}</p>
         <div className="form-field">

@@ -4,8 +4,6 @@ La partie « pure » (simulation du niveau) ne demande pas de base ; le reste ut
 son nom doit finir par `_test`, comme dans test_api.py).
 """
 import datetime as dt
-import os
-from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import psycopg
@@ -13,12 +11,11 @@ import psycopg.conninfo
 import pytest
 
 from flowmon import storage
-from flowmon.config import read_config
 from flowmon.loader import apply_config, apply_migrations
-from flowmon.simulator import generate, load_sim_config, write_measurements
+from flowmon.simulator import generate, write_measurements
 from flowmon.tank_sim import DEFAULT_TANK, advance_tanks, history_price, reading_noise, simulate_levels, tank_params
+from helpers import URL, check_test_db, needs_db
 
-ROOT = Path(__file__).resolve().parents[2]
 UTC = dt.timezone.utc
 TZ = ZoneInfo("Europe/Brussels")
 HOUR = dt.timedelta(hours=1)
@@ -91,26 +88,13 @@ def test_simulation_parameters_are_validated():
 
 
 # =============================================================================== base de données
-URL = os.environ.get("TEST_DATABASE_URL")
-needs_db = pytest.mark.skipif(not URL, reason="TEST_DATABASE_URL non défini (base de test PostgreSQL requise)")
 TABLES = ("storage_refill storage_reading measurement price_hourly sensor conversion tariff_period tariff flow entity zone "
           "price_series resource site config_load app_session app_user")
 
 
-@pytest.fixture(scope="module")
-def cfg():
-    return read_config(ROOT / "config" / "usine_demo.yaml")
-
-
-@pytest.fixture(scope="module")
-def sim():
-    return load_sim_config(ROOT / "config" / "usine_demo.simulation.yaml")
-
-
 @pytest.fixture
 def conn(cfg, sim):
-    name = psycopg.conninfo.conninfo_to_dict(URL).get("dbname") or ""
-    assert name.endswith("_test"), f"refus de vider la base '{name}' : le nom doit finir par _test"
+    check_test_db()
     with psycopg.connect(URL, autocommit=True) as c:
         apply_migrations(c)
         c.execute(f"TRUNCATE {TABLES.replace(' ', ', ')} RESTART IDENTITY CASCADE")
@@ -321,13 +305,11 @@ def test_a_tank_with_no_simulation_model_or_no_delivery_flow_is_left_alone(conn,
 # =============================================================================== tout stock livré, quelle que soit la ressource
 @needs_db
 def test_every_delivered_stock_gets_its_refills_whatever_the_resource_and_the_internal_silo_gets_none(conn, cfg, sim):
-    assert {(s["entity"], s["resource"]) for s in storage.tracked_stocks(conn)} == set()          # pas encore de relevé
     ts, series = generate(cfg, sim, START, START + dt.timedelta(days=40))
     write_measurements(conn, ts, series)
     with conn.transaction():
         report = advance_tanks(conn, cfg, sim)
     assert set(report) == {TANK, SILO, "stock_sel"}                                               # silo_pse (interne) n'a pas de modèle de livraison ; stock_sel : opérateur (livraisons + jauge)
-    assert {(s["entity"], s["resource"]) for s in storage.tracked_stocks(conn)} == {(TANK, "mazout"), (SILO, "polystyrene")}
     rows = refills(conn, SILO)
     assert len(rows) >= 2 and all(r[7] == "simulated" and 0 < r[2] <= 12000 for r in rows)       # kg, pas des litres
     assert conn.execute("SELECT count(*) FROM storage_refill WHERE entity_code = %s", (INTERNAL_SILO,)).fetchone()[0] == 0
@@ -364,7 +346,6 @@ def test_a_stock_filled_by_another_equipment_never_records_a_refill_even_if_its_
     with conn.transaction():
         assert storage.detect_refills(conn, INTERNAL_SILO, "polystyrene_preexpanse") == []
     assert conn.execute("SELECT count(*) FROM storage_refill").fetchone()[0] == 0
-    assert INTERNAL_SILO not in {s["entity"] for s in storage.tracked_stocks(conn)}
     # contrôle positif : la même hausse sur le silo livré par le fournisseur (zone frontière) est bien un plein
     conn.execute("DELETE FROM storage_reading")
     out = {r[0]: float(r[1]) for r in conn.execute("""SELECT m.ts, m.quantity FROM measurement m JOIN flow f USING (flow_id)

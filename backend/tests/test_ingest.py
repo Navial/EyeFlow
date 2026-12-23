@@ -7,9 +7,7 @@ Rien ici ne s'appuie sur des valeurs du simulateur : toutes les lectures sont po
 """
 import datetime as dt
 import hashlib
-import os
 import re
-from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import psycopg
@@ -22,20 +20,14 @@ from flowmon import ingest, projects
 from flowmon.config import read_config, sensor_settings_errors
 from flowmon.ingest import Settings, hour_value, influenced_ranks, merge_ranges, sensor_state
 from flowmon.loader import apply_config, apply_migrations
+from helpers import ROOT, URL, check_test_db, demo_without_sources, hourly, needs_db, october as at, sql
 
-URL = os.environ.get("TEST_DATABASE_URL")
-needs_db = pytest.mark.skipif(not URL, reason="TEST_DATABASE_URL non défini (base de test PostgreSQL requise)")
-ROOT = Path(__file__).resolve().parents[2]
 UTC = dt.timezone.utc
 BRUSSELS = ZoneInfo("Europe/Brussels")
 F1, F4 = "tableau_elec>osmoseur:elec", "tableau_elec>formeuse:elec"
 OSMOSEUR = F1
 TABLES = ("audit_log sensor_reading flow_source_day flow_source_event flow_source_reading flow_source_value flow_source storage_refill storage_reading "
           "measurement price_hourly sensor conversion tariff_period tariff flow entity zone price_series resource site config_load app_session app_user")
-
-
-def at(day, hour, minute=0, second=0, month=10, year=2026):
-    return dt.datetime(year, month, day, hour, minute, second, tzinfo=UTC)
 
 
 def series(points):
@@ -223,18 +215,10 @@ def test_migrations_024_and_025_match_schema_sql():
 
 
 # ============================================================================ base de test
-def sql(query, params=()):
-    with psycopg.connect(URL, autocommit=True, row_factory=dict_row) as conn:
-        return conn.execute(query, params).fetchall()
-
-
 @pytest.fixture(scope="module")
 def db(tmp_path_factory):
-    name = psycopg.conninfo.conninfo_to_dict(URL).get("dbname") or ""
-    assert name.endswith("_test"), f"refus de vider la base '{name}' : le nom doit finir par _test"
-    raw = yaml.safe_load((ROOT / "config" / "usine_demo.yaml").read_text(encoding="utf-8"))
-    for f in raw["flows"]:
-        f.pop("sources", None)
+    check_test_db()
+    raw = demo_without_sources()
     path = tmp_path_factory.mktemp("cfg") / "usine.yaml"
     path.write_text(yaml.safe_dump(raw, allow_unicode=True, sort_keys=False), encoding="utf-8")
     with psycopg.connect(URL, autocommit=True) as conn:
@@ -263,11 +247,6 @@ def send(conn, rows, now):
     batch = [{"sensor": c, "ts": t.isoformat(), "value": v} for c, t, v in rows]
     with conn.transaction():
         return ingest.ingest_batch(conn, batch, now)
-
-
-def hourly(code):
-    return {r["ts"].astimezone(UTC): r["quantity"] for r in sql(
-        "SELECT v.ts, v.quantity FROM flow_source_value v JOIN flow_source s USING (source_id) WHERE s.code = %s ORDER BY v.ts", (code,))}
 
 
 def reference(flow):
@@ -451,9 +430,7 @@ def test_the_yaml_sensor_settings_are_validated_by_the_factory_file_check(tmp_pa
 @needs_db
 def test_a_sensor_declared_in_the_factory_file_carries_its_settings_and_a_change_recomputes_its_hours(db, tmp_path):
     flow = "panneau_solaire>tableau_elec:elec"
-    raw = yaml.safe_load((ROOT / "config" / "usine_demo.yaml").read_text(encoding="utf-8"))
-    for f in raw["flows"]:
-        f.pop("sources", None)
+    raw = demo_without_sources()
     target = next(f for f in raw["flows"] if f"{f['from']}>{f['to']}:{f['resource']}" == flow)
     target["sources"] = [{"code": "cpt_yaml", "kind": "sensor", "protocol": "modbus", "status": "installed", "nature": "index", "factor": 2,
                           "rollover": 5000, "max_gap_minutes": 30}]

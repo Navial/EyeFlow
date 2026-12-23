@@ -186,23 +186,6 @@ export interface SeriesResponse {
   series: SeriesFlow[]
 }
 
-export interface BalanceLine { resource: string; unit: string; color: string; total: number; hours: number }
-
-export interface BalanceResponse {
-  entity: { code: string; name: string; names?: NameMap }
-  period: { from: string; to: string }
-  hours: number
-  inputs: BalanceLine[]
-  outputs: BalanceLine[]
-  losses: BalanceLine[]
-  by_resource: { resource: string; unit: string; in: number; out_useful: number; loss: number; absorbed: number | null }[]
-}
-
-export interface BillResponse {
-  meta: { from: string; to: string; currency: string; net_total: number }
-  rows: { resource: string; quantity: number | null; cost: number | null; uncosted_hours: number }[]
-}
-
 /** Une ligne de GET /entities/{code}/flows : un flux qui touche la machine, totalisé sur la période. */
 export interface EntityFlowRow {
   flow_code: string

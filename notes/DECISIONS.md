@@ -257,6 +257,13 @@ Remplace « lecture seule » et « prévu / en défaut / retiré » de la sectio
 - Symboles dessinés par nous, dans l'esprit d'ISO 10628-2 / ISO 14617, ISA-5.1 et IEC 60617, sans prétendre à la conformité : seules les cuves et silos ont été comparés à l'aperçu public de l'ISO. À faire relire par une personne du métier.
 - Les pictogrammes restent disponibles ; les plus courants sont traduits en symbole équivalent dans cette vue, pour ne rien avoir à ressaisir.
 
+## Nettoyage et documentation (23/12/2026)
+
+- Demande de Victor : retirer le superflu accumulé (fichiers, code mort, tests en double), tester toute l'application, écrire une documentation complète.
+- Documentation réécrite de zéro, en français seulement, en 7 dossiers. Elle ne décrit que ce qui existe. Le « Parcours de démonstration » est retiré : il ne parlait que de l'usine fictive.
+- Chargée dans toutes les usines, et à la création d'une usine (avant : seulement l'usine par défaut, donc vide chez Fixolite).
+- Reporté : retirer un équipement, une zone, une ressource ou un flux depuis l'application (possible seulement par le fichier d'usine) ; routes d'API que l'interface n'appelle pas, laissées en place.
+
 ## Règles permanentes
 
 - Les secrets (clé DeepL, SMTP, jetons) sont uniquement dans `.env` ou l'environnement, jamais dans le dépôt, la doc ni les exemples.

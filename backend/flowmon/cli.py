@@ -512,7 +512,7 @@ def cmd_serve(args):
         raise CliError("l'option --no-live n'existe plus : la simulation est éteinte par défaut. "
                        "Pour la lancer : flowmon serve --simulate (ou FLOWMON_SIMULATION=on).")
     simulate = simulation_requested(flag=args.simulate)
-    parts = simulation_parts(option=args.simulate_parts)             # SimulationSettingError si un nom est inconnu (même simulation éteinte : jamais ignoré en silence)
+    simulation_parts(option=args.simulate_parts)                     # SimulationSettingError si un nom est inconnu (même simulation éteinte : jamais ignoré en silence)
     evaluation = periodic.settings_from_env(disabled=args.no_scheduler)      # SchedulerSettingError si FLOWMON_SCHEDULER(_HOURS) est illisible
 
     from .api.app import AUTH_OFF_WARNING, create_app
@@ -673,18 +673,25 @@ def cmd_load_docs(args):
         raise CliError(str(exc)) from None
     with psycopg.connect(args.database_url, autocommit=True, row_factory=dict_row) as conn:
         apply_migrations(conn)
+        projects.ensure_default_project(conn)
+        targets = projects.list_projects(conn)
         if args.project:
-            project = projects.get_project(conn, args.project)
-            if project is None:
+            targets = [p for p in targets if p["code"] == args.project]
+            if not targets:
                 raise CliError(f"projet inconnu : '{args.project}'")
-            conn.execute("SELECT set_config('search_path', %s, false)", (f'"{project["schema_name"]}", public',))
-        try:
-            report = wiki_seed.load(conn, folder, force=args.force, translate=langs)
-        except (wiki_seed.SeedError, wiki_translate.TranslationError) as exc:
-            raise CliError(str(exc)) from None
-        adopted = wiki.adopt_entity_descriptions(conn)
-    print(f"Documentation chargée depuis {folder} :")
-    print(f"  {len(report.created)} page(s)/version(s) créée(s), {len(report.updated)} mise(s) à jour, {report.unchanged} identique(s), {report.images} image(s).")
+        print(f"Documentation chargée depuis {folder} :")
+        for project in targets:
+            try:
+                with projects.use_schema(conn, project["schema_name"]):
+                    report = wiki_seed.load(conn, folder, force=args.force, translate=langs)
+                    adopted = wiki.adopt_entity_descriptions(conn)
+            except (wiki_seed.SeedError, wiki_translate.TranslationError) as exc:
+                raise CliError(f"{project['name']} : {exc}") from None
+            _print_docs_report(project["name"], report, adopted)
+
+
+def _print_docs_report(name, report, adopted):
+    print(f"{name} : {len(report.created)} page(s)/version(s) créée(s), {len(report.updated)} mise(s) à jour, {report.unchanged} identique(s), {report.images} image(s).")
     if adopted:
         print(f"  fiches d'équipement créées à partir des descriptions du fichier d'usine : {', '.join(adopted)}")
     if report.translated:
@@ -812,8 +819,8 @@ def build_parser():
     p.set_defaults(func=cmd_reset_password)
 
     p = sub.add_parser("load-docs", help="charge les pages de documentation livrées avec l'application (idempotent, ne remplace jamais un texte modifié)")
-    p.add_argument("--project", help="code du projet (défaut : le projet par défaut)")
-    p.add_argument("--force", action="store_true", help="remplace aussi les pages modifiées dans l'application")
+    p.add_argument("--project", help="code du projet (défaut : toutes les usines)")
+    p.add_argument("--force", action="store_true", help="remplace aussi les pages modifiées ou déplacées dans l'application")
     p.add_argument("--translate", metavar="LANGUES", help="complète par traduction automatique DeepL, par ex. en,it")
     p.add_argument("--folder", help="dossier des pages (défaut : celui livré avec flowmon)")
     p.set_defaults(func=cmd_load_docs)

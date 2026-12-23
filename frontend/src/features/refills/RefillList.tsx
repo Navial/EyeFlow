@@ -162,7 +162,7 @@ function RefillRow({ r, currency, timezone, editable, open, lastPrice, onOpen, o
       {open && (
         <tr className="refill-edit-tr">
           <td colSpan={7}>
-            <PriceForm refill={r} currency={currency} lastPrice={lastPrice} onDone={onClose} onCancel={onClose} compact />
+            <PriceForm refill={r} currency={currency} lastPrice={lastPrice} onDone={onClose} onCancel={onClose} />
           </td>
         </tr>
       )}

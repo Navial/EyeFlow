@@ -4,25 +4,19 @@ Base PostgreSQL de test (`TEST_DATABASE_URL`, base VIDÉE, nom en `_test`), comm
 vrai capteur de niveau (`niv_citerne_mazout`, déclaré par le fichier), le stock de sel n'en a pas. Horloge figée au mercredi 28 octobre 2026 12 h 30 UTC.
 """
 import datetime as dt
-import os
-from pathlib import Path
 
 import psycopg
 import psycopg.conninfo
 import pytest
 import yaml
-from psycopg.rows import dict_row
 
 from flowmon.config import read_config
 from flowmon.loader import apply_config, apply_migrations
+from helpers import JSON, URL, check_test_db, demo_without_sources, drop_project_schemas, needs_db, october as at, sql  # noqa: E402
 
-URL = os.environ.get("TEST_DATABASE_URL")
-needs_db = pytest.mark.skipif(not URL, reason="TEST_DATABASE_URL non défini (base de test PostgreSQL requise)")
-ROOT = Path(__file__).resolve().parents[2]
 UTC = dt.timezone.utc
 TANK, OIL, TANK_SENSOR = "citerne_mazout", "mazout", "niv_citerne_mazout"
 SALT, SALT_RES = "stock_sel", "sel"
-JSON = {"Content-Type": "application/json"}
 ADMIN = ("adm-sensors@example.test", "adm-sensors-password")
 VIEWER = ("adm-viewer@example.test", "adm-viewer-password")
 TABLES = ("audit_log sensor_reading flow_source_day flow_source_event flow_source_reading flow_source_value flow_source storage_refill storage_delivery "
@@ -30,17 +24,11 @@ TABLES = ("audit_log sensor_reading flow_source_day flow_source_event flow_sourc
           "config_load app_session app_user")
 
 
-def at(day, hour, minute=0):
-    return dt.datetime(2026, 10, day, hour, minute, tzinfo=UTC)
-
-
 NOW = at(28, 12, 30)
 
 
 def demo():
-    raw = yaml.safe_load((ROOT / "config" / "usine_demo.yaml").read_text(encoding="utf-8"))
-    for f in raw["flows"]:
-        f.pop("sources", None)
+    raw = demo_without_sources()
     tank = next(e for e in raw["entities"] if e["code"] == TANK)
     tank["level_sensor"] = {"code": TANK_SENSOR, "protocol": "modbus", "status": "installed", "model": "Sonde d'essai", "factor": 10}
     return raw
@@ -50,12 +38,6 @@ def config_of(raw, folder):
     path = folder / "variante.yaml"
     path.write_text(yaml.safe_dump(raw, allow_unicode=True, sort_keys=False), encoding="utf-8")
     return read_config(path)
-
-
-def sql(query, params=()):
-    with psycopg.connect(URL, autocommit=True, row_factory=dict_row) as conn:
-        cur = conn.execute(query, params or None)
-        return cur.fetchall() if cur.description else []
 
 
 pytest.importorskip("fastapi")
@@ -68,14 +50,12 @@ from flowmon.auth.store import create_user  # noqa: E402
 
 @pytest.fixture(scope="module")
 def setup(tmp_path_factory):
-    name = psycopg.conninfo.conninfo_to_dict(URL).get("dbname") or ""
-    assert name.endswith("_test"), f"refus de vider la base '{name}' : le nom doit finir par _test"
+    check_test_db()
     path = tmp_path_factory.mktemp("adm") / "usine.yaml"
     path.write_text(yaml.safe_dump(demo(), allow_unicode=True, sort_keys=False), encoding="utf-8")
     with psycopg.connect(URL, autocommit=True) as conn:
         apply_migrations(conn)
-        for (schema,) in conn.execute("SELECT schema_name FROM information_schema.schemata WHERE schema_name LIKE 'p\\_%'").fetchall():
-            conn.execute(f'DROP SCHEMA "{schema}" CASCADE')
+        drop_project_schemas(conn)
         conn.execute("DELETE FROM project WHERE NOT is_default")
         conn.execute(f"TRUNCATE {TABLES.replace(' ', ', ')} RESTART IDENTITY CASCADE")
         create_user(conn, email=ADMIN[0], password=ADMIN[1], display_name="Admin", role="admin", status="active")
@@ -90,8 +70,7 @@ def setup(tmp_path_factory):
         token = admin.post("/api/v1/ingest/tokens", json={"name": "essai"}).json()["token"]
         yield {"admin": admin, "viewer": viewer, "anon": TestClient(app), "token": token, "path": path}
     with psycopg.connect(URL, autocommit=True) as conn:
-        for (schema,) in conn.execute("SELECT schema_name FROM information_schema.schemata WHERE schema_name LIKE 'p\\_%'").fetchall():
-            conn.execute(f'DROP SCHEMA "{schema}" CASCADE')
+        drop_project_schemas(conn)
 
 
 def push(setup, readings):

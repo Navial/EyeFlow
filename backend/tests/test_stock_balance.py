@@ -12,12 +12,12 @@ from flowmon import ingest, sources, storage
 from flowmon.config import ConfigError
 from flowmon.loader import apply_migrations
 from test_sources import H, T0, TABLES, URL, estimate, fixed, load, needs_db, parse, put, ref, sensor, series
+from helpers import check_test_db
 
 
 @pytest.fixture
 def conn():
-    name = psycopg.conninfo.conninfo_to_dict(URL).get("dbname") or ""
-    assert name.endswith("_test"), f"refus de vider la base '{name}' : le nom doit finir par _test"
+    check_test_db()
     with psycopg.connect(URL, autocommit=True) as c:
         apply_migrations(c)
         c.execute(f"TRUNCATE sensor_reading, {TABLES.replace(' ', ', ')} RESTART IDENTITY CASCADE")

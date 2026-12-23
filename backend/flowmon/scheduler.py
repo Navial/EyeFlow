@@ -34,9 +34,9 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 import psycopg
-from psycopg.rows import dict_row
 
 from . import alerts, ingest, projects
+from .db import query_one as _one
 from .live import DEFAULT_MARGIN, FALSE_WORDS, TRUE_WORDS, _close, _first_line, last_complete_hour, next_hour_due, utc_now
 
 log = logging.getLogger("flowmon.scheduler")
@@ -119,12 +119,6 @@ def pass_window(now: dt.datetime, hours: int, margin: dt.timedelta = DEFAULT_MAR
         raise ValueError("la fenêtre doit compter au moins une heure")
     end = last_complete_hour(now, margin) + HOUR
     return end - hours * HOUR, end
-
-
-def _one(conn, query, params=()):
-    with conn.cursor(row_factory=dict_row) as cur:
-        rows = cur.execute(query, params).fetchall()
-    return rows[0] if rows else None
 
 
 def first_known_hour(conn) -> dt.datetime | None:

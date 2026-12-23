@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { SeriesFlow } from '../../api/types'
 import { getLang, setCurrentLang, type Lang } from '../../i18n'
 import { assignSlots, buildLayers, type EntityInfo } from './buildLayers'
-import { buildMachineDaily, resourcesOf } from './buildMachineDaily'
+import { buildMachineDaily } from './buildMachineDaily'
 
 const info = new Map<string, EntityInfo>([
   ['reseau', { name: 'Réseau' }],
@@ -139,8 +139,5 @@ describe('jour par jour d\'une machine', () => {
     expect(m.layers[0].values).toEqual([-2, -3])
     expect(m.layers[0].total).toBe(5)
     expect(m.unit).toBe('€')
-  })
-  it('liste les ressources présentes', () => {
-    expect(resourcesOf([flow('a', 'm1', [1]), { ...flow('b', 'm1', [1]), resource: 'eau' }])).toEqual(['elec', 'eau'])
   })
 })

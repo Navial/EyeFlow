@@ -1,4 +1,4 @@
-# Déploiement sur un serveur : base + API + interface web. Le HTTPS et le domaine sont gérés par le nginx du serveur (voir DEPLOY.md).
+# Déploiement sur un serveur : base + API + interface web. Le HTTPS et le domaine sont gérés par le nginx du serveur (voir notes/DEPLOY.md).
 #   cp env.prod.example .env     puis éditer .env (domaine, mot de passe de la base)
 #   docker compose -f docker-compose.prod.yml up -d --build
 # Mise à jour : git pull puis la même commande. Logs : docker compose -f docker-compose.prod.yml logs -f api

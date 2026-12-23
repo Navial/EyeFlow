@@ -5,7 +5,6 @@ Chaque ligne est [OK], [ÉCHEC] ou [À VÉRIFIER] (dépend du moment ou de Home 
 from __future__ import annotations
 
 import datetime as dt
-import json
 import urllib.parse
 
 UTC = dt.timezone.utc

@@ -7,9 +7,6 @@ Les routes sont appelées avec une session d'administrateur (voir la fixture `cl
 dans test_auth_api.py.
 """
 import datetime as dt
-import os
-import re
-from pathlib import Path
 
 import psycopg
 import psycopg.conninfo
@@ -26,11 +23,10 @@ from flowmon.loader import apply_config, apply_migrations  # noqa: E402
 from flowmon.simulator import (generate, generate_prices, load_sim_config, refresh_daily_aggregate,  # noqa: E402
                                write_measurements, write_prices)
 from flowmon.tank_sim import advance_tanks  # noqa: E402
+from helpers import ROOT, URL, check_test_db, needs_db  # noqa: E402
 
-URL = os.environ.get("TEST_DATABASE_URL")
-pytestmark = pytest.mark.skipif(not URL, reason="TEST_DATABASE_URL non défini (base de test PostgreSQL requise)")
+pytestmark = needs_db
 
-ROOT = Path(__file__).resolve().parents[2]
 TZ_START = dt.datetime(2026, 10, 11, 22, tzinfo=dt.timezone.utc)      # lundi 12 octobre 00:00 local
 TZ_END = dt.datetime(2026, 10, 25, 23, tzinfo=dt.timezone.utc)        # lundi 26 octobre 00:00 local (heure d'hiver : 25 h le dimanche 25)
 WEEK = "from=2026-10-19&to=2026-10-26"
@@ -41,8 +37,7 @@ TEST_ADMIN = ("api-tests@example.test", "api-tests-password")       # compte adm
 
 @pytest.fixture(scope="module")
 def client():
-    name = psycopg.conninfo.conninfo_to_dict(URL).get("dbname") or ""
-    assert name.endswith("_test"), f"refus de vider la base '{name}' : le nom doit finir par _test"
+    check_test_db()
     cfg = read_config(ROOT / "config" / "usine_demo.yaml")
     sim = load_sim_config(ROOT / "config" / "usine_demo.simulation.yaml")
     with psycopg.connect(URL, autocommit=True) as conn:
@@ -237,7 +232,7 @@ def test_graph_day_is_the_sum_of_the_hours_of_the_day(client):
             assert e["cost"] == pytest.approx(sum(x["cost"] or 0 for x in rows))
             assert e["price_period"] is None                                       # la plage change dans la journée
             if e["quantity"] > 0:                                                  # prix moyen pondéré par les quantités
-                assert e["unit_price"] == pytest.approx(sum((x["quantity"] or 0) * x["unit_price"] for x in rows) / e["quantity"])
+                assert e["unit_price"] == pytest.approx(sum(x["quantity"] * x["unit_price"] for x in rows if x["quantity"]) / e["quantity"])
         if e["gain"] is not None:
             assert e["gain"] == pytest.approx(sum(x["gain"] or 0 for x in rows))
     assert j(client, "/graph?at=2026-10-21T23:00&span=day")["edges"] == day["edges"]    # n'importe quelle heure du jour donne la même journée
@@ -374,7 +369,7 @@ def test_entity_flows_stopped_factory_and_empty_period_are_not_errors(client):
     assert sunday and sunday[0]["total"] == 0 and sunday[0]["hours"] == 24
     assert j(client, "/entities/chaudiere/flows?from=2025-01-01&to=2025-01-08")["rows"] == []
     j(client, "/entities/fantome/flows", 404)
-    j(client, f"/entities/chaudiere/flows?from=2026-10-26&to=2026-10-19", 422)
+    j(client, "/entities/chaudiere/flows?from=2026-10-26&to=2026-10-19", 422)
     j(client, f"/entities/chaudiere/flows?{WEEK}&format=xml", 422)
 
 
@@ -1076,7 +1071,7 @@ def test_a_gauge_reading_is_allowed_on_any_delivered_stock_but_not_on_an_interna
 def test_the_deduced_level_is_the_gauge_plus_deliveries_minus_the_measured_outflow(client):
     try:
         assert _post(client, f"/storage/{SALT}/gauges", {"t": "2026-10-20T08:00", "level": 400}).status_code == 201
-        flow = j(client, f"/series?flows=stock_sel>adoucisseur:sel&from=2026-10-20T08:00&to=2026-10-21T08:00".replace(">", "%3E"))["series"][0]["points"]
+        flow = j(client, "/series?flows=stock_sel>adoucisseur:sel&from=2026-10-20T08:00&to=2026-10-21T08:00".replace(">", "%3E"))["series"][0]["points"]
         out = sum(p["v"] for p in flow)
         assert _post(client, f"/storage/{SALT}/deliveries", {"t": "2026-10-20T12:30", "quantity": 100}).status_code == 201
         level = j(client, f"/storage/{SALT}/level?from=2026-10-20T08:00&to=2026-10-21T08:00&granularity=hour")

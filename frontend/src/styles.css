@@ -88,6 +88,7 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 h1, h2, h3, h4, p { margin: 0; }
+a { color: var(--accent); }
 code { font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace; font-size: 0.92em; background: var(--accent-soft); padding: 1px 5px; border-radius: 4px; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .muted { color: var(--muted); }
@@ -121,7 +122,7 @@ code { font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace; font-siz
 .data-status { font-size: 12.5px; color: var(--muted); }
 /* Écrans moyens (portable 1280 px, fenêtre 1100 px) : sept à huit onglets + état des données + pastille « simulé » + Ajouter + engrenage + thème + compte tiennent sur UNE ligne,
    dans les trois langues (le français et l'italien sont plus longs). Ce qui peut se réduire se réduit, dans cet ordre : le nom de l'usine (points de suspension), l'état des données
-   (points de suspension, le texte complet est dans l'infobulle), puis le nom du compte (l'avatar reste, le nom est dans son libellé). Les onglets, eux, ne passent jamais à la ligne.
+   (masqué sous 1560 px), puis le nom du compte (l'avatar reste, le nom est dans son libellé). Les onglets, eux, ne passent jamais à la ligne.
    Contrôle : `scrollWidth` de `.topbar` ne doit pas dépasser sa `clientWidth`. */
 .brand > div { min-width: 0; }
 .tabs { flex: none; }
@@ -131,7 +132,10 @@ code { font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace; font-siz
 .sim-pill { flex: none; }
 .top-right > * { flex: none; }
 .top-right > .data-status { flex: 0 1 auto; }
-@media (max-width: 1560px) and (min-width: 761px) { .brand p { display: none; } }
+@media (max-width: 1560px) and (min-width: 761px) {
+  .brand p, .data-status { display: none; }
+  .top-right { flex: none; }
+}
 @media (max-width: 1400px) and (min-width: 761px) {
   .topbar { gap: 12px; padding: 8px 12px; }
   .tabs { margin-left: 0; gap: 0; }
@@ -142,10 +146,10 @@ code { font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace; font-siz
 @media (max-width: 1200px) and (min-width: 761px) {
   .topbar { gap: 8px; }
   .tabs a { padding: 0 6px; }
-  .brand h1 { font-size: 16px; }
-  .data-status { font-size: 11.5px; }
+  .brand h1 { display: none; }   /* le nom de l'usine est aussi dans la barre d'outils */
   .user-trigger-name { display: none; }
 }
+@media (max-width: 1100px) and (min-width: 761px) { .tabs a { padding: 0 3px; font-size: 13px; } }
 
 /* ------------------------------------------------------------------ boutons et champs */
 .btn, .icon-btn, select, input[type='date'], input[type='search'] {
@@ -196,7 +200,6 @@ input[type='search'] { height: 34px; padding: 0 10px; width: 100%; }
 .kind-site > .tree-line .tree-label, .kind-zone > .tree-line .tree-label { font-weight: 600; }
 .tree-count { font-size: 12px; color: var(--muted); }
 
-.res-actions { margin-left: 4px; display: inline-flex; gap: 6px; }
 
 .timebar { display: flex; align-items: center; gap: 6px; margin-left: auto; }
 .time-label { min-width: 150px; text-align: center; font-weight: 500; padding: 0 6px; }
@@ -252,9 +255,8 @@ input[type='search'] { height: 34px; padding: 0 10px; width: 100%; }
 /* Niveaux de détail : de loin, seuls les noms restent lisibles. */
 .ent.lod-0 { justify-content: center; }
 .ent.lod-0 .ent-name { font-size: 25px; white-space: normal; line-height: 1.05; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
-.ent.lod-0 .kind-icon { display: none; }
+.ent.lod-0 .ent-ico { display: none; }
 .ent.lod-0 .ent-sub, .ent.lod-0 .chips, .ent.lod-0 .gauge-text, .ent.lod-0 .ent-expand { display: none; }
-.ent.lod-0 .ent-expand { display: none; }
 
 .zone { width: 100%; height: 100%; border: 1.5px solid var(--zone-border); border-radius: 14px; background: var(--zone-fill); transition: opacity 0.15s; }
 .zone-d1 { background: var(--zone-fill-2); border-color: var(--line-strong); }
@@ -268,6 +270,7 @@ input[type='search'] { height: 34px; padding: 0 10px; width: 100%; }
 .zone-count { font: 500 11.5px var(--font); color: var(--muted); border: 1px solid var(--line-strong); border-radius: 999px; padding: 0 7px; line-height: 17px; }
 .zone-toggle { pointer-events: auto; width: 22px; height: 22px; display: grid; place-items: center; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--surface); color: var(--ink-2); cursor: pointer; padding: 0; }
 .zone-toggle:hover { background: var(--accent-soft); }
+.factory.lod-0 .zone-bar { padding-top: 2px; }
 .factory.lod-0 .zone-title { font-size: 40px; }
 .factory.lod-0 .zone-count { display: none; }
 .factory.lod-0 .zone-toggle { display: none; }
@@ -286,7 +289,7 @@ input[type='search'] { height: 34px; padding: 0 10px; width: 100%; }
 .edge-label em { font-style: normal; color: var(--muted); font-weight: 400; }
 
 .canvas-tools { position: absolute; top: 12px; left: 12px; z-index: 12; display: flex; gap: 8px; align-items: center; }
-.legend-note { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); font-size: 12px; color: var(--muted); pointer-events: none; background: color-mix(in srgb, var(--bg) 80%, transparent); padding: 2px 10px; border-radius: 999px; }
+.legend-note { width: max-content; max-width: calc(100% - 480px); position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); font-size: 12px; color: var(--muted); pointer-events: none; background: color-mix(in srgb, var(--bg) 80%, transparent); padding: 2px 10px; border-radius: 999px; }
 .overlay-msg {
   position: absolute; left: 50%; top: 18px; transform: translateX(-50%); z-index: 20; background: var(--surface); border: 1px solid var(--line-strong);
   border-radius: 10px; padding: 8px 14px; box-shadow: var(--shadow); max-width: min(560px, calc(100% - 24px));
@@ -315,6 +318,7 @@ input[type='search'] { height: 34px; padding: 0 10px; width: 100%; }
 .flow-list .dot { width: 9px; height: 9px; border: 0; }
 .fl-name { flex: 1; min-width: 0; }
 .fl-name em { color: var(--muted); font-style: normal; }
+.fl-name small { display: block; font-size: 12px; }
 .fl-name.code { font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
 .fl-val { font-weight: 500; text-align: right; }
 .big-number { font: 600 28px/1.1 var(--font-cond); }
@@ -349,8 +353,6 @@ input[type='search'] { height: 34px; padding: 0 10px; width: 100%; }
 .tag-top { top: 50px; }
 .tag-bottom { bottom: 44px; }
 .has-zoom .tag-bottom { bottom: 92px; }
-.table-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
-.table-head h2 { font: 600 17px var(--font-cond); }
 table { width: 100%; border-collapse: collapse; }
 th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); }
 th { font-size: 12px; font-weight: 500; color: var(--muted); }
@@ -425,7 +427,7 @@ li.in-row:last-child { border-bottom: 0; }
 .side-track i { display: block; height: 100%; border-radius: 3px; }
 .side-qty, .side-cost, .side-share { text-align: right; font-variant-numeric: tabular-nums; }
 .side-qty > b { white-space: nowrap; }
-.side-qty small, .side-cost small, .side-qty .prov-share, .side-qty .muted { display: block; font-size: 11.5px; color: var(--muted); }
+.side-qty small, .side-cost small, .side-qty .muted { display: block; font-size: 11.5px; color: var(--muted); }
 .side-qty.muted { display: block; }
 .side-cost small.is-warn, .side-qty small.is-warn { color: var(--warn); }
 .loss-tag { margin-left: 8px; padding: 0 6px; border: 1px solid var(--danger); border-radius: 999px; color: var(--danger); }
@@ -436,10 +438,7 @@ li.in-row:last-child { border-bottom: 0; }
 
 /* Écran Facture (ex-Coûts) */
 .costs .chart { height: 340px; min-height: 0; }
-.costs .card-title { font: 600 17px var(--font-cond); margin: 0 0 4px; }
-.costs .card-subtitle { font: 600 14px var(--font-cond); margin: 16px 0 4px; color: var(--ink-2); }
-.costs .chart-card > .muted, .costs .chart-card > .verdict { max-width: 90ch; margin: 0 0 10px; }
-.costs .verdict { font-weight: 500; }
+.costs .chart-card > .muted { max-width: 90ch; margin: 0 0 10px; }
 .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; }
 .kpi { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .kpi-label { font-size: 12px; color: var(--muted); }
@@ -448,7 +447,6 @@ li.in-row:last-child { border-bottom: 0; }
 .warn-note { margin: 0; padding: 8px 12px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--line-strong); color: var(--ink-2); }
 .warn-note a { color: var(--accent); font-weight: 500; }
 .costs .tag { margin-left: 8px; font-size: 11px; padding: 1px 6px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); }
-.costs td.is-good { color: var(--gain); font-weight: 600; }
 .costs .table-card table, .costs .chart-card table { margin-bottom: 4px; }
 @media (max-width: 760px) { .costs .seg { flex-wrap: wrap; } .costs .seg button { white-space: nowrap; } .costs .chart { height: 300px; } .kpi-value { font-size: 20px; } }
 
@@ -495,6 +493,8 @@ li.in-row:last-child { border-bottom: 0; }
   .timebar { margin-left: 0; flex-wrap: wrap; }
   .time-label { min-width: 0; flex: 1 0 100%; order: 9; text-align: left; padding: 0; }
   .legend-note, .rf-minimap { display: none; }
+  .seg { max-width: 100%; overflow-x: auto; }
+  .seg button { flex: none; padding: 0 9px; }
   .panel { top: auto; left: 8px; right: 8px; bottom: 8px; width: auto; max-height: 58%; }
   .layers { padding: 12px; }
   .pills { flex-wrap: nowrap; overflow-x: auto; }
@@ -527,7 +527,6 @@ li.in-row:last-child { border-bottom: 0; }
 .select-btn svg { flex: none; }
 
 
-.res-ico { display: inline-grid; place-items: center; }
 
 .ent-ico { width: 26px; height: 26px; border-radius: 7px; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); flex: none; margin-top: -1px; }
 .ent-ico .kind-icon { color: inherit; margin: 0; }
@@ -594,7 +593,6 @@ li.in-row:last-child { border-bottom: 0; }
   .hint-wide { display: none; }
 }
 
-.legend-note.has-euro { color: var(--ink-2); }
 
 /* ------------------------------------------------------------------ langue (EN / FR / IT) */
 /* Sélecteur de langue : trois boutons étroits, à côté du bouton de thème (mêmes hauteurs que lui, 34 px). */
@@ -689,7 +687,6 @@ li.in-row:last-child { border-bottom: 0; }
 .fset { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px 12px; margin: 0; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .fset legend { font-size: 12.5px; font-weight: 600; color: var(--ink-2); padding: 0 4px; }
 .fset .link-btn { display: inline-flex; align-items: center; gap: 4px; align-self: flex-start; text-decoration: none; }
-.attr-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 34px; gap: 8px; }
 .flow-edit { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .flow-edit li { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .flow-edit li > select { height: 34px; flex: 1 1 130px; }
@@ -816,8 +813,6 @@ li.in-row:last-child { border-bottom: 0; }
 .prov-note.is-block { display: block; line-height: 1.3; }
 .prov-legend { margin: 0; font-size: 12.5px; }
 .prov-badge { display: inline-flex; align-items: center; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: 8px; font-size: 12.5px; line-height: 1.55; white-space: nowrap; color: var(--ink-2); }
-.prov-badge.is-estimated, .prov-badge.is-mixed { border-color: var(--warn); border-style: dashed; background: var(--warn-soft); color: var(--warn); }
-.prov-badge.is-mixed { border-style: dotted; }
 .prov-tt-note { color: var(--muted); font-size: 12px; text-align: right; margin-top: 2px; }
 
 /* bandeau « taux de couverture mesurée » (écran Facture) : barre pleine = part mesurée, rayée = part estimée ; le texte donne les pourcentages */
@@ -837,10 +832,8 @@ li.in-row:last-child { border-bottom: 0; }
 .prov-res b { font-weight: 500; font-variant-numeric: tabular-nums; }
 @media (prefers-reduced-motion: reduce) { .prov-chev { transition: none; } }
 
-/* version compacte dans la bande de la vue Usine */
-.prov-cover-mini { padding-left: 20px; border-left: 1px solid var(--line); }
+/* téléphone */
 @media (max-width: 760px), (max-height: 520px) and (pointer: coarse) {
-  .prov-cover-mini { padding-left: 8px; }
   .prov-cover { padding: 8px 10px; }
   .prov-bar { flex-basis: 100px; }
 }
@@ -867,7 +860,7 @@ li.in-row:last-child { border-bottom: 0; }
 .fx-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
 .fx-select select { min-width: 190px; max-width: 100%; }
 .fx-count { margin: 0; font-size: 13px; }
-.fx-scroll { overflow-x: auto; margin: 0 -4px; padding: 0 4px; }
+.fx-scroll { position: relative; overflow-x: auto; margin: 0 -4px; padding: 0 4px; }
 .fx-table { min-width: 780px; }
 .fx-table th { white-space: nowrap; padding: 4px 8px; }
 .fx-table td { vertical-align: middle; padding: 8px; }

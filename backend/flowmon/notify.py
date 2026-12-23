@@ -24,9 +24,9 @@ from dataclasses import dataclass
 from email.message import EmailMessage
 from zoneinfo import ZoneInfo
 
-from psycopg.rows import dict_row
 
 from . import alerts
+from .db import query as _q
 
 log = logging.getLogger("flowmon.notify")
 
@@ -232,11 +232,6 @@ def render_email(lang: str, site: str, items: list[dict], url: str | None, min_s
 
 
 # ============================================================================ envoi
-def _q(conn, sql, params=None) -> list[dict]:
-    with conn.cursor(row_factory=dict_row) as cur:
-        return cur.execute(sql, params).fetchall()
-
-
 def _upsert_row(conn, alert_id: int, recipient_id: int, status: str, error: str | None) -> None:
     conn.execute("""INSERT INTO alert_notification (alert_id, recipient_id, sent_at, status, error) VALUES (%s, %s, now(), %s, %s)
                     ON CONFLICT (alert_id, recipient_id) DO UPDATE SET sent_at = now(), status = EXCLUDED.status, error = EXCLUDED.error""",
@@ -290,7 +285,6 @@ def notify_new_alerts(conn, as_of: dt.datetime, *, mode: str = "send", env=None)
                     result["skipped"] += 1
                 else:
                     batches[u["id"]].append(a)
-    sent_ok: dict[int, set[int]] = {}
     for u in users:
         items = batches[u["id"]]
         if not items:

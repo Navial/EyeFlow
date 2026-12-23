@@ -9,10 +9,8 @@ Les tests de scénario partagent un état (un seul module, dans l'ordre du fichi
 couverture final vérifie que chaque route journalisée a été appelée.
 """
 import json
-import os
 import re
 import shutil
-from pathlib import Path
 
 import psycopg
 import psycopg.conninfo
@@ -29,11 +27,8 @@ from flowmon.auth.settings import AuthSettings  # noqa: E402
 from flowmon.auth.store import create_user  # noqa: E402
 from flowmon.config import read_config  # noqa: E402
 from flowmon.loader import apply_config, apply_migrations  # noqa: E402
+from helpers import ROOT, URL, check_test_db, drop_project_schemas, login, needs_db, sql as execute, sql as rows  # noqa: E402
 
-URL = os.environ.get("TEST_DATABASE_URL")
-needs_db = pytest.mark.skipif(not URL, reason="TEST_DATABASE_URL non défini (base de test PostgreSQL requise)")
-
-ROOT = Path(__file__).resolve().parents[2]
 DEMO = ROOT / "config" / "usine_demo.yaml"
 TABLES = ("audit_log alert_notification alert alert_rule site_hours site_closure flow_source_event flow_source_reading flow_source_value flow_source "
           "storage_delivery storage_gauge storage_refill storage_reading measurement price_hourly sensor conversion tariff_period tariff flow entity "
@@ -146,28 +141,12 @@ def _write_routes(app) -> set[tuple[str, str]]:
 
 
 # ============================================================================ outils
-def rows(sql, params=()):
-    with psycopg.connect(URL, autocommit=True, row_factory=dict_row) as conn:
-        cur = conn.execute(sql, params)
-        return cur.fetchall() if cur.description else []
-
-
-def execute(sql, params=()):
-    with psycopg.connect(URL, autocommit=True) as conn:
-        conn.execute(sql, params)
-
-
 def last_id() -> int:
     return rows("SELECT COALESCE(max(audit_id), 0) AS n FROM audit_log")[0]["n"]
 
 
 def since(mark: int) -> list[dict]:
     return rows("SELECT * FROM audit_log WHERE audit_id > %s ORDER BY audit_id", (mark,))
-
-
-def login(client, who):
-    r = client.post(f"{API}/auth/login", json={"email": who[0], "password": who[1]})
-    assert r.status_code == 200, r.text
 
 
 def register_audit_router(app):
@@ -179,15 +158,13 @@ def register_audit_router(app):
 
 @pytest.fixture(scope="module")
 def env(tmp_path_factory):
-    name = psycopg.conninfo.conninfo_to_dict(URL).get("dbname") or ""
-    assert name.endswith("_test"), f"refus de vider la base '{name}' : le nom doit finir par _test"
+    check_test_db()
     folder = tmp_path_factory.mktemp("audit")
     path = folder / "usine.yaml"
     shutil.copy(DEMO, path)
     with psycopg.connect(URL, autocommit=True) as conn:
         apply_migrations(conn)
-        for (schema,) in conn.execute("SELECT schema_name FROM information_schema.schemata WHERE schema_name LIKE 'p\\_%'").fetchall():
-            conn.execute(f'DROP SCHEMA "{schema}" CASCADE')
+        drop_project_schemas(conn)
         conn.execute(f"TRUNCATE {TABLES.replace(' ', ', ')} RESTART IDENTITY CASCADE")
         for who, role in ((ADMIN, "admin"), (MANAGER, "manager"), (VIEWER, "viewer")):
             create_user(conn, email=who[0], password=who[1], display_name=role.capitalize(), role=role, status="active")
@@ -196,8 +173,7 @@ def env(tmp_path_factory):
     app = register_audit_router(create_app(URL, auth=AuthSettings(enabled=True), config_path=str(path), projects_dir=str(folder / "projects")))
     yield {"app": app, "path": path, "folder": folder}
     with psycopg.connect(URL, autocommit=True) as conn:
-        for (schema,) in conn.execute("SELECT schema_name FROM information_schema.schemata WHERE schema_name LIKE 'p\\_%'").fetchall():
-            conn.execute(f'DROP SCHEMA "{schema}" CASCADE')
+        drop_project_schemas(conn)
         conn.execute("DELETE FROM project WHERE NOT is_default")
 
 

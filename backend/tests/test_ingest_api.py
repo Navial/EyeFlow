@@ -7,28 +7,21 @@ mercredi 28 octobre 2026 12 h 30 UTC. Rien ne vient du simulateur : toutes les l
 import datetime as dt
 import hashlib
 import logging
-import os
-import shutil
-from pathlib import Path
 
 import psycopg
 import psycopg.conninfo
 import pytest
 import yaml
-from psycopg.rows import dict_row
 
 from flowmon import audit, cli, ingest
 from flowmon.config import read_config
 from flowmon.loader import apply_config, apply_migrations
+from helpers import JSON, URL, call, check_test_db, demo_without_sources, drop_project_schemas, hourly, needs_db, october as at, open_session as login, sql  # noqa: E402
 
-URL = os.environ.get("TEST_DATABASE_URL")
-needs_db = pytest.mark.skipif(not URL, reason="TEST_DATABASE_URL non défini (base de test PostgreSQL requise)")
-ROOT = Path(__file__).resolve().parents[2]
 UTC = dt.timezone.utc
 F1, F4 = "tableau_elec>osmoseur:elec", "tableau_elec>formeuse:elec"
 ADMIN = ("ing-admin@example.test", "ing-admin-password")
 PASSWORD = "ing-password-1"
-JSON = {"Content-Type": "application/json"}
 NOW = dt.datetime(2026, 10, 28, 12, 30, tzinfo=UTC)
 CLOCK = [NOW]
 TABLES = ("audit_log sensor_reading flow_source_day flow_source_event flow_source_reading flow_source_value flow_source storage_refill storage_reading "
@@ -42,28 +35,15 @@ from flowmon.auth.settings import AuthSettings  # noqa: E402
 from flowmon.auth.store import create_user  # noqa: E402
 
 
-def at(day, hour, minute=0, second=0, month=10, year=2026):
-    return dt.datetime(year, month, day, hour, minute, second, tzinfo=UTC)
-
-
-def sql(query, params=()):
-    with psycopg.connect(URL, autocommit=True, row_factory=dict_row) as conn:
-        return conn.execute(query, params or None).fetchall()
-
-
 def _drop_project_schemas(conn):
-    for (name,) in conn.execute("SELECT schema_name FROM information_schema.schemata WHERE schema_name LIKE 'p\\_%'").fetchall():
-        conn.execute(f'DROP SCHEMA "{name}" CASCADE')
+    drop_project_schemas(conn)
     conn.execute("DELETE FROM project WHERE NOT is_default")
 
 
 @pytest.fixture(scope="module")
 def app(tmp_path_factory):
-    name = psycopg.conninfo.conninfo_to_dict(URL).get("dbname") or ""
-    assert name.endswith("_test"), f"refus de vider la base '{name}' : le nom doit finir par _test"
-    raw = yaml.safe_load((ROOT / "config" / "usine_demo.yaml").read_text(encoding="utf-8"))
-    for f in raw["flows"]:
-        f.pop("sources", None)
+    check_test_db()
+    raw = demo_without_sources()
     folder = tmp_path_factory.mktemp("ing")
     path = folder / "usine.yaml"
     path.write_text(yaml.safe_dump(raw, allow_unicode=True, sort_keys=False), encoding="utf-8")
@@ -79,13 +59,6 @@ def app(tmp_path_factory):
     yield create_app(URL, auth=AuthSettings(enabled=True), config_path=str(path))
     with psycopg.connect(URL, autocommit=True) as conn:
         _drop_project_schemas(conn)
-
-
-def login(app, email, password):
-    c = TestClient(app)                                   # sans `with` : le serveur (pool) est celui du client `admin`
-    r = c.post("/api/v1/auth/login", json={"email": email, "password": password})
-    assert r.status_code == 200, r.text
-    return c
 
 
 @pytest.fixture(scope="module")
@@ -106,12 +79,6 @@ def anon(app, admin):
     return TestClient(app)                                # aucun cookie : ne parle qu'avec un jeton
 
 
-def call(client, method, url, body=None, status=200, headers=None):
-    r = client.request(method, "/api/v1" + url, json=body, headers=headers if headers is not None else (None if method == "GET" else JSON))
-    assert r.status_code == status, f"{method} {url} -> {r.status_code} {r.text[:600]}"
-    return r.json() if r.content else None
-
-
 def bearer(token):
     return {"Authorization": f"Bearer {token}"}
 
@@ -128,11 +95,6 @@ def push(anon, token, readings, status=200, url="/ingest/readings"):
 def token(admin):
     made = call(admin, "POST", "/ingest/tokens", {"name": "Collecteur de test"}, 201)
     return made["token"]
-
-
-def hourly(code):
-    return {r["ts"].astimezone(UTC): r["quantity"] for r in sql(
-        "SELECT v.ts, v.quantity FROM flow_source_value v JOIN flow_source s USING (source_id) WHERE s.code = %s ORDER BY v.ts", (code,))}
 
 
 def sensor_source(admin, flow, code, sensor=None, project=None, **extra):
@@ -465,7 +427,7 @@ def test_a_token_only_reaches_its_own_factory_and_dies_with_it(admin, anon, toke
     assert [(x["sensor"], x["reason"]) for x in out_a["rejected"]] == [("cpt_b_only", "unknown_sensor")] and out_a["accepted"] == 1
     out_b = push(anon, token_b, readings)                                                                 # jeton de l'usine B (`?project=` ignoré)
     assert [(x["sensor"], x["reason"]) for x in out_b["rejected"]] == [("cpt_idx", "unknown_sensor")] and out_b["accepted"] == 1
-    out_b2 = push(anon, token_b, [("cpt_b_only", at(26, 7), 2.0)], url=f"/ingest/readings?project=usine_demo")
+    out_b2 = push(anon, token_b, [("cpt_b_only", at(26, 7), 2.0)], url="/ingest/readings?project=usine_demo")
     assert out_b2["accepted"] == 1 and out_b2["rejected"] == []
     n_b = sql(f'SELECT count(*) AS n FROM "p_{code}".sensor_reading')[0]["n"]
     n_a_before = sql("SELECT count(*) AS n FROM sensor_reading r JOIN sensor s USING (sensor_id) WHERE s.code = 'cpt_b_only'")[0]["n"]

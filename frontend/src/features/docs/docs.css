@@ -46,7 +46,8 @@
 .doc-crumbs a:hover { color: var(--accent); text-decoration: underline; }
 .doc-crumbs span { display: inline-flex; align-items: center; gap: 4px; }
 .doc-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 10px 20px; }
-.doc-head h1, .doc-home h1 { margin: 0; font: 600 30px/1.18 var(--font-cond); overflow-wrap: anywhere; min-width: 0; flex: 1 1 220px; }
+.doc-head h1, .doc-home h1 { margin: 0; font: 600 30px/1.18 var(--font-cond); overflow-wrap: anywhere; min-width: 0; }
+.doc-head h1 { flex: 1 1 220px; }
 .doc-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 2px; }
 .doc-langs { display: inline-flex; border: 1px solid var(--line-strong); border-radius: 8px; overflow: hidden; background: var(--surface); }
 .doc-langs a { display: inline-flex; align-items: center; gap: 4px; height: 30px; padding: 0 10px; color: var(--ink-2); text-decoration: none; font-size: 13px; font-weight: 600; letter-spacing: 0.03em; border-right: 1px solid var(--line); }

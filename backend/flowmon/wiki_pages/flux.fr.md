@@ -1,52 +1,56 @@
 ---
-title: Écran Flux
+title: Flux
 parent: guide
-order: 15
+order: 30
 ---
-Tous les flux de l'usine dans un seul tableau, et **une fiche par flux** pour le configurer : son trajet, d'où vient sa valeur, et comment on la contrôle. C'est ici qu'on répond à la question « ce flux, est-ce que je peux lui faire confiance ? ».
+La liste de tous les flux et, pour chacun, une fiche qui répond à la question : **peut-on se fier à ce chiffre ?**
 
-![La liste des flux](img:flux-liste.png)
+![La liste des flux](img:flux.png)
 
 ## La liste
 
-Une ligne par flux, **groupée par ressource** : chaque groupe a son titre (« Électricité (8) ») et ses flux. Les colonnes se trient d'un clic sur leur titre ; le tri joue à l'intérieur de chaque groupe.
+Les flux sont groupés par ressource. La colonne **Origine de la valeur** est la plus utile :
 
-| Colonne | Ce qu'elle dit |
+| Mention | Sens |
 |---|---|
-| **De → Vers** | les deux équipements reliés |
-| **Usage / maximum** | consommation, transit, stockage ou perte, avec son maximum s'il y en a un |
-| **Origine de la valeur** | **Mesurée par un capteur**, **≈ Estimée**, **≈ Mixte** (mesure et estimation sur la période), **Relevé manuel**, **Sans capteur** (pertes, livraisons : pas mesurables directement ; dans la démo le simulateur en fournit la valeur, signalée « Valeur de démo (non mesurée) » dans le panneau de détail de la vue Usine ; l'application ne calcule pas encore de bilan), ou **Aucune source** (voir ci-dessous). Dans la démonstration, un badge **Simulé** s'ajoute quand la valeur vient d'un capteur simulé Sur la même ligne, le **nom de la source** qui donne la valeur ; si un capteur en service ne parle pas, une icône d'avertissement le signale, avec « Capteur jamais reçu » ou « Capteur muet depuis 3 h » au survol. Un flux sans valeur affiche « Aucune valeur », avec « capteur jamais reçu » quand c'est la cause. Le tri par origine met en premier ce qu'il y a à traiter (sans valeur, capteur muet, estimations, relevés) et en dernier les capteurs en ordre. |
-| **Alertes** | (vide quand il n'y en a pas) les bascules et dérives en cours (voir [Origine de la valeur](wiki:sources)) ; les autres alertes (maximum dépassé, hors ouverture…) sont dans [Alertes](wiki:alertes) |
+| **Mesurée par un capteur** | la valeur vient d'un appareil |
+| **≈ Estimée** | elle est calculée |
+| **≈ Mixte** | mesurée une partie du temps, estimée le reste |
+| **Relevé manuel** | un index lu sur place |
+| **Sans capteur** | perte ou livraison, qui ne se mesure pas directement |
+| **Aucune source** | personne n'a encore dit d'où vient la valeur |
 
-Au-dessus, une recherche (ressource, équipement ou code) et un filtre par ressource. Dessous, une ligne de pastilles cliquables donne le compte de ce qui demande de l'attention : **Sans valeur**, **Capteur à vérifier**, **Estimés**, **En alerte**, **Sans source**. Un clic filtre la liste (on peut en combiner plusieurs) ; une pastille à zéro n'est pas affichée.
+Les pastilles au-dessus du tableau (**Sans valeur**, **Capteur à vérifier**, **Estimés**, **En alerte**, **Sans source**) filtrent d'un clic ce qui demande de l'attention. Une pastille à zéro ne s'affiche pas.
 
-> **« Aucune source » ne veut pas dire « aucune valeur ».** Un flux sans source déclarée ne reçoit de valeurs que par saisie directe, une heure à la fois (vue **Données** de l'[Administration](wiki:administration)) ; il n'y a pas d'import de fichier. La mention signale que flowmon ne sait pas d'où elles viennent, donc qu'il ne peut ni basculer sur une autre source, ni détecter une dérive. Dans la démonstration, tous les flux mesurés ont une source : un capteur **simulé** (badge **Simulé**), et un flux sans source n'y reçoit aucune valeur.
+## La fiche en trois étapes
 
-## La fiche d'un flux
+### 1. Trajet
 
-Un clic sur une ligne ouvre la fiche. Elle se lit en trois étapes, toujours dans le même ordre.
+![L'étape Trajet](img:flux-trajet.png)
 
-![La fiche d'un flux : l'étape Valeur](img:flux-fiche-valeur.png)
+La ressource, le départ, l'arrivée, l'[usage](wiki:notions) et un **maximum** facultatif : la quantité par heure à ne pas dépasser, ou la capacité s'il s'agit d'un stock. Un dépassement ouvre une [alerte](wiki:regles-alertes). Pour un stock, on règle aussi ici le **seuil de stock bas**.
 
-1. **Trajet** : la ressource, l'équipement de départ et d'arrivée, flux utile ou **perte**, usage (consommation, transit, stockage), maximum (une alerte est levée quand une consommation le dépasse), **seuil de stock bas** pour un stockage, description. Le trajet ne change plus après la création, parce qu'il identifie le flux et son historique ; l'usage, le maximum, la perte et la description restent modifiables.
-2. **Valeur** : les sources du flux, par ordre de priorité. On y ajoute un capteur, une estimation ou un relevé manuel (voir [Origine de la valeur](wiki:sources)).
-3. **Contrôle** : l'**écart toléré** de chaque source et l'historique des alertes.
+Le départ, l'arrivée et la ressource ne changent plus après la création : ils identifient l'historique. Pour un autre trajet, créez un nouveau flux.
 
-![L'étape Contrôle : écart toléré et alerte de dérive](img:flux-controle.png)
+### 2. Valeur
 
-Un lien direct ouvre une étape précise : `#/flux?flow=<code>&step=controle`.
+![L'étape Valeur](img:flux-valeur.png)
+
+Les sources du flux, dans l'ordre où elles sont essayées, et leur historique comparé. C'est ici qu'on ajoute un capteur, une estimation ou un relevé. Voir [D'où vient une valeur](wiki:sources).
+
+### 3. Contrôle
+
+![L'étape Contrôle](img:flux-controle.png)
+
+L'**écart toléré** entre chaque source et celle qui sert de comparaison, et la liste des bascules et dérives passées.
 
 ## Créer un flux
 
-**Ajouter ▸ Flux** (ou **Nouveau flux** sur cet écran) lance un assistant en deux temps :
+**Nouveau flux**, ou **Ajouter > Flux**.
 
-1. **Trajet** : ressource, équipement de départ, équipement d'arrivée, usage. Si le flux existe déjà, l'assistant le dit et propose d'ouvrir sa fiche.
-2. **Première source** : capteur, estimation, relevé manuel, ou **Plus tard**. Dans ce dernier cas, le flux apparaît dans la liste avec la mention « Aucune source ».
+![La création d'un flux](img:flux-nouveau.png)
 
-![L'assistant de création](img:flux-assistant.png)
+1. **Trajet** : ressource, départ, arrivée, usage. Si ce flux existe déjà, l'application propose de l'ouvrir.
+2. **Première source** : capteur, estimation, relevé manuel, ou **Plus tard**.
 
-## Qui peut quoi
-
-Tout le monde peut **consulter** l'écran. **Modifier** un flux, ajouter une source ou régler l'écart toléré demande le droit de modifier la configuration (administrateurs et responsables). Sans ce droit, les champs sont en lecture seule.
-
-> **Côté fichier.** Les modifications sont écrites dans le fichier de l'usine, comme pour tout le reste ; un flux retiré du fichier est désactivé et son historique reste. Voir le [guide technique](wiki:technique).
+Modifier un flux demande le [droit de configuration](wiki:roles). Sans lui, la fiche se consulte.

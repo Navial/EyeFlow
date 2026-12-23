@@ -7,7 +7,7 @@ import { useLocalizer } from '../i18n'
 import { isAffectedKey } from '../features/sources/model'
 import { deleteJson, getJson, postJson, putJson } from './client'
 import type { SourceDay } from './sourcesTypes'
-import type { FlowSource, FlowSourcesResponse, FlowSourcesSeriesResponse, SourceEvent, SourceInput, SourceReading } from './types'
+import type { FlowSource, FlowSourcesResponse, FlowSourcesSeriesResponse, SourceInput, SourceReading } from './types'
 
 const MINUTE = 60_000
 const enc = encodeURIComponent
@@ -34,19 +34,6 @@ export function useFlowSourcesSeries(flow: string, period: SourcesPeriod, granul
     queryKey: ['sources', 'series', flow, period.from, period.to, granularity],
     queryFn: ({ signal }) => getJson<FlowSourcesSeriesResponse>(`/flows/${enc(flow)}/sources/series`, { from: period.from, to: period.to, granularity }, signal),
     enabled: enabled && flow !== '' && period.from !== '',
-    staleTime: 30_000,
-  })
-}
-
-/** Événements de bascule de toute l'usine ; `open` = seulement ceux qui sont en cours. */
-export function useSourceEvents(open: boolean, period?: SourcesPeriod, enabled = true) {
-  const localize = useLocalizer()
-  return useQuery({
-    queryKey: ['sources', 'events', open, period?.from ?? '', period?.to ?? ''],
-    queryFn: ({ signal }) => getJson<SourceEvent[]>('/sources/events', { open: open ? true : undefined, from: period?.from, to: period?.to }, signal),
-    select: localize,
-    enabled,
-    refetchInterval: MINUTE,
     staleTime: 30_000,
   })
 }

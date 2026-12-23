@@ -1,8 +1,6 @@
 """Paramètres de l'usine (NOTES_N.md §2) sur une VRAIE base de test (TEST_DATABASE_URL, base VIDÉE, nom finissant par `_test`) :
 GET /site/settings, PATCH /site, création d'un projet avec fuseau et devise, DELETE /projects/{code}."""
-import os
 import shutil
-from pathlib import Path
 
 import psycopg
 import psycopg.conninfo
@@ -18,11 +16,10 @@ from flowmon.auth.settings import AuthSettings  # noqa: E402
 from flowmon.auth.store import create_user  # noqa: E402
 from flowmon.config import read_config  # noqa: E402
 from flowmon.loader import apply_config, apply_migrations  # noqa: E402
+from helpers import ROOT, URL, check_test_db, drop_project_schemas, needs_db  # noqa: E402
 
-URL = os.environ.get("TEST_DATABASE_URL")
-pytestmark = pytest.mark.skipif(not URL, reason="TEST_DATABASE_URL non défini (base de test PostgreSQL requise)")
+pytestmark = needs_db
 
-ROOT = Path(__file__).resolve().parents[2]
 TABLES = ("storage_refill storage_reading measurement price_hourly sensor conversion tariff_period tariff flow entity zone price_series "
           "resource site config_load app_session app_user")
 ADMIN = ("site-admin@example.test", "site-admin-password")
@@ -32,15 +29,13 @@ API = "/api/v1"
 
 
 def _drop_project_schemas(conn):
-    for (name,) in conn.execute("SELECT schema_name FROM information_schema.schemata WHERE schema_name LIKE 'p\\_%'").fetchall():
-        conn.execute(f'DROP SCHEMA "{name}" CASCADE')
+    drop_project_schemas(conn)
     conn.execute("DELETE FROM project")
 
 
 @pytest.fixture(scope="module")
 def env(tmp_path_factory):
-    name = psycopg.conninfo.conninfo_to_dict(URL).get("dbname") or ""
-    assert name.endswith("_test"), f"refus de vider la base '{name}' : le nom doit finir par _test"
+    check_test_db()
     folder = tmp_path_factory.mktemp("site")
     cfg_path = folder / "usine.yaml"
     shutil.copy(ROOT / "config" / "usine_demo.yaml", cfg_path)

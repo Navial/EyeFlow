@@ -7,9 +7,7 @@ Travaille sur une copie du fichier d'usine démo. Données écrites en SQL : 35 
 """
 import datetime as dt
 import logging
-import os
 import shutil
-from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import psycopg
@@ -27,11 +25,10 @@ from flowmon.auth.settings import AuthSettings  # noqa: E402
 from flowmon.auth.store import create_user  # noqa: E402
 from flowmon.config import read_config  # noqa: E402
 from flowmon.loader import apply_config, apply_migrations  # noqa: E402
+from helpers import JSON, ROOT, URL, call, check_test_db, needs_db, run_cli, sql  # noqa: E402
 
-URL = os.environ.get("TEST_DATABASE_URL")
-pytestmark = pytest.mark.skipif(not URL, reason="TEST_DATABASE_URL non défini (base de test PostgreSQL requise)")
+pytestmark = needs_db
 
-ROOT = Path(__file__).resolve().parents[2]
 UTC = dt.timezone.utc
 TZ = ZoneInfo("Europe/Brussels")
 H = dt.timedelta(hours=1)
@@ -39,7 +36,6 @@ TABLES = ("alert_notification alert alert_rule flow_source_event flow_source_rea
           "price_hourly sensor conversion tariff_period tariff flow entity zone price_series resource site config_load app_session app_user")
 USERS = {"admin": ("alerts-admin@example.test", "alerts-admin-password", "admin"), "manager": ("alerts-manager@example.test", "alerts-manager-password", "manager"),
          "ouvrier": ("alerts-ouvrier@example.test", "alerts-ouvrier-password", "ouvrier"), "viewer": ("alerts-viewer@example.test", "alerts-viewer-password", "viewer")}
-JSON = {"Content-Type": "application/json"}
 
 COMPRESSOR = "tableau_elec>compresseur:elec"        # max 37 dans la démo
 FORMEUSE = "tableau_elec>formeuse:elec"
@@ -57,21 +53,9 @@ HOURS = 35 * 24
 START = END - HOURS * H
 
 
-def sql(query, params=()):
-    with psycopg.connect(URL, autocommit=True, row_factory=dict_row) as conn:
-        cur = conn.execute(query, params)
-        return cur.fetchall() if cur.description else []
-
-
 def login(client, who):
     r = client.post("/api/v1/auth/login", json={"email": USERS[who][0], "password": USERS[who][1]})
     assert r.status_code == 200, r.text
-
-
-def call(client, method, url, body=None, status=200):
-    r = client.request(method, "/api/v1" + url, json=body, headers=None if method == "GET" else JSON)
-    assert r.status_code == status, f"{method} {url} -> {r.status_code} {r.text[:600]}"
-    return r.json() if r.content else None
 
 
 def snapshot(conn, rules=None):
@@ -89,8 +73,7 @@ def brief(conn):
 
 @pytest.fixture(scope="module")
 def setup(tmp_path_factory):
-    name = psycopg.conninfo.conninfo_to_dict(URL).get("dbname") or ""
-    assert name.endswith("_test"), f"refus de vider la base '{name}' : le nom doit finir par _test"
+    check_test_db()
     path = tmp_path_factory.mktemp("cfg") / "usine.yaml"
     shutil.copy(ROOT / "config" / "usine_demo.yaml", path)
     with psycopg.connect(URL, autocommit=True) as conn:
@@ -758,13 +741,6 @@ def test_patch_accepts_usage_storage_and_low_pct_in_the_same_request(setup):
 
 
 # ============================================================================ CLI
-def run_cli(capsys, *args):
-    from flowmon.cli import main
-    code = main(["--database-url", URL, *args])
-    out = capsys.readouterr()
-    return code, out.out, out.err
-
-
 def test_cli_evaluate_and_list(setup, capsys):
     code, out, _ = run_cli(capsys, "alerts", "evaluate", "--no-notify", "--since", "2026-11-17", "--as-of", "2026-11-23")
     assert code == 0 and "0 créée(s), 0 résolue(s)" in out

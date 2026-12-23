@@ -4,9 +4,6 @@ import type { Lang } from '../i18n/core'
 export type RoleCode = 'admin' | 'manager' | 'ouvrier' | 'viewer'
 export type AccountStatus = 'pending' | 'active' | 'disabled'
 
-/** Permissions connues (registre `flowmon/auth/permissions.py`) ; l'API peut en ajouter, d'où le `string` ailleurs. */
-export type Permission = 'data.read' | 'users.manage' | 'config.edit' | 'alerts.ack'
-
 /** Réponse de GET /auth/me (et `user` de la connexion et de PATCH /auth/me). */
 export interface AuthUser {
   id: number
@@ -77,5 +74,3 @@ export interface PatchUserInput {
   display_name?: string
   email?: string
 }
-
-export type AlertSeverityLevel = 'info' | 'warning' | 'critical'

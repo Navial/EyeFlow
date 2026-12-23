@@ -4,9 +4,7 @@ et ce que donne la simulation (pannes, bascules, événements, estimations plaus
 Les tests purs lisent seulement les fichiers de `config/` ; les autres exigent une base de test (`TEST_DATABASE_URL`, base VIDÉE, nom finissant par `_test`).
 """
 import datetime as dt
-import os
 import re
-from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import psycopg
@@ -17,29 +15,17 @@ from flowmon.cli import main
 from flowmon.config import read_config
 from flowmon.live import LiveSettings, LiveSimulator
 from flowmon.loader import apply_config
-from flowmon.simulator import generate, load_sim_config, sensor_models
+from flowmon.simulator import generate, sensor_models
+from helpers import ROOT, URL, check_test_db, needs_db
 
-ROOT = Path(__file__).resolve().parents[2]
 UTC = dt.timezone.utc
 TZ = ZoneInfo("Europe/Brussels")
-URL = os.environ.get("TEST_DATABASE_URL")
-needs_db = pytest.mark.skipif(not URL, reason="TEST_DATABASE_URL non défini (base de test PostgreSQL requise)")
 
 GRID, BOILER = "reseau_elec>tableau_elec:elec", "tableau_elec>chaudiere:elec"
 AIR, WATER, OSMOSIS = "compresseur>formeuse:air", "eau_ville>adoucisseur:eau_brute", "osmoseur>chaudiere:eau_osmosee"
 # les trois flux ajoutés pour les cas d'usage de la démo (NOTES_K.md) : capteur posé tard, capteur recalibré, capteur en panne définitive
 AIR_PRE, SOFT, CIRCUIT = "compresseur>premousseur:air", "adoucisseur>osmoseur:eau_douce", "radiateur>formeuse:eau_douce"
 EIGHT = [GRID, BOILER, AIR, WATER, OSMOSIS, AIR_PRE, SOFT, CIRCUIT]
-
-
-@pytest.fixture(scope="module")
-def cfg():
-    return read_config(ROOT / "config" / "usine_demo.yaml")
-
-
-@pytest.fixture(scope="module")
-def sim():
-    return load_sim_config(ROOT / "config" / "usine_demo.simulation.yaml")
 
 
 def sourced(cfg):
@@ -136,8 +122,7 @@ def test_the_simulation_file_only_configures_known_simulated_sensors_and_has_a_p
 # --------------------------------------------------------------------- simulation complète sur une base de test
 @pytest.fixture(scope="module")
 def conn():
-    name = psycopg.conninfo.conninfo_to_dict(URL).get("dbname") or ""
-    assert name.endswith("_test"), f"refus de vider la base '{name}' : le nom doit finir par _test"
+    check_test_db()
     with psycopg.connect(URL, autocommit=True) as c:
         c.execute("TRUNCATE storage_refill, storage_reading, flow_source_event, flow_source_reading, flow_source_value, flow_source, measurement, price_hourly, "
                   "sensor, conversion, tariff_period, tariff, flow, entity, zone, price_series, resource, site, config_load RESTART IDENTITY CASCADE")

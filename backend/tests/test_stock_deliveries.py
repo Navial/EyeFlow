@@ -3,8 +3,6 @@
 Les tests de configuration ne demandent pas de base ; les autres utilisent TEST_DATABASE_URL (base vidée, nom en `_test`).
 """
 import datetime as dt
-import os
-from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import psycopg
@@ -13,12 +11,12 @@ import pytest
 import yaml
 
 from flowmon import storage
-from flowmon.config import ConfigError, normalize, read_config, validate
+from flowmon.config import normalize, read_config, validate
 from flowmon.loader import apply_config, apply_migrations
-from flowmon.simulator import generate, load_sim_config, write_measurements
+from flowmon.simulator import generate, write_measurements
 from flowmon.tank_sim import advance_tanks
+from helpers import ROOT, URL, check_test_db, needs_db
 
-ROOT = Path(__file__).resolve().parents[2]
 DEMO = ROOT / "config" / "usine_demo.yaml"
 UTC = dt.timezone.utc
 TZ = ZoneInfo("Europe/Brussels")
@@ -86,26 +84,13 @@ def test_a_level_sensor_is_allowed_in_a_skeleton_without_flows():
 
 
 # =============================================================================== base de données
-URL = os.environ.get("TEST_DATABASE_URL")
-needs_db = pytest.mark.skipif(not URL, reason="TEST_DATABASE_URL non défini (base de test PostgreSQL requise)")
 TABLES = ("storage_delivery storage_gauge storage_refill storage_reading measurement price_hourly sensor conversion tariff_period tariff flow entity zone "
           "price_series resource site config_load app_session app_user")
 
 
-@pytest.fixture(scope="module")
-def cfg():
-    return read_config(DEMO)
-
-
-@pytest.fixture(scope="module")
-def sim():
-    return load_sim_config(ROOT / "config" / "usine_demo.simulation.yaml")
-
-
 @pytest.fixture
 def conn(cfg):
-    name = psycopg.conninfo.conninfo_to_dict(URL).get("dbname") or ""
-    assert name.endswith("_test"), f"refus de vider la base '{name}' : le nom doit finir par _test"
+    check_test_db()
     with psycopg.connect(URL, autocommit=True) as c:
         apply_migrations(c)
         c.execute(f"TRUNCATE {TABLES.replace(' ', ', ')} RESTART IDENTITY CASCADE")

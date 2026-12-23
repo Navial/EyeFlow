@@ -45,7 +45,8 @@ import datetime as dt
 import math
 from zoneinfo import ZoneInfo
 
-from psycopg.rows import dict_row
+
+from .db import execute as _x, floor_hour, query as _q, query_one as _one
 
 HOUR = dt.timedelta(hours=1)
 UTC = dt.timezone.utc
@@ -57,31 +58,10 @@ CONSISTENCY_MIN_FLOW = 50.0               # volume sorti sous lequel on ne juge 
 CONFIRM_HOURS = 3                         # un plein n'est créé que si le niveau est resté haut pendant ces heures (sinon : saut de la sonde)
 DISMISSED_SPIKE_HOURS = 48                # un plein écarté à la main : on cherche la fin du saut jusque-là
 DETECT_LOOKBACK = dt.timedelta(hours=24)  # heures relues avant `since` : un plein se confirme après coup
-DERIVED_PREFIXES = ("plein_", "achat_")   # codes des tarifs dérivés, entièrement gérés par ce module
 
 
 class StorageError(Exception):
     """Opération refusée (remplissage inconnu, prix invalide, livraison déjà détectée...). Le message est un code stable."""
-
-
-def floor_hour(ts: dt.datetime) -> dt.datetime:
-    return ts.astimezone(UTC).replace(minute=0, second=0, microsecond=0)
-
-
-def _q(conn, sql, params=None) -> list[dict]:
-    with conn.cursor(row_factory=dict_row) as cur:
-        cur.execute(sql, params)
-        return cur.fetchall() if cur.description else []
-
-
-def _one(conn, sql, params=None) -> dict | None:
-    rows = _q(conn, sql, params)
-    return rows[0] if rows else None
-
-
-def _x(conn, sql, params=None) -> None:
-    with conn.cursor() as cur:
-        cur.execute(sql, params)
 
 
 # ============================================================================ configuration d'un stock
@@ -105,13 +85,6 @@ def capacity_of(conn, entity: str, resource: str) -> float | None:
 def refill_min(capacity: float | None) -> float:
     """Hausse minimale du niveau, en une heure, pour parler de plein : 3 % de la capacité (valeur fixe en code)."""
     return float(capacity) * DEFAULT_REFILL_MIN_FRACTION if capacity else FALLBACK_REFILL_MIN
-
-
-def tracked_stocks(conn) -> list[dict]:
-    """Stocks qui ont des relevés de niveau ET un flux de livraison : [{entity, resource}]."""
-    rows = _q(conn, """SELECT DISTINCT r.entity_code AS entity, r.resource_code AS resource
-                       FROM storage_reading r JOIN entity e ON e.code = r.entity_code WHERE e.active ORDER BY 1, 2""")
-    return [r for r in rows if refill_flow_id(conn, r["entity"], r["resource"]) is not None]
 
 
 # ============================================================================ détection

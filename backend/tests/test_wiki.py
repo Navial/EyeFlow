@@ -2,7 +2,6 @@
 import json
 import os
 import re
-from pathlib import Path
 
 import psycopg
 import psycopg.conninfo
@@ -10,9 +9,7 @@ import pytest
 
 from flowmon import wiki, wiki_translate
 from flowmon.projects import schema_statements, split_sql
-
-URL = os.environ.get("TEST_DATABASE_URL")
-ROOT = Path(__file__).resolve().parents[2]
+from helpers import ROOT, URL, check_test_db, login, needs_db  # noqa: E402
 
 
 # --------------------------------------------------------------------- logique pure (sans base)
@@ -83,22 +80,15 @@ from flowmon.auth.settings import AuthSettings  # noqa: E402
 from flowmon.auth.store import create_user  # noqa: E402
 from flowmon.loader import apply_migrations  # noqa: E402
 
-needs_db = pytest.mark.skipif(not URL, reason="TEST_DATABASE_URL non défini (base de test PostgreSQL requise)")
 ADMIN = ("wiki-admin@example.test", "wiki-admin-password")
 VIEWER = ("wiki-viewer@example.test", "wiki-viewer-password")
-
-
-def login(client, who):
-    r = client.post("/api/v1/auth/login", json={"email": who[0], "password": who[1]})
-    assert r.status_code == 200, r.text
 
 
 @pytest.fixture(scope="module")
 def setup():
     if not URL:
         pytest.skip("TEST_DATABASE_URL non défini")
-    name = psycopg.conninfo.conninfo_to_dict(URL).get("dbname") or ""
-    assert name.endswith("_test"), f"refus de vider la base '{name}' : le nom doit finir par _test"
+    check_test_db()
     with psycopg.connect(URL, autocommit=True) as conn:
         apply_migrations(conn)
         conn.execute("TRUNCATE app_session, app_user, wiki_page RESTART IDENTITY CASCADE")
@@ -494,6 +484,17 @@ def test_seed_rewrites_images_and_page_links():
 
 
 @needs_db
+def test_shipped_pages_have_no_broken_link_parent_or_image():
+    versions = wiki_seed.scan(wiki_seed.FOLDER)
+    slugs = {v.slug for v in versions}
+    images = {p.name for p in (wiki_seed.FOLDER / "img").iterdir()}
+    used = {m[2] for v in versions for m in wiki_seed._IMG.finditer(v.body)}
+    assert {m[2] for v in versions for m in wiki_seed._LINK.finditer(v.body)} <= slugs
+    assert {v.parent for v in versions if v.parent} <= slugs
+    assert used == images                                    # ni image manquante, ni image inutilisée
+    assert {"projet", "equipements"} <= slugs                # adresses connues de l'application
+
+
 def test_load_docs_creates_pages_in_order_and_never_overwrites_edits(setup, tmp_path):
     admin, _, _ = setup
     (tmp_path / "img").mkdir()
@@ -530,6 +531,8 @@ def test_load_docs_creates_pages_in_order_and_never_overwrites_edits(setup, tmp_
         wiki.move_page(conn, usine, None)
         wiki_seed.load(conn, tmp_path)
         assert conn.execute("SELECT parent_id FROM wiki_page WHERE id = %s", (usine,)).fetchone()["parent_id"] is None
+        wiki_seed.load(conn, tmp_path, force=True)                                   # `force` : retour au rangement livré
+        assert conn.execute("SELECT parent_id FROM wiki_page WHERE id = %s", (usine,)).fetchone()["parent_id"] == guide
         # traduction automatique : seulement les versions manquantes (substitut sans réseau)
         done = wiki_seed.load(conn, tmp_path, translate=("it",), translator_factory=lambda s, t: _fake)
         assert sorted(done.translated) == ["s-couts/it", "s-guide/it", "s-usine/it"]

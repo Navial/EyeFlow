@@ -1,16 +1,13 @@
 """Tests du simulateur : bilans physiques, pertes, horaires, reproductibilité (sans base de données)."""
 import copy
 import datetime as dt
-from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pytest
 
-from flowmon.config import read_config
-from flowmon.simulator import (SimulationError, generate, generate_prices, generate_sensor_values, load_sim_config, manual_indices,
+from flowmon.simulator import (SimulationError, generate, generate_prices, generate_sensor_values, manual_indices,
                                manual_reading_times, manual_sources, sensor_is_mute, sensor_models, sourced_flows, split_series, unsourced_measured_flows)
 
-ROOT = Path(__file__).resolve().parents[2]
 UTC = dt.timezone.utc
 TZ = ZoneInfo("Europe/Brussels")
 TOL = 1e-3
@@ -20,16 +17,6 @@ def sim_flows(cfg):
     """Flux qui ont un modèle de simulation : tous sauf les livraisons (mazout, billes), déduites du niveau du stock (storage.py)."""
     deliveries = {("fournisseur_mazout", "citerne_mazout"), ("fournisseur_pse", "silo_pse_brut"), ("fournisseur_sel", "stock_sel")}
     return [f for f in cfg["flows"] if (f["from"], f["to"]) not in deliveries]
-
-
-@pytest.fixture(scope="module")
-def cfg():
-    return read_config(ROOT / "config" / "usine_demo.yaml")
-
-
-@pytest.fixture(scope="module")
-def sim():
-    return load_sim_config(ROOT / "config" / "usine_demo.simulation.yaml")
 
 
 @pytest.fixture(scope="module")

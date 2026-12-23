@@ -7,19 +7,15 @@ import { useDismissRefill, usePriceRefill } from './hooks'
 import { parsePrice, priceInputText, totalPrice } from './model'
 
 /**
- * Saisie du prix PAR UNITÉ (€/L) d'un plein. Sert à la fenêtre orange de la vue Usine et à la liste des remplissages (écran Prix).
+ * Saisie du prix PAR UNITÉ (€/L) d'un plein. Sert à la liste « Pleins et livraisons » (écran Prix).
  * `lastPrice` : dernier prix connu, affiché en indication. `onDone` est appelé quand le serveur a enregistré le prix.
  */
-export function PriceForm({ refill, currency, lastPrice, onDone, onCancel, allowDismiss = true, compact = false, cancelLabel = 'cancel' }: {
+export function PriceForm({ refill, currency, lastPrice, onDone, onCancel }: {
   refill: Refill
   currency: string
   lastPrice?: number | null
   onDone?: () => void
   onCancel?: () => void
-  allowDismiss?: boolean
-  compact?: boolean
-  /** « Plus tard » (la fenêtre orange le repousse) ou « Annuler » (la liste referme le formulaire). */
-  cancelLabel?: 'later' | 'cancel'
 }) {
   const t = useT()
   const id = useId()
@@ -39,7 +35,7 @@ export function PriceForm({ refill, currency, lastPrice, onDone, onCancel, allow
   }
 
   return (
-    <form className={`refill-form${compact ? ' is-compact' : ''}`} onSubmit={submit} noValidate>
+    <form className="refill-form is-compact" onSubmit={submit} noValidate>
       <div className="refill-field">
         <label htmlFor={id}>{t('refill.price.label', { unit })}</label>
         <span className="refill-input">
@@ -58,8 +54,8 @@ export function PriceForm({ refill, currency, lastPrice, onDone, onCancel, allow
       {error && <p className="form-error" role="alert"><ErrorText error={error} /></p>}
       <div className="refill-actions">
         <button type="submit" className="btn btn-solid" disabled={busy}>{t('refill.save')}</button>
-        {onCancel && <button type="button" className="btn" disabled={busy} onClick={onCancel}>{t(cancelLabel === 'later' ? 'refill.later' : 'common.cancel')}</button>}
-        {allowDismiss && refill.kind === 'refill' && refill.status !== 'dismissed' && (
+        {onCancel && <button type="button" className="btn" disabled={busy} onClick={onCancel}>{t('common.cancel')}</button>}
+        {refill.kind === 'refill' && refill.status !== 'dismissed' && (
           <button type="button" className="link-btn" disabled={busy} title={t('refill.dismiss.hint')}
             onClick={() => dismiss.mutate(refill.id, { onSuccess: () => onDone?.() })}>{t('refill.dismiss')}</button>
         )}

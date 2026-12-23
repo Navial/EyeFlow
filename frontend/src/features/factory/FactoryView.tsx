@@ -331,7 +331,7 @@ function Canvas({ site, onOpenLayers }: { site: SiteInfo; onOpenLayers: (target:
       </div>
 
       {!layout && !nothing && <div className="overlay-msg">{t('factory.computing')}</div>}
-      {nothing && <div className="overlay-msg">{project !== null ? t('project.noFlows') : <RichText k="factory.noFlows" values={{ command: <code>flowmon simulate</code> }} />}</div>}
+      {nothing && <div className="overlay-msg">{t(project !== null ? 'project.noFlows' : 'factory.noFlows')}</div>}
       {quiet && !graphQ.isError && (
         <div className="overlay-msg is-hint" role="status">
           <RichText k="factory.quiet" values={{

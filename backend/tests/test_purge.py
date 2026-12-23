@@ -4,8 +4,6 @@ Les données simulées sont fabriquées avec les fonctions `write_*` du simulate
 (livraison, jauge, plein, alertes) ; les lignes « réelles » (saisies par des personnes ou venues d'un capteur) sont ajoutées à part, pour les tests qui en ont besoin.
 """
 import datetime as dt
-import os
-from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import psycopg
@@ -14,17 +12,15 @@ import pytest
 
 from flowmon import audit, cli, projects, purge, storage
 from flowmon.auth.store import create_user
-from flowmon.config import read_config
 from flowmon.live import LOCK_KEY, refresh_value_sources
 from flowmon.loader import apply_config, apply_migrations
-from flowmon.simulator import (generate, generate_prices, generate_sensor_values, load_sim_config, split_series, write_manual_readings, write_measurements,
+from flowmon.simulator import (generate, generate_prices, generate_sensor_values, split_series, write_manual_readings, write_measurements,
                                write_prices, write_source_values)
 from flowmon.tank_sim import advance_tanks
+from helpers import URL, check_test_db, drop_project_schemas, flow_id, needs_db, source_id
 
-URL = os.environ.get("TEST_DATABASE_URL")
-pytestmark = pytest.mark.skipif(not URL, reason="TEST_DATABASE_URL non défini (base de test PostgreSQL requise)")
+pytestmark = needs_db
 
-ROOT = Path(__file__).resolve().parents[2]
 UTC = dt.timezone.utc
 TZ = ZoneInfo("Europe/Brussels")
 HOUR = dt.timedelta(hours=1)
@@ -45,40 +41,19 @@ def at(*args):
 
 
 # ============================================================================ données
-@pytest.fixture(scope="module")
-def cfg():
-    return read_config(ROOT / "config" / "usine_demo.yaml")
-
-
-@pytest.fixture(scope="module")
-def sim():
-    return load_sim_config(ROOT / "config" / "usine_demo.simulation.yaml")
-
-
 @pytest.fixture
 def conn(cfg):
-    name = psycopg.conninfo.conninfo_to_dict(URL).get("dbname") or ""
-    assert name.endswith("_test"), f"refus de vider la base '{name}' : le nom doit finir par _test"
+    check_test_db()
     with psycopg.connect(URL, autocommit=True) as c:
         apply_migrations(c)
-        for (schema,) in c.execute("SELECT schema_name FROM information_schema.schemata WHERE schema_name LIKE 'p\\_%'").fetchall():
-            c.execute(f'DROP SCHEMA "{schema}" CASCADE')
+        drop_project_schemas(c)
         c.execute("DELETE FROM project")
         c.execute(f"TRUNCATE {TABLES.replace(' ', ', ')} RESTART IDENTITY CASCADE")
         with c.transaction():
             apply_config(c, cfg)
         yield c
-        for (schema,) in c.execute("SELECT schema_name FROM information_schema.schemata WHERE schema_name LIKE 'p\\_%'").fetchall():
-            c.execute(f'DROP SCHEMA "{schema}" CASCADE')                 # ne laisse pas l'usine de test aux tests suivants
+        drop_project_schemas(c)                 # ne laisse pas l'usine de test aux tests suivants
         c.execute("DELETE FROM project")
-
-
-def flow_id(conn, code):
-    return conn.execute("SELECT flow_id FROM flow WHERE code = %s", (code,)).fetchone()[0]
-
-
-def source_id(conn, code):
-    return conn.execute("SELECT source_id FROM flow_source WHERE code = %s", (code,)).fetchone()[0]
 
 
 def simulate(conn, cfg, sim):

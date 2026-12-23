@@ -52,9 +52,9 @@ import time
 from collections import defaultdict, deque
 
 import psycopg
-from psycopg.rows import dict_row
 
 from .config import DEFAULT_SENSOR_FACTOR, DEFAULT_SENSOR_MAX_GAP_MINUTES, DEFAULT_SENSOR_NATURE
+from .db import execute as _x, query as _q
 
 log = logging.getLogger("flowmon.ingest")
 
@@ -82,23 +82,8 @@ NAME_MAX = 80
 
 
 # ============================================================================ accès base
-def _q(conn, sql, params=None) -> list[dict]:
-    with conn.cursor(row_factory=dict_row) as cur:
-        cur.execute(sql, params)
-        return cur.fetchall() if cur.description else []
-
-
-def _x(conn, sql, params=None) -> None:
-    with conn.cursor() as cur:
-        cur.execute(sql, params)
-
-
 def _utc(ts: dt.datetime) -> dt.datetime:
     return ts.astimezone(UTC)
-
-
-def _floor_hour(ts: dt.datetime) -> dt.datetime:
-    return ts.astimezone(UTC).replace(minute=0, second=0, microsecond=0)
 
 
 def _rank(ts: dt.datetime) -> int:

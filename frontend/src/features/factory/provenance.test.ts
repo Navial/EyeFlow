@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import type { GraphEdge } from '../../api/types'
 import { setCurrentLang } from '../../i18n'
 import { NBSP } from '../../lib/format'
-import { aggregateEdges, buildStructure, chipsByNode, hourBillShare } from './model'
+import { aggregateEdges, buildStructure, chipsByNode } from './model'
 import { chipValue } from './nodes'
 
 afterEach(() => setCurrentLang('en'))
@@ -113,24 +113,5 @@ describe('pastilles des nœuds', () => {
   it('une pastille sans valeur (—) n\'est jamais estimée', () => {
     const none2 = chipsByNode(aggregateEdges([edge('f1', 'tableau', 'a', null, { estimated_share: 1 })], s, none))
     expect(chipValue(none2.get('e:a')![0], { lod: 1, euro: false, currency: 'EUR' })).toBe('—')
-  })
-})
-
-describe('bandeau « argent » : part estimée de l\'heure', () => {
-  const roles = { isIn: (c: string) => c === 'reseau' }
-  const e = (from: string, to: string, quantity: number, cost: number | null, estimated_share?: number) =>
-    ({ resource: 'elec', from_entity: from, to_entity: to, quantity, cost, unit_price: null, price_period: null, estimated_share })
-
-  it('pondérée par le coût des flux qui touchent le réseau ; les autres flux ne comptent pas', () => {
-    const edges = [e('reseau', 'tableau', 50, 14, 1), e('reseau', 'tableau', 50, 6, 0), e('tableau', 'a', 99, 99, 1)]
-    expect(hourBillShare(edges, roles)).toBeCloseTo(14 / 20)
-  })
-  it('un revenu (injection) pèse comme une dépense', () => {
-    expect(hourBillShare([e('reseau', 'tableau', 50, 10, 0), e('solaire', 'reseau', 10, -10, 1)], roles)).toBeCloseTo(0.5)
-  })
-  it('sans champ de provenance, sans coût ou sans flux : 0', () => {
-    expect(hourBillShare([e('reseau', 'tableau', 50, 14)], roles)).toBe(0)
-    expect(hourBillShare([e('reseau', 'tableau', 50, null, 1)], roles)).toBe(0)
-    expect(hourBillShare([], roles)).toBe(0)
   })
 })

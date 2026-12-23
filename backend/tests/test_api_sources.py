@@ -12,15 +12,11 @@ Flux de test :
 * F3 `tableau_elec>premousseur:elec`, F4 `tableau_elec>formeuse:elec`, F5 `compresseur>premousseur:air` : écritures par l'API.
 """
 import datetime as dt
-import os
-import shutil
-from pathlib import Path
 
 import psycopg
 import psycopg.conninfo
 import pytest
 import yaml
-from psycopg.rows import dict_row
 
 pytest.importorskip("fastapi")
 
@@ -32,11 +28,10 @@ from flowmon.auth.settings import AuthSettings  # noqa: E402
 from flowmon.auth.store import create_user  # noqa: E402
 from flowmon.config import read_config  # noqa: E402
 from flowmon.loader import apply_config, apply_migrations  # noqa: E402
+from helpers import JSON, URL, call, check_test_db, demo_without_sources, needs_db, open_session as login, sql  # noqa: E402
 
-URL = os.environ.get("TEST_DATABASE_URL")
-pytestmark = pytest.mark.skipif(not URL, reason="TEST_DATABASE_URL non défini (base de test PostgreSQL requise)")
+pytestmark = needs_db
 
-ROOT = Path(__file__).resolve().parents[2]
 TABLES = ("flow_source_event flow_source_reading flow_source_value flow_source storage_refill storage_reading measurement price_hourly sensor "
           "conversion tariff_period tariff flow entity zone price_series resource site config_load app_session app_user")
 ADMIN = ("src-admin@example.test", "src-admin-password")
@@ -66,11 +61,8 @@ def price(hour: int) -> float:
 
 @pytest.fixture(scope="module")
 def app(tmp_path_factory):
-    name = psycopg.conninfo.conninfo_to_dict(URL).get("dbname") or ""
-    assert name.endswith("_test"), f"refus de vider la base '{name}' : le nom doit finir par _test"
-    raw = yaml.safe_load((ROOT / "config" / "usine_demo.yaml").read_text(encoding="utf-8"))
-    for f in raw["flows"]:
-        f.pop("sources", None)                                      # la démo sert de décor : pas de sources, on écrit les nôtres
+    check_test_db()
+    raw = demo_without_sources()
     path = tmp_path_factory.mktemp("cfg") / "usine.yaml"
     path.write_text(yaml.safe_dump(raw, allow_unicode=True, sort_keys=False), encoding="utf-8")
     cfg = read_config(path)
@@ -135,13 +127,6 @@ def _seed_r(conn):
     conn.execute("UPDATE measurement SET quality = 1 WHERE flow_id = (SELECT flow_id FROM flow WHERE code = %s) AND ts < %s", (R, h(84)))
 
 
-def login(app, email, password):
-    c = TestClient(app)
-    r = c.post("/api/v1/auth/login", json={"email": email, "password": password})
-    assert r.status_code == 200, r.text
-    return c
-
-
 @pytest.fixture(scope="module")
 def admin(app):
     with TestClient(app) as c:                                       # `with` : démarre le pool de connexions de l'application
@@ -184,20 +169,6 @@ def spy(monkeypatch):
     s = Spy()
     monkeypatch.setattr(routes_sources, "_core", lambda: s)
     return s
-
-
-def sql(query, params=()):
-    with psycopg.connect(URL, autocommit=True, row_factory=dict_row) as conn:
-        return conn.execute(query, params).fetchall()
-
-
-JSON = {"Content-Type": "application/json"}                       # exigé par la protection CSRF sur POST / PUT / DELETE
-
-
-def call(client, method, url, body=None, status=200):
-    r = client.request(method, "/api/v1" + url, json=body, headers=None if method == "GET" else JSON)
-    assert r.status_code == status, f"{method} {url} -> {r.status_code} {r.text[:500]}"
-    return r.json() if r.content else None
 
 
 def j(client, url, status=200):

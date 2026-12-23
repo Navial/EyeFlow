@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { CostBillRow, CoverageResponse } from '../../api/types'
 import { setCurrentLang } from '../../i18n'
-import { CoverageBand, CoverageChip } from './CoverageBand'
+import { CoverageBand } from './CoverageBand'
 import { billShare, coverageView, netEstimatedShare, stackByResource, totalsByResource } from './model'
 
 afterEach(() => setCurrentLang('en'))
@@ -106,7 +106,6 @@ describe('bandeau de couverture : rendu', () => {
   })
   it('route absente ou erreur (pas de données) : rien ne s\'affiche, jamais d\'erreur', () => {
     expect(render((p) => createElement(CoverageBand, { period: p }))).toBe('')
-    expect(render((p) => createElement(CoverageChip, { period: p }))).toBe('')
   })
   it('tout mesuré : rien ne s\'affiche (aucun changement visuel)', () => {
     expect(render((p) => createElement(CoverageBand, { period: p }), coverage({ measured_share: 1, estimated_share: 0 }))).toBe('')
@@ -114,12 +113,5 @@ describe('bandeau de couverture : rendu', () => {
   it('sans période : rien', () => {
     const qc = new QueryClient()
     expect(renderToStaticMarkup(createElement(QueryClientProvider, { client: qc }, createElement(CoverageBand, { period: null })))).toBe('')
-  })
-  it('version compacte de la bande de la vue Usine : texte complet, et texte court pour le téléphone', () => {
-    setCurrentLang('en')
-    const html = render((p) => createElement(CoverageChip, { period: p }), coverage())
-    expect(html).toContain('82% measured · 18% estimated')
-    expect(html).toContain('cost-short')
-    expect(html).toContain('18% estimated</b>')
   })
 })

@@ -201,7 +201,7 @@ describe('registre des messages', () => {
     max_exceeded: { value: 61.5, max: 55, unit: 'kWh' },
     stock_low: { level: 400, threshold: 1000, unit: 'kg' },
     source_fallback: { source: 'Compteur', other: 'Estimation' },
-    source_drift: { source: 'Estimation', gap_pct: -22.4, tolerance_pct: 20 },
+    source_drift: { source: 'Estimation', other: 'Compteur', gap_pct: -22.4, tolerance_pct: 20 },
   }
   const bad = (s: string): boolean => /undefined|null|NaN|\{|\}|\[object/.test(s)
 
@@ -248,7 +248,7 @@ describe('registre des messages', () => {
     expect(t('max_exceeded')).toBe('Maximum dépassé : 61,5 kWh pour une limite de 55 kWh')
     expect(t('stock_low')).toBe('Stock bas : niveau 400 kg (seuil 1 000 kg)')
     expect(t('source_fallback')).toBe('La source « Compteur » ne répond plus : « Estimation » prend le relais')
-    expect(t('source_drift')).toBe('« Estimation » s\'écarte de la référence de 22 % (tolérance 20 %)')
+    expect(t('source_drift')).toBe('« Estimation » s\'écarte de « Compteur » de 22 % (tolérance 20 %)')
   })
   it('un paramètre absent, nul, vide ou illisible ne s’écrit jamais : on prend la forme plus courte', () => {
     const txt = (key: string, params: Record<string, unknown> | null | undefined, rule = 'no_data') => plain(alertText(row({ rule, message: { key, params } })))
@@ -262,9 +262,9 @@ describe('registre des messages', () => {
     expect(txt('alerts.msg.off_hours_consumption', { expected: 40 }, 'off_hours_consumption')).toBe('Consumption outside opening hours')       // pas de valeur : pas de chiffre
     expect(txt('alerts.msg.stock_low', { level: 5, threshold: NaN }, 'stock_low')).toBe('Low stock: level 5')
     expect(txt('alerts.msg.max_exceeded', { max: 55 }, 'max_exceeded')).toBe('Maximum exceeded')
-    expect(txt('alerts.msg.source_drift', { source: 'S', gap_pct: 12 }, 'source_drift')).toBe('“S” differs from the reference by 12%')
-    expect(txt('alerts.msg.source_drift', { gap_pct: 12 }, 'source_drift')).toBe('A source differs from the reference')
-    expect(txt('alerts.msg.source_fallback', { source: 'S' }, 'source_fallback')).toBe('The reference source stopped answering')
+    expect(txt('alerts.msg.source_drift', { source: 'S', gap_pct: 12 }, 'source_drift')).toBe('“S” differs from another source of the flow by 12%')
+    expect(txt('alerts.msg.source_drift', { gap_pct: 12 }, 'source_drift')).toBe('Two sources of the flow no longer agree')
+    expect(txt('alerts.msg.source_fallback', { source: 'S' }, 'source_fallback')).toBe('The main source stopped answering')
   })
   it('zéro est une vraie valeur : il s’écrit', () => {
     expect(plain(alertText(row({ rule: 'max_exceeded', message: { key: 'alerts.msg.max_exceeded', params: { value: 0, max: 0, unit: 'kWh' } } })))).toBe('Maximum exceeded: 0 kWh for a limit of 0 kWh')
@@ -301,6 +301,8 @@ describe('registre des messages', () => {
     expect('entity' in p).toBe(false)
     expect('flow' in p).toBe(false)          // un nombre n'est pas un nom de flux
     expect(messageParams(null)).toEqual({})
+    setCurrentLang('fr')
+    expect(messageParams({ source: 'Grid meter', source_names: { en: 'Grid meter', fr: 'Compteur réseau' } }).source).toBe('Compteur réseau')
   })
   it('clés écrites par le contrat : traduites dans les trois langues pour la règle la plus courante', () => {
     const r = row({ rule: 'no_data', message: { key: 'alerts.msg.no_data', params: { hours: 14 } } })

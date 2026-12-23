@@ -3,7 +3,7 @@ import { Dialog } from '../../components/Dialog'
 import { Notice } from '../../components/Form'
 import { useLang, useT, type TKey } from '../../i18n'
 import { currencySymbol, fmtUnitPrice, prettyUnit, usesDecimalComma } from '../../lib/format'
-import type { PriceLine, PriceRhythm, PriceScopeFlow, PriceVersion, PricingResource, WritableRhythm } from '../../api/types'
+import type { PriceLine, PriceScopeFlow, PriceVersion, PricingResource, WritableRhythm } from '../../api/types'
 import { ApiError } from '../../api/client'
 import { refillsHref } from '../../state/route'
 import { priceInputText } from '../refills/model'
@@ -313,5 +313,3 @@ export function VersionDialog({ data, mode, onClose }: { data: PricingResource; 
     </Dialog>
   )
 }
-
-export const RHYTHM_ORDER: PriceRhythm[] = ['fixed', 'schedule', 'market', 'period', 'delivery']

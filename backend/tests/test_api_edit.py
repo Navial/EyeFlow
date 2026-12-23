@@ -3,9 +3,7 @@
 Travaille sur une copie du fichier d'usine : le vrai fichier n'est jamais modifié. Authentification active : un admin
 (permission config.edit) écrit, un viewer est refusé.
 """
-import os
 import shutil
-from pathlib import Path
 
 import psycopg
 import psycopg.conninfo
@@ -20,26 +18,19 @@ from flowmon.auth.settings import AuthSettings  # noqa: E402
 from flowmon.auth.store import create_user  # noqa: E402
 from flowmon.config import read_config  # noqa: E402
 from flowmon.loader import apply_config, apply_migrations  # noqa: E402
+from helpers import ROOT, URL, call, check_test_db, login, needs_db  # noqa: E402
 
-URL = os.environ.get("TEST_DATABASE_URL")
-pytestmark = pytest.mark.skipif(not URL, reason="TEST_DATABASE_URL non défini (base de test PostgreSQL requise)")
+pytestmark = needs_db
 
-ROOT = Path(__file__).resolve().parents[2]
 TABLES = ("measurement price_hourly sensor conversion tariff_period tariff flow entity zone price_series resource site "
           "config_load app_session app_user")
 ADMIN = ("edit-admin@example.test", "edit-admin-password")
 VIEWER = ("edit-viewer@example.test", "edit-viewer-password")
 
 
-def login(client, who):
-    r = client.post("/api/v1/auth/login", json={"email": who[0], "password": who[1]})
-    assert r.status_code == 200, r.text
-
-
 @pytest.fixture(scope="module")
 def setup(tmp_path_factory):
-    name = psycopg.conninfo.conninfo_to_dict(URL).get("dbname") or ""
-    assert name.endswith("_test"), f"refus de vider la base '{name}' : le nom doit finir par _test"
+    check_test_db()
     path = tmp_path_factory.mktemp("cfg") / "usine.yaml"
     shutil.copy(ROOT / "config" / "usine_demo.yaml", path)
     with psycopg.connect(URL, autocommit=True) as conn:
@@ -53,12 +44,6 @@ def setup(tmp_path_factory):
     with TestClient(app) as c:
         login(c, ADMIN)
         yield c, path
-
-
-def call(client, method, url, body=None, status=200):
-    r = client.request(method, "/api/v1" + url, json=body)
-    assert r.status_code == status, f"{method} {url} -> {r.status_code} {r.text[:400]}"
-    return r.json()
 
 
 def test_editing_is_announced(setup):
@@ -172,7 +157,6 @@ def test_adding_a_single_flow(setup):
 def test_long_documentation_with_line_breaks_goes_to_the_graph(setup):
     client, path = setup
     doc = "# Notice\n\nVérifier le **filtre** chaque mois.\n\n- étape 1\n- étape 2\n" + "x" * 1500
-    model = call(client, "GET", "/config/editable")
     call(client, "PATCH", "/entities/broyeur", {"name": "Broyeur", "zone": "recyclage", "description": doc})
     node = next(n for n in call(client, "GET", "/graph")["nodes"] if n["code"] == "broyeur")
     assert node["description"] == doc

@@ -10,8 +10,6 @@ Le routeur `routes_data` est ajouté ici à l'application si le chef de projet n
 """
 import datetime as dt
 import json
-import os
-from pathlib import Path
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
@@ -34,11 +32,10 @@ from flowmon.auth.settings import AuthSettings  # noqa: E402
 from flowmon.auth.store import create_user  # noqa: E402
 from flowmon.config import read_config  # noqa: E402
 from flowmon.loader import apply_config, apply_migrations  # noqa: E402
+from helpers import ROOT, URL, check_test_db, demo_without_sources, needs_db, open_session as login, sql  # noqa: E402
 
-URL = os.environ.get("TEST_DATABASE_URL")
-pytestmark = pytest.mark.skipif(not URL, reason="TEST_DATABASE_URL non défini (base de test PostgreSQL requise)")
+pytestmark = needs_db
 
-ROOT = Path(__file__).resolve().parents[2]
 TABLES = ("measurement_correction flow_source_event flow_source_reading flow_source_value flow_source storage_refill storage_reading measurement "
           "price_hourly sensor conversion tariff_period tariff flow entity zone price_series resource site config_load app_session app_user audit_log")
 ADMIN = ("data-admin@example.test", "data-admin-password")
@@ -68,11 +65,8 @@ def lq(n: int) -> str:
 
 @pytest.fixture(scope="module")
 def app(tmp_path_factory):
-    name = psycopg.conninfo.conninfo_to_dict(URL).get("dbname") or ""
-    assert name.endswith("_test"), f"refus de vider la base '{name}' : le nom doit finir par _test"
-    raw = yaml.safe_load((ROOT / "config" / "usine_demo.yaml").read_text(encoding="utf-8"))
-    for f in raw["flows"]:
-        f.pop("sources", None)
+    check_test_db()
+    raw = demo_without_sources()
     path = tmp_path_factory.mktemp("cfg") / "usine.yaml"
     path.write_text(yaml.safe_dump(raw, allow_unicode=True, sort_keys=False), encoding="utf-8")
     cfg = read_config(path)
@@ -111,13 +105,6 @@ def _seed_f1(conn):
     sources.refresh_all(conn, h(0), h(HOURS), now=LATE, flow_codes=[F1])
 
 
-def login(app, email, password):
-    c = TestClient(app)
-    r = c.post("/api/v1/auth/login", json={"email": email, "password": password})
-    assert r.status_code == 200, r.text
-    return c
-
-
 @pytest.fixture(scope="module")
 def admin(app):
     with TestClient(app) as c:
@@ -144,11 +131,6 @@ def clean(app):
                WHERE f.code = %s AND g <> %s""", (h(0), h(HOURS - 1), F4, h(GAP)))
         conn.execute("UPDATE flow_source_value SET quantity = 10 WHERE source_id = (SELECT source_id FROM flow_source WHERE code = 'cpt_main')")
         sources.refresh_all(conn, h(0), h(HOURS), now=LATE, flow_codes=[F1])
-
-
-def sql(query, params=()):
-    with psycopg.connect(URL, autocommit=True, row_factory=dict_row) as conn:
-        return conn.execute(query, params).fetchall()
 
 
 def row(flow, n):

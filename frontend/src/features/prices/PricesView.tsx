@@ -5,7 +5,7 @@ import { useAuth } from '../../auth/AuthContext'
 import { canEditPrices } from '../../auth/model'
 import { Notice } from '../../components/Form'
 import { useLang, useT, type TKey } from '../../i18n'
-import { fmtUnitPrice, prettyUnit } from '../../lib/format'
+import { fmtExact, fmtUnitPrice, prettyUnit } from '../../lib/format'
 import { REFILLS_SECTION, refillsHref, useRoute } from '../../state/route'
 import { useTheme } from '../../state/theme'
 import { RefillList } from '../refills/RefillList'
@@ -196,8 +196,8 @@ function LineCard({ line, data, timezone, canEdit, onDialog }: {
             : t('prices.next.version', { when: fmt.day(next.at), price: price(next.unit_price) })}
         </p>
       )}
-      {line.warnings.filter((w) => w !== 'ends' && w !== 'estimated').map((w) => <p key={w} className="pr-warn">{t(WARNING_KEY[w])}</p>)}
-      {current?.series && <p className="muted">{t('prices.line.fromSeries', { series: current.series.name, mult: current.multiplier ?? 1, adder: current.adder ?? 0 })}</p>}
+      {!line.derived && line.warnings.filter((w) => w !== 'ends' && w !== 'estimated').map((w) => <p key={w} className="pr-warn">{t(WARNING_KEY[w])}</p>)}
+      {current?.series && <p className="muted">{t('prices.line.fromSeries', { series: current.series.name, mult: fmtExact(current.multiplier ?? 1), adder: fmtExact(current.adder ?? 0) })}</p>}
       {current?.label && <p className="muted pr-label">« {current.label} »</p>}
       {isDelivery && !line.derived && (
         <p className="muted">{t('prices.line.deliveryText')} <a href={refillsHref(res.code)}>{t('prices.rhythm.delivery.open')}</a></p>
@@ -230,7 +230,7 @@ function LineCard({ line, data, timezone, canEdit, onDialog }: {
 }
 
 function versionPrice(v: PriceVersion, price: (n: number | null) => string, t: ReturnType<typeof useT>): string {
-  if (v.rhythm === 'market') return t('prices.hist.market', { series: v.series?.name ?? '?', mult: v.multiplier ?? 1, adder: v.adder ?? 0 })
+  if (v.rhythm === 'market') return t('prices.hist.market', { series: v.series?.name ?? '?', mult: fmtExact(v.multiplier ?? 1), adder: fmtExact(v.adder ?? 0) })
   if (v.periods.length > 1) {
     const ps = v.periods.map((p) => p.unit_price)
     return t('prices.hist.schedule', { min: price(Math.min(...ps)), max: price(Math.max(...ps)), n: new Set(v.periods.map((p) => p.name)).size })

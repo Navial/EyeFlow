@@ -20,11 +20,10 @@ import math
 from zoneinfo import ZoneInfo
 
 import psycopg
-from psycopg.rows import dict_row
-from psycopg.types.json import Jsonb
 
 from . import audit
 from .api.auth_deps import ApiError
+from .db import query as _q, query_one as _one
 
 log = logging.getLogger("flowmon.corrections")
 
@@ -36,17 +35,6 @@ STATUSES = ("active", "reverted", "superseded")
 
 
 # ============================================================================ outils
-def _q(conn, sql, params=None) -> list[dict]:
-    with conn.cursor(row_factory=dict_row) as cur:
-        cur.execute(sql, params)
-        return cur.fetchall() if cur.description else []
-
-
-def _one(conn, sql, params=None) -> dict | None:
-    rows = _q(conn, sql, params)
-    return rows[0] if rows else None
-
-
 def _local(ts: dt.datetime | None, tz: ZoneInfo) -> str | None:
     return None if ts is None else ts.astimezone(tz).isoformat()
 

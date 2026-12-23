@@ -25,11 +25,6 @@ export interface DailyOptions {
   times?: string[]
 }
 
-/** Les ressources présentes dans les séries de la machine, dans l'ordre de première apparition. */
-export function resourcesOf(flows: SeriesFlow[]): string[] {
-  return [...new Set(flows.map((f) => f.resource))]
-}
-
 export function buildMachineDaily(flows: SeriesFlow[], o: DailyOptions): LayerModel {
   const unit = o.unit ?? flows[0]?.unit ?? ''
   const stamps = new Map<number, string>()

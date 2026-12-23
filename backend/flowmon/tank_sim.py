@@ -236,7 +236,6 @@ def _price_history(conn, seed, entity: str, resource: str, params: dict, refill_
 
 
 # ============================================================================ stock sans capteur : l'opérateur simulé
-FAR_FUTURE = dt.datetime(2999, 1, 1, tzinfo=dt.timezone.utc)
 
 
 def gauge_reading(seed, entity: str, ts: dt.datetime, true_level: float, capacity: float, params: dict) -> float:

@@ -5,7 +5,6 @@ La validation du fichier (sans base) est testée dans test_config.py ; ici on co
 Chaque test construit sa propre petite usine (jamais la démo, qui évolue en parallèle) ; les heures sont données avec un `now` explicite.
 """
 import datetime as dt
-import os
 import time
 from zoneinfo import ZoneInfo
 
@@ -17,6 +16,7 @@ import yaml
 from flowmon import sources
 from flowmon.config import ConfigError, parse_config
 from flowmon.loader import apply_config, apply_migrations
+from helpers import URL, check_test_db, estimate, flow_id, needs_db, sensor, source_id
 
 UTC = dt.timezone.utc
 TZ = ZoneInfo("Europe/Brussels")
@@ -25,8 +25,6 @@ T0 = dt.datetime(2026, 9, 1, tzinfo=UTC)                              # mardi 1e
 L0 = dt.datetime(2026, 9, 1, tzinfo=TZ).astimezone(UTC)               # minuit local du même jour
 DAY = 24 * H
 
-URL = os.environ.get("TEST_DATABASE_URL")
-needs_db = pytest.mark.skipif(not URL, reason="TEST_DATABASE_URL non défini (base de test PostgreSQL requise)")
 TABLES = ("flow_source_event flow_source_reading flow_source_value flow_source storage_refill storage_reading measurement price_hourly "
           "sensor conversion tariff_period tariff flow entity zone price_series resource site config_load")
 
@@ -45,14 +43,6 @@ def raw_config(order=("fa", "fb", "fc"), **sources_by_flow):
     for code, items in sources_by_flow.items():
         next(f for f in raw["flows"] if f["code"] == code)["sources"] = items
     return raw
-
-
-def sensor(code="s1", **extra):
-    return {"code": code, "kind": "sensor", "protocol": "modbus", **extra}
-
-
-def estimate(code, method, **params):
-    return {"code": code, "kind": "estimate", "method": method, "params": params}
 
 
 def fixed(code="e1", quantity=5, **extra):
@@ -77,8 +67,7 @@ def parse(raw):
 
 @pytest.fixture
 def conn():
-    name = psycopg.conninfo.conninfo_to_dict(URL).get("dbname") or ""
-    assert name.endswith("_test"), f"refus de vider la base '{name}' : le nom doit finir par _test"
+    check_test_db()
     with psycopg.connect(URL, autocommit=True) as c:
         apply_migrations(c)
         c.execute(f"TRUNCATE {TABLES.replace(' ', ', ')} RESTART IDENTITY CASCADE")
@@ -93,14 +82,6 @@ def load(conn, raw):
 
 
 # =============================================================================== aides SQL
-def source_id(conn, code):
-    return conn.execute("SELECT source_id FROM flow_source WHERE code = %s", (code,)).fetchone()[0]
-
-
-def flow_id(conn, code):
-    return conn.execute("SELECT flow_id FROM flow WHERE code = %s", (code,)).fetchone()[0]
-
-
 def put(conn, code, start, values, quality=0, origin="sensor"):
     """Valeurs d'une source pour des heures consécutives à partir de `start` (None = pas de valeur cette heure-là)."""
     sid = source_id(conn, code)
@@ -470,7 +451,7 @@ def test_a_schedule_follows_the_local_clock_across_the_daylight_saving_changes(c
         start = dt.datetime.combine(first, dt.time(0), tzinfo=TZ).astimezone(UTC)
         end = dt.datetime.combine(first + dt.timedelta(days=3), dt.time(0), tzinfo=TZ).astimezone(UTC)
         sources.refresh_estimates(conn, start, end)
-        day, two = local_hours(series(conn, "e_day")), local_hours(series(conn, "e_two"))
+        day = local_hours(series(conn, "e_day"))
         for offset in range(3):
             d = first + dt.timedelta(days=offset)
             assert sum(v for (date, _), v in day.items() if date == d) == 9, d            # 8 h à 17 h locales, quelle que soit la longueur du jour

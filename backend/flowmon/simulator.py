@@ -43,6 +43,7 @@ from zoneinfo import ZoneInfo
 import yaml
 
 from .config import as_date
+from .db import floor_hour as _floor_hour
 
 STEAM_KWH_PER_KG = 0.627       # chaleur latente de la vapeur
 FUEL_KWH_PER_L = 10.0          # pouvoir calorifique du mazout
@@ -83,10 +84,6 @@ def load_sim_config(path) -> dict:
         if section not in sim:
             raise SimulationError(f"section `{section}` manquante dans le fichier de simulation")
     return sim
-
-
-def _floor_hour(ts: dt.datetime) -> dt.datetime:
-    return ts.astimezone(UTC).replace(minute=0, second=0, microsecond=0)
 
 
 def _hours(start: dt.datetime, end: dt.datetime) -> list:

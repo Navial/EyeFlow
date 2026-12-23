@@ -35,11 +35,12 @@ from collections import defaultdict
 from typing import NamedTuple
 from zoneinfo import ZoneInfo
 
-from psycopg.rows import dict_row, tuple_row
+from psycopg.rows import tuple_row
 from psycopg.types.json import Jsonb
 
-from .config import (ALL_DAYS, DEFAULT_DRIFT_TOLERANCE_PCT, DEFAULT_STALE_AFTER_HOURS, ESTIMATE_METHODS, SENSOR_PROTOCOLS, SENSOR_STATUSES,
+from .config import (ALL_DAYS, DEFAULT_DRIFT_TOLERANCE_PCT, ESTIMATE_METHODS, SENSOR_PROTOCOLS, SENSOR_STATUSES,
                      SENSOR_STATUS_ALIASES, SOURCE_CODE_RE, SOURCE_KINDS, SOURCE_STATUSES, _check_i18n, as_date)
+from .db import execute as _x, query as _q, query_one as _one
 
 HOUR = dt.timedelta(hours=1)
 UTC = dt.timezone.utc
@@ -53,27 +54,11 @@ class SourceError(Exception):
 
 
 # ============================================================================ accès base
-def _q(conn, sql, params=None) -> list[dict]:
-    with conn.cursor(row_factory=dict_row) as cur:
-        cur.execute(sql, params)
-        return cur.fetchall() if cur.description else []
-
-
 def _tuples(conn, sql, params=None) -> list[tuple]:
     """Comme `_q`, en tuples (plus rapide : pour les lectures de milliers de lignes)."""
     with conn.cursor(row_factory=tuple_row) as cur:
         cur.execute(sql, params)
         return cur.fetchall()
-
-
-def _one(conn, sql, params=None) -> dict | None:
-    rows = _q(conn, sql, params)
-    return rows[0] if rows else None
-
-
-def _x(conn, sql, params=None) -> None:
-    with conn.cursor() as cur:
-        cur.execute(sql, params)
 
 
 # ============================================================================ temps
@@ -119,10 +104,6 @@ def _hour_table(hours: list[dt.datetime], tz) -> list[_Hour]:
         dow = local.isoweekday()
         table.append(_Hour(ts, dow, local.hour + local.minute / 60.0, local.hour, local.date(), dow >= 6))
     return table
-
-
-def _local_hour_int(ts: dt.datetime, tz) -> int:
-    return ts.astimezone(tz).hour
 
 
 # Délai fixe (décision du 23/12/2026) : assez pour un compteur qui parle plusieurs fois par heure, sans retarder longtemps les dernières heures.

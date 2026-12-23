@@ -2,8 +2,6 @@
 
 VRAIE base de test (TEST_DATABASE_URL, base VIDÉE, nom en `_test`). Le fichier testé est celui du dépôt : config/projects/usine_pilote.yaml.
 """
-import os
-from pathlib import Path
 
 import psycopg
 import psycopg.conninfo
@@ -13,10 +11,9 @@ from psycopg.rows import dict_row
 from flowmon import cli
 from flowmon.config import read_config
 from flowmon.loader import apply_config, apply_migrations
+from helpers import ROOT, URL, check_test_db, drop_project_schemas, needs_db
 
-URL = os.environ.get("TEST_DATABASE_URL")
-pytestmark = pytest.mark.skipif(not URL, reason="TEST_DATABASE_URL non défini (base de test PostgreSQL requise)")
-ROOT = Path(__file__).resolve().parents[2]
+pytestmark = needs_db
 PILOT = ROOT / "config" / "projects" / "usine_pilote.yaml"
 TABLES = ("audit_log alert_notification alert alert_rule site_hours site_closure flow_source_event flow_source_reading flow_source_value flow_source "
           "storage_delivery storage_gauge storage_refill storage_reading measurement price_hourly sensor conversion tariff_period tariff flow entity "
@@ -25,12 +22,10 @@ TABLES = ("audit_log alert_notification alert alert_rule site_hours site_closure
 
 @pytest.fixture
 def conn():
-    name = psycopg.conninfo.conninfo_to_dict(URL).get("dbname") or ""
-    assert name.endswith("_test"), f"refus de vider la base '{name}' : le nom doit finir par _test"
+    check_test_db()
     with psycopg.connect(URL, autocommit=True) as c:
         apply_migrations(c)
-        for row in c.execute("SELECT schema_name FROM information_schema.schemata WHERE schema_name LIKE 'p\\_%'").fetchall():
-            c.execute(f'DROP SCHEMA "{row[0]}" CASCADE')
+        drop_project_schemas(c)
         c.execute("DELETE FROM project")
         c.execute(f"TRUNCATE {TABLES.replace(' ', ', ')} RESTART IDENTITY CASCADE")
         with c.transaction():

@@ -3,7 +3,7 @@ import type { DocPage } from '../../api/types'
 import type { DocRow } from '../../api/types'
 import type { TreeNodeDto } from '../../api/types'
 import {
-  ancestorIds, buildTree, descendantsOf, docsHref, equipmentChoices, equipmentExcerpt, equipmentHref, equipmentOfHref, filterChoices, headingsOf, langTabs, parentOptions, pickLang, pieces,
+  ancestorIds, buildTree, descendantsOf, docsHref, equipmentChoices, equipmentExcerpt, equipmentHref, filterChoices, headingsOf, langTabs, parentOptions, pickLang, pieces,
 } from './model'
 
 const version = (lang: 'en' | 'fr' | 'it', over: Partial<DocPage['versions'][number]> = {}) =>
@@ -84,12 +84,8 @@ describe('sommaire', () => {
 })
 
 describe('liens vers un équipement', () => {
-  it("l'adresse ouvre l'écran Usine sur l'équipement, et se relit", () => {
+  it("l'adresse ouvre l'écran Usine sur l'équipement", () => {
     expect(equipmentHref('chaudiere')).toBe('#/usine?entity=chaudiere')
-    expect(equipmentOfHref(equipmentHref('chaudiere'))).toBe('chaudiere')
-    expect(equipmentOfHref(equipmentHref('a b&c'))).toBe('a b&c')
-    expect(equipmentOfHref('#/docs?page=3')).toBeNull()
-    expect(equipmentOfHref('#/usine')).toBeNull()
   })
 
   const tree: TreeNodeDto = {

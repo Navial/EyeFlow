@@ -10,6 +10,8 @@ from zoneinfo import ZoneInfo
 from fastapi import Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 
+from ..db import floor_hour  # noqa: F401 (utilisé par les routes)
+
 UTC = dt.timezone.utc
 HOUR = dt.timedelta(hours=1)
 GRANULARITIES = ("hour", "day", "week", "month", "year")
@@ -70,10 +72,6 @@ def parse_time(text: str, tz: ZoneInfo, name: str = "date") -> dt.datetime:
     except ValueError:
         raise HTTPException(422, f"`{name}` invalide : '{text}' (attendu AAAA-MM-JJ ou AAAA-MM-JJTHH:MM)") from None
     return value if value.tzinfo else value.replace(tzinfo=tz)
-
-
-def floor_hour(ts: dt.datetime) -> dt.datetime:
-    return ts.astimezone(UTC).replace(minute=0, second=0, microsecond=0)
 
 
 def local_iso(ts: dt.datetime | None, tz: ZoneInfo) -> str | None:

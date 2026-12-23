@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 import { useT } from '../../i18n'
-import { fmtQty } from '../../lib/format'
+import { fmtExact, fmtQty } from '../../lib/format'
 import { fmtBucket, fmtDay, zonedParts } from '../../lib/time'
 import type { ResolvedTheme } from '../../state/theme'
 import { baseOption, esc, row, useEchart } from '../costs/CostCharts'
@@ -51,7 +51,7 @@ export function SourcesChart({ comparison, colors: colorOf, unit, timezone, them
           formatter: (_v: string, i: number) => fmtDay(Date.parse(comparison.times[i]), timezone),
         },
       },
-      yAxis: { type: 'value', scale: false, axisLabel: { color: k.ink2 }, splitLine: { lineStyle: { color: k.line } } },
+      yAxis: { type: 'value', scale: false, axisLabel: { color: k.ink2, formatter: fmtExact }, splitLine: { lineStyle: { color: k.line } } },
       // Même nom pour les tracés d'une source : un clic sur la légende les masque ensemble.
       series: comparison.series.flatMap((s, si) => comparisonStrokes(s).map((x) => ({
         name: s.name, type: 'line', data: x.values, connectNulls: false, symbol: 'circle', showSymbol: true, showAllSymbol: true,

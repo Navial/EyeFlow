@@ -33,7 +33,7 @@ a.menu-item { text-decoration: none; box-sizing: border-box; }
 /* ---- région : fuseau horaire modifiable */
 .st-tz-field { max-width: 560px; margin-top: 12px; }
 .st-tz-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.st-tz-row input[type='text'] { flex: 1 1 240px; min-width: 0; }
+.st-tz-row input[type='text'] { flex: 1 1 240px; min-width: 0; height: 34px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; }
 .st-tz-field .field-error { font-size: 12.5px; }
 .st-tz-dialog ul { margin: 8px 0; padding-left: 20px; display: grid; gap: 6px; }
 
@@ -47,7 +47,7 @@ a.menu-item { text-decoration: none; box-sizing: border-box; }
 .st-form input[type='text']:disabled { background: var(--surface-2); color: var(--muted); }
 
 /* ---- suppression */
-.st-delete { display: flex; flex-direction: column; gap: 10px; min-width: min(460px, 80vw); }
+.st-delete { display: flex; flex-direction: column; gap: 10px; }
 .st-delete p, .st-delete ul { margin: 0; }
 .st-delete ul { padding-left: 20px; }
 

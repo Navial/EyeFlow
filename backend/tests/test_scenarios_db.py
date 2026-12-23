@@ -5,8 +5,6 @@ Exige une base de test (`TEST_DATABASE_URL`, base VIDÉE, nom finissant par `_te
 """
 import datetime as dt
 import logging
-import os
-from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import psycopg
@@ -20,12 +18,10 @@ from flowmon.config import read_config
 from flowmon.live import LiveSettings, LiveSimulator
 from flowmon.loader import apply_config
 from flowmon.simulator import load_sim_config
+from helpers import ROOT, URL, check_test_db, needs_db
 
-ROOT = Path(__file__).resolve().parents[2]
 UTC = dt.timezone.utc
 TZ = ZoneInfo("Europe/Brussels")
-URL = os.environ.get("TEST_DATABASE_URL")
-needs_db = pytest.mark.skipif(not URL, reason="TEST_DATABASE_URL non défini (base de test PostgreSQL requise)")
 NOW = dt.datetime(2026, 11, 18, 9, 30, tzinfo=TZ)
 GRID, FORMEUSE, CITERNE_OUT = "reseau_elec>tableau_elec:elec", "tableau_elec>formeuse:elec", "citerne_mazout>chaudiere:mazout"
 
@@ -36,8 +32,7 @@ def local(*a):
 
 @pytest.fixture(scope="module")
 def conn():
-    name = psycopg.conninfo.conninfo_to_dict(URL).get("dbname") or ""
-    assert name.endswith("_test"), f"refus de vider la base '{name}' : le nom doit finir par _test"
+    check_test_db()
     cfg = read_config(ROOT / "config" / "usine_demo.yaml")
     sim = load_sim_config(ROOT / "config" / "usine_demo.simulation.yaml")
     with psycopg.connect(URL, autocommit=True) as c:
@@ -123,14 +118,13 @@ def test_the_present_instant_lags_behind_while_the_osmosis_flows_have_not_report
 
 
 @needs_db
-def test_the_citerne_is_below_its_order_threshold_with_a_priced_history_and_one_pending_refill(conn):
-    level = one(conn, "SELECT level FROM storage_reading WHERE entity_code = 'citerne_mazout' ORDER BY ts DESC LIMIT 1")
-    assert level < 2500                                                                 # sous le seuil de commande : livraison en retard
+def test_the_citerne_goes_below_its_order_threshold_then_gets_a_refill_still_to_price(conn):
     rows = conn.execute("SELECT ts, quantity, status, unit_price FROM storage_refill WHERE entity_code = 'citerne_mazout' ORDER BY ts").fetchall()
     assert [r[2] for r in rows].count("pending") == 1 and [r[2] for r in rows].count("priced") >= 4
     pending = next(r for r in rows if r[2] == "pending")
-    assert pending[0] == local(2026, 11, 13, 8).astimezone(UTC) and pending[3] is None
-    assert 2200 < pending[1] < 2800                                                    # plein PARTIEL : 46 % de la capacité (5 000 L)
+    assert pending == rows[-1] and pending[3] is None                                   # seul le dernier plein reste à chiffrer
+    before = one(conn, "SELECT level FROM storage_reading WHERE entity_code = 'citerne_mazout' AND ts < %s ORDER BY ts DESC LIMIT 1", pending[0])
+    assert before < 2500                                                                # sous le seuil de commande
 
 
 @needs_db
@@ -139,7 +133,7 @@ def test_the_silo_nearly_ran_dry_during_the_late_delivery_and_an_emergency_truck
               local(2026, 10, 30).astimezone(UTC), local(2026, 11, 2).astimezone(UTC))
     assert low < 1500
     truck = one(conn, "SELECT ts FROM storage_refill WHERE entity_code = 'silo_pse_brut' AND ts >= %s AND ts < %s ORDER BY ts LIMIT 1",
-                local(2026, 10, 30).astimezone(UTC), local(2026, 11, 2).astimezone(UTC))
+                local(2026, 10, 30).astimezone(UTC), local(2026, 11, 3).astimezone(UTC))
     assert truck.astimezone(TZ).hour != 14                                              # hors horaire normal (14 h) : livraison d'urgence
     assert one(conn, "SELECT count(*) FROM storage_refill WHERE entity_code = 'silo_pse_brut' AND status = 'pending'") == 3          # 3 pleins récents à chiffrer
 

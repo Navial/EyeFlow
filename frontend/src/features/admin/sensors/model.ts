@@ -41,9 +41,6 @@ export function sensorCounts(rows: readonly SensorRow[]): Record<SensorFilter, n
   return { nok: rows.filter((s) => sensorHealth(s) === 'nok').length }
 }
 
-export const filterSensors = (rows: readonly SensorRow[], filter: SensorFilter | null): SensorRow[] =>
-  filter === null ? [...rows] : rows.filter((s) => sensorHealth(s) === filter)
-
 /** Les capteurs de la liste : un capteur retiré n'y figure plus (ses lectures restent en base). */
 export const listedSensors = (rows: readonly SensorRow[]): SensorRow[] => rows.filter((s) => s.status !== 'removed')
 

@@ -1,7 +1,6 @@
 """Tests de la simulation en continu SANS base de données : planification des heures, marge, trou, fuseau et
 changement d'heure, état exposé par l'API, et surtout le déterminisme (heure par heure = jour entier d'un coup)."""
 import datetime as dt
-from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -11,9 +10,8 @@ from flowmon.config import read_config
 from flowmon.live import (DEFAULT_MARGIN, LiveUnavailable, default_config_paths, format_hour, initial_start,
                           last_complete_hour, live_status, next_hour_due, pending_hours, prepare_settings,
                           should_refresh_aggregate, simulation_requested, split_batches, SimulationSettingError)
-from flowmon.simulator import HOUR, generate, generate_prices, load_sim_config
+from flowmon.simulator import HOUR, generate, generate_prices
 
-ROOT = Path(__file__).resolve().parents[2]
 UTC = dt.timezone.utc
 TZ = ZoneInfo("Europe/Brussels")
 S5 = dt.timedelta(seconds=5)
@@ -25,16 +23,6 @@ def local(*args, **kwargs):
 
 def utc(*args):
     return dt.datetime(*args, tzinfo=UTC)
-
-
-@pytest.fixture(scope="module")
-def cfg():
-    return read_config(ROOT / "config" / "usine_demo.yaml")
-
-
-@pytest.fixture(scope="module")
-def sim():
-    return load_sim_config(ROOT / "config" / "usine_demo.simulation.yaml")
 
 
 # --------------------------------------------------------------------- dernière heure terminée et marge
