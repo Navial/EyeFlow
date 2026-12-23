@@ -367,7 +367,6 @@ export function EquipmentSheet({ site, entity, period, info, resources, costsAll
                 </div>
               </div>
               <LayersChart model={model} granularity={granularity} timezone={tz} style={granularity === 'hour' ? 'area' : 'bar'} mode={both ? 'balance' : 'consumption'} theme={resolved} fill={fill} />
-              {schedule && <p className="muted gap-help">{t('cons.legend.closed')}</p>}
             </section>
           )}
         </>

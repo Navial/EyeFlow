@@ -125,6 +125,10 @@ def _local_hour_int(ts: dt.datetime, tz) -> int:
     return ts.astimezone(tz).hour
 
 
+# Délai fixe (décision du 23/12/2026) : assez pour un compteur qui parle plusieurs fois par heure, sans retarder longtemps les dernières heures.
+ESTIMATE_GRACE_HOURS = 1
+
+
 # ============================================================================ sources en mémoire
 @dataclasses.dataclass
 class _Source:
@@ -170,6 +174,17 @@ class _Source:
     def watched(self) -> bool:
         """Source dont l'absence de valeur déclenche une bascule (et un événement) : capteur ou manuelle."""
         return self.kind != "estimate"
+
+    @property
+    def linked(self) -> bool:
+        """Estimation tirée d'un autre flux ou du niveau d'un stock : son capteur peut être en retard, elle a donc un délai avant bascule (`ESTIMATE_GRACE_HOURS`)."""
+        return self.kind == "estimate" and (self.method in ("flow_ratio", "stock_balance")
+                                            or (self.method == "nominal_power" and bool((self.params or {}).get("running_flow"))))
+
+    @property
+    def grace(self) -> dt.timedelta:
+        """Attente après la fin d'une heure sans valeur avant de passer à la source suivante."""
+        return dt.timedelta(hours=self.stale if self.watched else ESTIMATE_GRACE_HOURS)
 
 
 class _StockFlow(NamedTuple):
@@ -894,8 +909,8 @@ def refresh_manual(conn, source_code: str) -> int:
 
 # ============================================================================ valeur de référence
 def _never_spoke(conn, watched: list[_Source]) -> set[int]:
-    """Identifiants des sources CAPTEUR qui n'ont encore jamais donné de valeur (aucune ligne `flow_source_value`) : elles n'ont pas de délai de grâce."""
-    ids = [s.id for s in watched if s.kind == "sensor"]
+    """Identifiants des capteurs et des estimations liées qui n'ont encore jamais donné de valeur (aucune ligne `flow_source_value`) : pas de délai de grâce."""
+    ids = [s.id for s in watched if s.kind != "manual"]
     if not ids:
         return set()
     spoke = {r[0] for r in _tuples(conn, "SELECT DISTINCT source_id FROM flow_source_value WHERE source_id = ANY(%s)", (ids,))}
@@ -908,7 +923,7 @@ def _resolve_flow(conn, ctx: _Context, flow_id: int, table: list[_Hour], now: dt
     Pour chaque heure `ts` : candidates = sources `active` valides à `ts`, par (priorité, identifiant). Une source est utilisable si
     elle a une valeur de qualité < 2. Référence = première candidate utilisable ; mais une candidate de type capteur / manuelle qui
     n'a pas de valeur ATTEND jusqu'à `ts + 1 h + stale_after_hours` (tant que `now` est avant, l'heure reste sans ligne) ; après,
-    la suivante prend le relais. Les estimations n'attendent pas. Aucune utilisable : pas de ligne.
+    la suivante prend le relais. Une estimation liée (`linked`) attend `ESTIMATE_GRACE_HOURS` ; les autres n'attendent pas. Aucune utilisable : pas de ligne.
     Un capteur qui n'a JAMAIS donné de valeur n'attend pas non plus : rien ne dit qu'il va répondre, et l'attendre laisserait vide la dernière
     heure de l'usine. Si ses premières valeurs arrivent plus tard, la référence revient à lui (les heures sont recalculées).
     """
@@ -922,8 +937,10 @@ def _resolve_flow(conn, ctx: _Context, flow_id: int, table: list[_Hour], now: dt
                                                           ([s.id for s in candidates], ws, we)):
             values[sid][_utc(ts)] = (quantity, quality, origin)
     bounded = any(s.valid_from is not None or s.valid_to is not None for s in candidates)
-    watched = [s for s in sources if s.watched]
-    mute = _never_spoke(conn, watched)                            # capteurs sans aucune valeur : pas de délai de grâce
+    watched = [s for s in sources if s.watched or s.linked]
+    mute = _never_spoke(conn, watched)                            # sans aucune valeur : pas de délai de grâce
+    watched = [s for s in watched if s.watched or s.id not in mute]    # une estimation qui n'a jamais rien donné n'est pas une panne
+    waiting = {s.id for s in watched} - mute
     states: dict[int, list] = {s.id: [] for s in watched}         # par source surveillée : [(ts, état, remplaçante)]
     reference: dict = {}
     for h in table:
@@ -935,7 +952,7 @@ def _resolve_flow(conn, ctx: _Context, flow_id: int, table: list[_Hour], now: dt
             if v is not None and v[1] < 2:
                 ref = (s, v)
                 break
-            if s.watched and s.id not in mute and now < ts + HOUR + dt.timedelta(hours=s.stale):
+            if s.id in waiting and now < ts + HOUR + s.grace:
                 break                                             # elle peut encore répondre : l'heure reste en attente
         if ref is not None:
             reference[ts] = (ref[1][0], ref[1][1], ref[0].origin_of(ref[1][2]), ref[0].id)
@@ -945,7 +962,7 @@ def _resolve_flow(conn, ctx: _Context, flow_id: int, table: list[_Hour], now: dt
                 state = ("X", None)                               # pas (ou plus) la source de tête : plus sous surveillance
             elif ref is not None and ref[0] is w:
                 state = ("OK", None)
-            elif w.id not in mute and now < ts + HOUR + dt.timedelta(hours=w.stale):
+            elif w.id in waiting and now < ts + HOUR + w.grace:
                 state = ("PEND", None)                            # en attente de sa valeur
             elif ref is not None:
                 state = ("FB", ref[0].code)                       # bascule : une autre la remplace
@@ -1013,7 +1030,7 @@ def _sync_events(conn, flow_id: int, watched: list[_Source], states: dict, ws, w
     opened = closed = 0
     watched_ids = {w.id for w in watched}
     stop = max(_floor_hour(now), ws)
-    for e in events:                                              # source retirée (ou devenue estimation) : plus de surveillance
+    for e in events:                                              # source retirée (ou devenue une estimation non liée) : plus de surveillance
         if e["ended_at"] is None and e["source_id"] not in watched_ids:
             _x(conn, "UPDATE flow_source_event SET ended_at = GREATEST(started_at, %s) WHERE event_id = %s", (stop, e["event_id"]))
             closed += 1

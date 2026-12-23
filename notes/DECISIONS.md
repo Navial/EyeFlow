@@ -12,6 +12,10 @@ Le détail des analyses reste dans `NOTES_*.md` ; le Kanban n'est qu'une vue et 
 
 **Une heure à venir n'est pas une heure sans valeur.** Niveau d'un stock et Consommations : l'axe s'arrête à la dernière heure terminée (`buildAxis`, `until`) ; plus de zone « Aucune valeur » dans le futur, et ces heures ne comptent plus dans « x h sur y ». La barre du jour en cours reste marquée incomplète.
 
+**Heures de fermeture sur les graphiques :** une bande unie et discrète par fermeture (plus de rayures) ; légende avec un carré de la vraie teinte (« Usine fermée », « Aucune valeur »), affichée seulement si le graphique en contient.
+
+**Bascule d'une estimation : délai fixe de 1 h, pas de validation.** Une estimation tirée d'un autre flux ou d'un niveau de stock attend 1 h (`ESTIMATE_GRACE_HOURS`) avant que la source suivante prenne le relais ; son relais est inscrit dans les événements de bascule, comme pour un capteur. Le retour est automatique et recalcule les heures concernées. Demander une validation est écarté (trous la nuit et le week-end).
+
 ## 22/12/2026
 
 **La sonde de la citerne « clignote » : vraie cause des faux pleins.** Lectures du 22/12 : 65 %, puis 68 à 75 % pendant une à trois secondes, puis 65 %, plusieurs fois par minute. flowmon gardait la dernière lecture de l'heure : un tirage au sort, à 250 L par point.

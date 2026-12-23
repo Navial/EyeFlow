@@ -539,6 +539,28 @@ def test_estimates_are_resolved_after_the_flows_they_read_even_when_declared_bef
 
 
 @needs_db
+def test_an_estimate_fed_by_a_late_meter_waits_one_hour_then_is_relayed_and_takes_back_its_hours(conn):
+    load(conn, raw_config(fa=[sensor("s1")], fb=[estimate("e_ratio", "flow_ratio", flow="fa", ratio=2), fixed("e_fixe", 5, priority=2)]))
+    put(conn, "s1", T0, [1, 1])
+    end = T0 + 3 * H                                                                    # l'heure 2 n'a pas encore de lecture
+    sources.refresh_all(conn, T0, end, now=end + dt.timedelta(minutes=59))
+    assert [v[3] for v in ref(conn, "fb").values()] == ["e_ratio", "e_ratio"] and events(conn, "fb") == []      # en attente : ni relais, ni 0
+    sources.refresh_all(conn, T0, end, now=end + H)
+    assert ref(conn, "fb")[T0 + 2 * H] == (5.0, 1, "computed", "e_fixe")
+    assert [(e["source"], e["started_at"], e["ended_at"], e["detail"]) for e in events(conn, "fb")] == [("e_ratio", T0 + 2 * H, None, {"fallback_to": "e_fixe"})]
+    put(conn, "s1", T0 + 2 * H, [4])                                                    # la lecture arrive enfin : tout est réparé
+    sources.refresh_all(conn, T0, end, now=end + 5 * H)
+    assert ref(conn, "fb")[T0 + 2 * H] == (8.0, 1, "computed", "e_ratio") and events(conn, "fb") == []
+
+
+@needs_db
+def test_an_estimate_that_never_had_a_value_neither_waits_nor_counts_as_a_failure(conn):
+    load(conn, raw_config(fa=[sensor("s1")], fb=[estimate("e_ratio", "flow_ratio", flow="fa", ratio=2), fixed("e_fixe", 5, priority=2)]))
+    sources.refresh_all(conn, T0, T0 + H, now=T0 + H)
+    assert ref(conn, "fb")[T0][3] == "e_fixe" and events(conn, "fb") == []
+
+
+@needs_db
 def test_refreshing_one_flow_also_refreshes_the_flows_that_read_it(conn):
     load(conn, raw_config(order=("fb", "fa", "fc"),
                           fb=[estimate("e_ratio", "flow_ratio", flow="fa", ratio=2)], fa=[sensor("s1")],

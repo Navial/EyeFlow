@@ -30,6 +30,9 @@ interface Props {
   fill?: { present: number[]; covered: number[]; expected: number[]; measured: number[]; closed?: boolean[] }
 }
 
+/** Opacité des fonds : usine fermée, aucune valeur. La légende sous le graphique reprend les mêmes. */
+const SHADE = { closed: 0.18, empty: 0.07 }
+
 interface TipParam { seriesName: string; value: number; color: string }
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
@@ -167,10 +170,13 @@ export function LayersChart({ model, granularity, timezone, style, mode, theme, 
               data: shaded.map((i) => [i, 0]),
               encode: { x: 0, y: 1 },
               renderItem: (params: { coordSys: unknown }, api: { value: (d: number) => number; coord: (v: number[]) => number[]; size: (v: number[]) => number[] }) => {
-                const grid = params.coordSys as { y: number; height: number }
+                const grid = params.coordSys as { x: number; y: number; width: number; height: number }
                 const x = api.coord([api.value(0), 0])[0]
                 const width = api.size([1, 0])[0]
-                const rect = { type: 'rect', shape: { x: x - width / 2 + 0.5, y: grid.y, width: Math.max(width - 1, 1), height: grid.height }, style: { fill: k.muted, opacity: isClosed(api.value(0)) ? 0.24 : 0.1 } }
+                // Bords arrondis au pixel : deux cases voisines se touchent sans se recouvrir, une fermeture est une seule bande unie.
+                const left = Math.max(Math.round(x - width / 2), grid.x)
+                const right = Math.min(Math.round(x + width / 2), grid.x + grid.width)
+                const rect = { type: 'rect', shape: { x: left, y: grid.y, width: Math.max(right - left, 0), height: grid.height }, style: { fill: k.muted, opacity: isClosed(api.value(0)) ? SHADE.closed : SHADE.empty } }
                 const text = { type: 'text', style: { text: emptyLabel(api.value(0)), x, y: grid.y + grid.height / 2, fill: k.muted, align: 'center', verticalAlign: 'middle', fontSize: 11 } }
                 return { type: 'group', children: isEmpty(api.value(0)) && width >= 56 ? [rect, text] : [rect] }
               },
@@ -184,7 +190,14 @@ export function LayersChart({ model, granularity, timezone, style, mode, theme, 
     chart.current?.setOption(option, { notMerge: true })
   }, [option])
 
+  const closedShown = fill?.closed?.some(Boolean) === true
+  const emptyShown = fill !== undefined && fill.present.some((n, i) => n === 0 && !fill.closed?.[i])
+  const key = (opacity: number, label: string) => (
+    <span className="shade-key"><i style={{ background: CHART_INK[theme].muted, opacity }} aria-hidden="true" />{label}</span>
+  )
+
   return (
+    <>
     <div className={`chart-wrap${model.times.length > 36 ? ' has-zoom' : ''}`}>
       <div ref={host} className="chart" role="img" aria-label={t('chart.aria')} />
       {mode === 'balance' && model.layers.length > 0 && (
@@ -194,5 +207,12 @@ export function LayersChart({ model, granularity, timezone, style, mode, theme, 
         </>
       )}
     </div>
+    {(closedShown || emptyShown) && (
+      <p className="muted gap-help">
+        {closedShown && key(SHADE.closed, t('cons.legend.closed'))}
+        {emptyShown && key(SHADE.empty, t('cons.legend.empty'))}
+      </p>
+    )}
+    </>
   )
 }

@@ -14,7 +14,7 @@ Trois réglages : la **ressource** (les premières de la configuration en accès
 - **Chiffres clés** : ce qui est entré dans l'usine (ou sorti d'un stock, ou produit sur place), ce qui est mesuré par équipement, le non mesuré et ce qui est consommé **usine fermée**.
 - **Qui consomme ?** : les équipements du plus gros au plus petit. La partie claire d'une barre est consommée usine fermée. Un clic sur un nom ouvre sa fiche.
 - **D'où vient la ressource ?** : les origines (réseau, panneaux solaires, chaudière, citerne...). Une livraison dans un stock n'est pas une consommation. Les filtres d'équipements et de pertes ne changent pas ces origines.
-- **Jour par jour** (ou heure par heure, bascule jusqu'à 100 jours) : barres empilées sur toute la période, fond foncé quand l'usine est fermée.
+- **Jour par jour** (ou heure par heure, bascule jusqu'à 100 jours) : barres empilées sur toute la période, bande grise quand l'usine est fermée.
 - « Usine fermée » suit les horaires des [paramètres de l'usine](wiki:projet) ; sans horaires déclarés, ces indications n'apparaissent pas. Une heure ouverte en partie compte comme ouverte.
 - Les couleurs suivent le classement des consommateurs de la période. Décocher un équipement ou passer en euros ne repeint rien.
 

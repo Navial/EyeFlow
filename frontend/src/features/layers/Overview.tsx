@@ -288,7 +288,6 @@ export function Overview({ site, resource, period, info, money, detail, onDetail
           </div>
           <LayersChart model={model} granularity={granularity} timezone={tz} style={granularity === 'hour' ? 'area' : 'bar'} mode="consumption" theme={resolved} fill={fill} />
           <p className="muted gap-help">
-            {schedule && `${t('cons.legend.closed')} `}
             {model.layers.some((l) => l.unattributed) && unattributed && t('layers.gap.help', { names: names(unattributed.entities) })}
             {money && ` ${t('layers.moneyNote')}`}
           </p>

@@ -36,7 +36,8 @@ Les sources d'un flux ont une **priorité** (1 = utilisée en premier). Pour cha
 ![Priorité et bascule : qui fournit la valeur, heure par heure](img:sources-principe.png)
 
 - Un capteur (ou un relevé manuel) a un **délai avant bascule** (3 heures par défaut) : on laisse à la valeur le temps d'arriver avant de passer à la source suivante.
-- Une **estimation** n'attend jamais : elle est calculée tout de suite.
+- Une **estimation** calculée à partir d'un autre flux ou du niveau d'un stock attend **1 heure** (fixe) : son capteur peut être un peu en retard. Les autres estimations n'attendent pas.
+- Si la valeur arrive après la bascule, les heures concernées sont **recalculées** et la source prioritaire reprend sa place, sans rien valider.
 - Une source **Prévue** (pas encore installée), **En défaut** ou **Retirée** ne fournit jamais de valeur ; un capteur de flux dans l'un de ces états refuse aussi les lectures envoyées.
 - Dans la démonstration, les capteurs sont **simulés** : leurs valeurs sont générées, d'où le badge **Simulé** dans la liste des flux. Un flux mesuré sans aucune source n'a pas de valeur.
 - Les valeurs de toutes les sources sont conservées : on peut les comparer, même quand ce n'est pas elles qui font référence.
