@@ -33,7 +33,10 @@ export function FlowEdge({ id, data, selected }: EdgeProps<FlowEdgeType>) {
   const zero = !data.quantity
   const w = data.width
   const shape = data.shape
-  const opacity = data.dimmed ? 0.12 : zero ? 0.4 : data.isLoss ? 0.72 : 0.95
+  // Schéma : trait gris = flux nul ou sans valeur, tirets = perte. La couleur et la pointe suffisent, sans transparence.
+  const color = schematic && zero ? 'var(--line-strong)' : data.color
+  const dash = schematic ? (data.isLoss ? '7 4' : undefined) : provenanceDash(data.estimatedShare, w, zero)
+  const opacity = data.dimmed ? 0.12 : schematic ? 1 : zero ? 0.4 : data.isLoss ? 0.72 : 0.95
   const active = data.highlighted || selected
   const showLabel = !data.dimmed && (active || (!schematic && lod >= 2 && !zero))
   const asEuro = euro && data.valued
@@ -51,9 +54,9 @@ export function FlowEdge({ id, data, selected }: EdgeProps<FlowEdgeType>) {
         id={id}
         path={shape.d}
         interactionWidth={18}
-        style={{ stroke: data.color, strokeWidth: w, opacity, strokeLinecap: 'butt', strokeDasharray: provenanceDash(share, w, zero), fill: 'none' }}
+        style={{ stroke: color, strokeWidth: w, opacity, strokeLinecap: 'butt', strokeDasharray: dash, fill: 'none' }}
       />
-      <polygon points={shape.arrow} fill={data.color} opacity={opacity} className="edge-arrow" />
+      <polygon points={shape.arrow} style={{ fill: color }} opacity={opacity} className="edge-arrow" />
       {animate && !zero && !data.dimmed && (
         <path d={shape.d} className="flow-dash" style={{ strokeWidth: Math.max(1.4, Math.min(w * 0.32, 3.4)) }} />
       )}

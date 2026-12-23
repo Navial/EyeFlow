@@ -13,7 +13,11 @@ Le diagramme de toute l'usine : les zones sont des cadres, les équipements des 
 - **Zone** : un clic sur son titre zoome dessus ; le bouton « – » la replie en un seul bloc (les flux sont alors additionnés).
 - **Tout replier / Tout déplier** : pour passer d'une vue d'ensemble aux détails.
 - **Sens** : horizontal ou vertical.
-- **Détaillé ou Schématique** : la vue schématique simplifie (grosses vignettes, flux actifs seulement, sans valeurs sur les flèches). Idéale pour projeter ou pour un téléphone.
+- **Détaillé ou Schématique** : la vue schématique est un schéma technique, sans cartes ni valeurs :
+  - chaque équipement est un **symbole** (cuve, pompe, compresseur, échangeur…) avec son nom ; le niveau connu d'un stock remplit la cuve ;
+  - une ressource sort d'un équipement par **une seule conduite**, qui se ramifie vers ses destinations ; toutes les conduites ont la même épaisseur ;
+  - une ligne **grise** n'a pas de flux à cette heure, ou aucune valeur ; une ligne en **tirets** est une perte ;
+  - passer sur un équipement isole ses flux et affiche leurs quantités.
 
 ![Vue schématique](img:usine-vue-schematique.png)
 

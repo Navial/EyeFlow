@@ -7,9 +7,22 @@ import { mergeSourceKinds, normShare, weightedShare } from '../../lib/provenance
 
 export const NODE_W = 178
 export const CHIP_ROW_H = 20
-/** Vue schématique : tuile compacte (gros pictogramme, nom, pictos des ressources qui passent). */
-export const SCHEMA_W = 132
-export const SCHEMA_H = 128
+/** Vue schématique : côté du symbole, et épaisseur unique des conduites. */
+export const SCHEMA_SIZE = 46
+export const SCHEMA_LINE = 2.6
+const SCHEMA_CHAR_W = 6.6
+export const SCHEMA_LINE_H = 14
+
+/** Nom d'un symbole, coupé en lignes de 16 caractères environ : la même coupe sert au placement et au dessin. */
+export function schemaLabel(name: string): { lines: string[]; width: number; height: number } {
+  const lines: string[] = []
+  for (const word of name.split(' ')) {
+    const last = lines[lines.length - 1]
+    if (last !== undefined && last.length + 1 + word.length <= 16) lines[lines.length - 1] = `${last} ${word}`
+    else lines.push(word)
+  }
+  return { lines, width: Math.max(...lines.map((l) => l.length)) * SCHEMA_CHAR_W, height: lines.length * SCHEMA_LINE_H + 2 }
+}
 
 export interface GroupInfo {
   id: string
@@ -266,13 +279,12 @@ export function nodeHeight(chipCount: number, hasGauge: boolean, label = '', nam
 }
 
 /** Épaisseur du trait : relative au plus gros flux de la MÊME ressource (les unités ne se comparent pas entre elles). */
-export function widthScale(edges: DisplayEdge[], schematic = false): (e: DisplayEdge) => number {
+export function widthScale(edges: DisplayEdge[]): (e: DisplayEdge) => number {
   const max = new Map<string, number>()
   for (const e of edges) max.set(e.resource, Math.max(max.get(e.resource) ?? 0, e.quantity ?? 0))
   return (e) => {
     const q = e.quantity ?? 0
     const m = max.get(e.resource) ?? 0
-    if (schematic) return q > 0 && m > 0 ? 2.5 + 6.5 * Math.sqrt(q / m) : 1.6
     return q > 0 && m > 0 ? 2.5 + 9.5 * Math.sqrt(q / m) : 1.6
   }
 }

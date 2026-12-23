@@ -7,9 +7,10 @@ import { translate, useT } from '../../i18n'
 import { fmtGain, fmtMoney, fmtNumber, fmtQty, prettyUnit } from '../../lib/format'
 import { entityIcon, resourceIcon, type NodeKind } from '../../lib/icons'
 import { estimateTitle, weightedShare, withApprox } from '../../lib/provenance'
+import { TechSymbol } from '../../lib/symbols'
 import { useIconColor } from '../../state/theme'
 import { FactoryContext, type FactoryCtx } from './context'
-import { MONEY_EPS, type Chip } from './model'
+import { MONEY_EPS, SCHEMA_SIZE, schemaLabel, type Chip } from './model'
 
 export type EntityNodeData = {
   kind: NodeKind
@@ -20,6 +21,8 @@ export type EntityNodeData = {
   origin?: boolean
   /** Pictogramme demandé par la configuration (sinon choisi d'après le type de nœud). */
   iconName?: string | null
+  /** Symbole technique de la vue schématique ; null = pictogramme sans équivalent, dessiné tel quel. */
+  symbol?: string | null
   chips: Chip[]
   storage: StorageLevel | null
   storageUnit?: string
@@ -88,15 +91,11 @@ function ExpandButton({ d, onToggleGroup }: { d: EntityNodeData; onToggleGroup: 
   )
 }
 
-/** Vue schématique : un gros pictogramme, le nom, et de petits pictogrammes des ressources qui passent (sans chiffres). */
-function SchemaTile({ d }: { d: EntityNodeData }) {
+/** Vue schématique : un symbole technique et le nom de l'équipement ; le niveau d'un stock remplit la cuve. Les flux se lisent sur les conduites. */
+function SchemaNode({ d }: { d: EntityNodeData }) {
   const ctx = useContext(FactoryContext)
   const t = useT()
   const tint = useIconColor()
-  const seen = new Map<string, Chip>()
-  for (const c of d.chips) if (!seen.has(c.resource)) seen.set(c.resource, c)
-  const list = [...seen.values()]
-  const shown = list.slice(0, 5)
   const isGroup = d.kind === 'group'
   // Euros (option « Euros ») : ce que le nœud reçoit, ou fournit pour une source, au tarif de l'heure.
   const side = d.origin ? 'out' : 'in'
@@ -104,45 +103,27 @@ function SchemaTile({ d }: { d: EntityNodeData }) {
   // Une source qui rapporte (solaire) montre sa plus-value en vert à la place.
   const euroSum = priced.length && !d.gain ? priced.reduce((sum, c) => sum + (c.cost ?? 0), 0) : null
   const euroShare = priced.length ? weightedShare(priced.map((c) => ({ weight: c.cost, share: c.estimatedShare }))) : 0
+  const level = d.storage && d.storage.level !== null && d.storage.capacity ? d.storage.level / d.storage.capacity : null
+  const title = [`${d.label}${d.active ? '' : ` ${t('node.idle')}`}`, ...(d.storage && level !== null ? [gaugeTitle(d.storage)] : [])].join('\n')
   return (
-    <div className={`ent ent-schema ent-${d.kind}${d.external ? ' ent-external' : ''}${d.active ? ' is-active' : ' is-idle'}${d.dimmed ? ' is-dim' : ''}${d.selected ? ' is-selected' : ''}`}
-      title={`${d.label}${d.active ? '' : ` ${t('node.idle')}`}`}>
+    <div className={`sym sym-${ctx.direction === 'DOWN' ? 'down' : 'right'}${isGroup ? ' sym-group' : ''}${d.active ? '' : ' is-idle'}${d.dimmed ? ' is-dim' : ''}${d.selected ? ' is-selected' : ''}`} title={title}>
       <Handle type="target" position={Position.Left} isConnectable={false} className="ghost-handle" />
       <Handle type="source" position={Position.Right} isConnectable={false} className="ghost-handle" />
-      {isGroup && <ExpandButton d={d} onToggleGroup={ctx.onToggleGroup} />}
-      {euroSum !== null && (
-        <span className="schema-eur" style={{ color: tint(priced[0].color) }} title={t(ctx.byDay ? 'node.dayValue' : 'node.hourValue', { value: withApprox(fmtMoney(euroSum, ctx.currency), euroShare) })}>
-          {withApprox(fmtMoney(euroSum, ctx.currency), euroShare)}
-        </span>
-      )}
-      {d.gain ? (
-        <span className="schema-eur is-gain" title={t('node.gainTitle', { value: fmtGain(d.gain, ctx.currency) })}>
-          {fmtGain(d.gain, ctx.currency)}
-        </span>
-      ) : null}
-      {ctx.euro && d.revenue && !isGroup ? (
-        <span className="schema-eur is-gain is-right" title={t('node.revenueTitle', { value: fmtGain(d.revenue, ctx.currency) })}>
-          {fmtGain(d.revenue, ctx.currency)}
-        </span>
-      ) : null}
-      <span className="schema-ico"><NodeIcon kind={d.kind} name={d.iconName} size={34} stroke={1.55} /></span>
-      <span className="schema-name">{d.label}</span>
-      {d.storage && d.storage.level !== null && d.storage.capacity ? (
-        <div className="schema-gauge" title={gaugeTitle(d.storage)}>
-          <div className="gauge-bar"><div className="gauge-fill" style={{ width: `${Math.max(0, Math.min(100, (d.storage.level / d.storage.capacity) * 100))}%` }} /></div>
-        </div>
-      ) : null}
-      <span className="schema-res">
-        {shown.map((c) => {
-          const r = ctx.resources.get(c.resource)
-          return (
-            <span key={c.resource} className={c.quantity ? '' : 'is-zero'} style={{ color: tint(c.color) }} title={r?.name ?? c.resource}>
-              <Icon icon={resourceIcon(r ?? { category: 'utility' })} size={14} stroke={2.1} />
+      {isGroup ? <ExpandButton d={d} onToggleGroup={ctx.onToggleGroup} />
+        : d.symbol ? <TechSymbol name={d.symbol} size={SCHEMA_SIZE} stroke={0.95} level={level} levelColor={d.storage ? tint(ctx.resources.get(d.storage.resource)?.color ?? '#888888') : undefined} />
+          : <span className="sym-picto"><NodeIcon kind={d.kind} name={d.iconName} size={34} stroke={1.5} /></span>}
+      <span className="sym-name">{schemaLabel(d.label).lines.map((l, i) => <span key={i}>{l}</span>)}</span>
+      {ctx.euro && (euroSum !== null || d.gain || (d.revenue && !isGroup)) ? (
+        <span className="sym-eur">
+          {euroSum !== null && (
+            <span style={{ color: tint(priced[0].color) }} title={t(ctx.byDay ? 'node.dayValue' : 'node.hourValue', { value: withApprox(fmtMoney(euroSum, ctx.currency), euroShare) })}>
+              {withApprox(fmtMoney(euroSum, ctx.currency), euroShare)}
             </span>
-          )
-        })}
-        {list.length > shown.length && <em>+{list.length - shown.length}</em>}
-      </span>
+          )}
+          {d.gain ? <span className="gain" title={t('node.gainTitle', { value: fmtGain(d.gain, ctx.currency) })}>{fmtGain(d.gain, ctx.currency)}</span> : null}
+          {d.revenue && !isGroup ? <span className="gain" title={t('node.revenueTitle', { value: fmtGain(d.revenue, ctx.currency) })}>{fmtGain(d.revenue, ctx.currency)}</span> : null}
+        </span>
+      ) : null}
     </div>
   )
 }
@@ -153,7 +134,7 @@ export function EntityNode({ data }: NodeProps<EntityNodeType>) {
   const tint = useIconColor()
   const { lod, onToggleGroup, schematic } = ctx
   const d = data
-  if (schematic) return <SchemaTile d={d} />
+  if (schematic) return <SchemaNode d={d} />
   const isGroup = d.kind === 'group'
   return (
     <div className={`ent ent-${d.kind}${d.external ? ' ent-external' : ''} lod-${lod}${d.dimmed ? ' is-dim' : ''}${d.selected ? ' is-selected' : ''}`}>

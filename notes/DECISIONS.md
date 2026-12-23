@@ -247,6 +247,16 @@ Remplace « lecture seule » et « prévu / en défaut / retiré » de la sectio
 - Limites dans `SIMULATION_PILOTE.md` : alertes « hors ouverture » et « anormale » dès la semaine 2 ; une heure sans valeur au changement d'heure ; sel et eau de ville saisis à la main.
 - `essai_pilote.py` et `SCENARIOS_PILOTE.md` marqués comme remplacés pour la simulation complète.
 
+## Vue schématique en symboles techniques (23/12/2026)
+
+- Demande de Victor : une vue minimaliste pour quelqu'un qui connaît l'usine, sans grosse carte, avec les signes techniques. Maquette validée avant de coder.
+- Un symbole et un nom par équipement ; une conduite par ressource, qui se ramifie. Remplace les anciennes vignettes (pas de troisième vue).
+- Épaisseur constante (avant : proportionnelle au débit) : plus lisible, la quantité s'affiche au survol. La vue détaillée garde l'épaisseur proportionnelle.
+- Flux nuls ou sans valeur dessinés en gris (avant : cachés) : le schéma garde la même forme jour et nuit. Pertes en tirets.
+- Téléphone : s'ouvre sur la première zone de l'usine, l'ensemble y est illisible.
+- Symboles dessinés par nous, dans l'esprit d'ISO 10628-2 / ISO 14617, ISA-5.1 et IEC 60617, sans prétendre à la conformité : seules les cuves et silos ont été comparés à l'aperçu public de l'ISO. À faire relire par une personne du métier.
+- Les pictogrammes restent disponibles ; les plus courants sont traduits en symbole équivalent dans cette vue, pour ne rien avoir à ressaisir.
+
 ## Règles permanentes
 
 - Les secrets (clé DeepL, SMTP, jetons) sont uniquement dans `.env` ou l'environnement, jamais dans le dépôt, la doc ni les exemples.

@@ -2,7 +2,8 @@
  * Catalogue des pictogrammes. Les noms (en minuscules, avec tirets) sont ceux du fichier de configuration de l'usine :
  *   resources: [{ code: elec, icon: zap, ... }]      entities: [{ code: chaudiere, display: { icon: flame }, ... }]
  * Un nom inconnu n'est pas une erreur : l'interface retombe sur un pictogramme choisi d'après la catégorie ou le type.
- * Pour en ajouter un : l'importer de lucide-react ci-dessous et le déclarer dans ICONS (https://lucide.dev/icons).
+ * Pour en ajouter un : l'importer de lucide-react ci-dessous et le déclarer dans PICTOGRAMS (https://lucide.dev/icons).
+ * Les symboles techniques (« tech-... ») sont dans lib/symbols.tsx.
  */
 import {
   ArrowDownToLine, ArrowUpFromLine, Barrel, Boxes, Box, Building2, CircuitBoard, Cloud, CloudFog, CloudRain, Cog, Container, Cylinder,
@@ -11,8 +12,9 @@ import {
   Wind, Wrench, Zap, type LucideIcon,
 } from 'lucide-react'
 import { translate, type TKey } from '../i18n/core'
+import { SYMBOL_ICONS } from './symbols'
 
-export const ICONS: Record<string, LucideIcon> = {
+export const PICTOGRAMS: Record<string, LucideIcon> = {
   // ressources
   zap: Zap, fuel: Fuel, 'cloud-fog': CloudFog, 'thermometer-sun': ThermometerSun, wind: Wind, droplet: Droplet, droplets: Droplets,
   'glass-water': GlassWater, 'droplet-off': DropletOff, grip: Grip, popcorn: Popcorn, package: Package, snowflake: Snowflake,
@@ -26,6 +28,9 @@ export const ICONS: Record<string, LucideIcon> = {
   waves: Waves, 'trash-2': Trash2, 'package-check': PackageCheck, recycle: Recycle, 'arrow-down-to-line': ArrowDownToLine,
   'arrow-up-from-line': ArrowUpFromLine, boxes: Boxes, box: Box,
 }
+
+/** Tous les noms acceptés : pictogrammes et symboles techniques. */
+export const ICONS: Record<string, LucideIcon> = { ...PICTOGRAMS, ...SYMBOL_ICONS }
 
 /** Un nœud est soit une entité (une icône générique unique, personnalisable), soit une zone repliée. */
 export type NodeKind = 'entity' | 'group'

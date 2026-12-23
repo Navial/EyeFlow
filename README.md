@@ -172,9 +172,9 @@ Elle se trouve dans `frontend/` (React + TypeScript + Vite). Trois écrans de do
 - **Filtres** (communs aux deux écrans) : « Zones et équipements » (menu à cases en arborescence usine > zone > équipement) ;
   « Ressources » (même principe, **groupé par famille** : Énergie, Fluides industriels, Eau, Matières : cocher ou décocher une
   famille en un clic) ; pertes ; thème clair/sombre/automatique. Les choix sont mémorisés dans le navigateur.
-- **Vue schématique** (bouton « Schéma » de l'écran Usine) : le même diagramme, simplifié. Chaque équipement devient une grande
-  vignette (grande icône, nom, petites icônes des ressources qui la traversent), seuls les flux actifs sont tracés, avec des
-  flèches plus fines et sans valeurs sur les flèches. Les filtres, l'heure et le panneau de détail fonctionnent comme dans la
+- **Vue schématique** (bouton « Schéma » de l'écran Usine) : le même diagramme, en symboles techniques (cuve, pompe, compresseur...).
+  Une ressource sort d'un équipement par une seule conduite qui se ramifie ; gris = pas de flux, tirets = perte ; les quantités
+  s'affichent au survol. Les filtres, l'heure et le panneau de détail fonctionnent comme dans la
   vue détaillée.
 - **Sur téléphone** (écran étroit, ou téléphone tenu en travers) : le menu est **rangé par défaut** derrière une barre très fine
   (bouton ☰, logo, nom de l'écran ; un point signale qu'un filtre est actif). Le bouton ouvre le menu en grand par-dessus le

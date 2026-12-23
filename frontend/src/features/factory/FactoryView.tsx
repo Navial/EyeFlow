@@ -16,13 +16,15 @@ import { hasEstimate } from '../../lib/provenance'
 import { FactoryContext, type Lod } from './context'
 import { useProject } from '../../state/project'
 import { useRoute } from '../../state/route'
+import { useIsCompact } from '../../lib/useMedia'
+import { schemaSymbol } from '../../lib/symbols'
 import { ViewMenu } from './ViewMenu'
 import { DetailPanel, type LayersTarget, type Selection } from './DetailPanel'
 import { FlowEdge, type FlowEdgeType } from './edge'
-import { routeShape } from './geometry'
+import { pointNear, routeShape } from './geometry'
 import { computeLayout, type LayoutResult } from './layout'
 import {
-  aggregateEdges, buildStructure, chipsByNode, entityNodeId, groupNodeId, nodeMoney, nodeRoles, widthScale, type Structure,
+  SCHEMA_LINE, aggregateEdges, buildStructure, chipsByNode, entityNodeId, groupNodeId, nodeMoney, nodeRoles, widthScale, type Structure,
 } from './model'
 import { EntityNode, ZoneNode, type EntityNodeType, type ZoneNodeType } from './nodes'
 
@@ -48,7 +50,8 @@ function Canvas({ site, onOpenLayers }: { site: SiteInfo; onOpenLayers: (target:
   const rf = useReactFlow()
   const { resolved } = useTheme()
   const zoomLod = useStore(selectLod)
-  // En vue schématique les tuiles restent lisibles de loin : on ne descend pas sous le niveau 1.
+  const compact = useIsCompact()
+  // En vue schématique les symboles restent lisibles de loin : on ne descend pas sous le niveau 1.
   const lod: Lod = schematic ? (Math.max(1, zoomLod) as Lod) : zoomLod
 
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(EMPTY)
@@ -89,16 +92,14 @@ function Canvas({ site, onOpenLayers }: { site: SiteInfo; onOpenLayers: (target:
 
   const accept = useCallback(
     (e: GraphEdge) =>
-      !hiddenEntities.has(e.from_entity) && !hiddenEntities.has(e.to_entity) && !hiddenResources.has(e.resource) && (showLosses || !e.is_loss) &&
-      // Vue schématique : seuls les flux actifs à cette heure.
-      (!schematic || (e.quantity ?? 0) > 0),
-    [hiddenEntities, hiddenResources, showLosses, schematic],
+      !hiddenEntities.has(e.from_entity) && !hiddenEntities.has(e.to_entity) && !hiddenResources.has(e.resource) && (showLosses || !e.is_loss),
+    [hiddenEntities, hiddenResources, showLosses],
   )
   const shown = useMemo(
     () => (graph && structure ? aggregateEdges(graph.edges, structure, collapsed, accept, valued) : []),
     [graph, structure, collapsed, accept, valued],
   )
-  const widthOf = useMemo(() => widthScale(allEdges, schematic), [allEdges, schematic])
+  const widthOf = useMemo(() => (schematic ? () => SCHEMA_LINE : widthScale(allEdges)), [allEdges, schematic])
   const chips = useMemo(() => chipsByNode(shown), [shown])
 
   const unitOf = useMemo(() => new Map((graph?.resources ?? []).map((r) => [r.code, r.unit])), [graph])
@@ -151,29 +152,37 @@ function Canvas({ site, onOpenLayers }: { site: SiteInfo; onOpenLayers: (target:
       const gn = graphNodes.get(n.ref)
       const money = nodeMoney(chips.get(n.id) ?? [], roles.isOrigin(n.ref))
       const storage = gn?.storage?.[0] ?? null
+      const boundary = roles.boundary(n.ref)
       return {
         ...base, type: 'entity', zIndex: 1000, hidden: !entityShown(n.ref),
         data: {
-          kind: 'entity', external: roles.boundary(n.ref) !== null, origin: roles.isOrigin(n.ref), label: gn?.name ?? n.ref, iconName: gn?.display?.icon, chips: chips.get(n.id) ?? [], storage,
+          kind: 'entity', external: boundary !== null, origin: roles.isOrigin(n.ref), label: gn?.name ?? n.ref, iconName: gn?.display?.icon,
+          symbol: schemaSymbol(gn?.display?.icon, { boundary, stock: storage ? (resourceMap.get(storage.resource)?.category === 'material' ? 'material' : 'other') : null }),
+          chips: chips.get(n.id) ?? [], storage,
           active: (chips.get(n.id) ?? []).some((c) => (c.quantity ?? 0) > 0),
           storageUnit: storage ? unitOf.get(storage.resource) : undefined, gain: money.gain, revenue: money.revenue,
           dimmed: neighbours !== null && !neighbours.has(n.id), selected: selection?.type === 'node' && selection.id === n.id,
         },
       } satisfies EntityNodeType
     })
-  }, [layout, structure, chips, graphNodes, roles, unitOf, neighbours, selection, focusNode, entityShown, groupShown])
+  }, [layout, structure, chips, graphNodes, roles, unitOf, resourceMap, neighbours, selection, focusNode, entityShown, groupShown])
 
+  // React Flow ajoute à une flèche le niveau du nœud qu'elle touche (1000) : une valeur négative la garde SOUS les symboles ; les grises tout au fond.
   const rfEdges = useMemo<Edge[]>(() => {
     if (!layout) return []
     return shown.flatMap((e): FlowEdgeType[] => {
       const route = layout.routes.get(e.id)
       const width = widthOf(e)
-      const shape = route ? routeShape(route, 14, 6 + width, 3.5 + width * 0.62) : null
+      if (!route) return []
+      // Schéma : la conduite commence SOUS le symbole (qui la cache), pour toucher son dessin même quand il ne remplit pas toute la case.
+      const line = schematic ? [direction === 'DOWN' ? { ...route[0], y: route[0].y - 20 } : { ...route[0], x: route[0].x - 20 }, ...route.slice(1)] : route
+      const shape = routeShape(line, schematic ? 6 : 14, 6 + width, 3.5 + width * 0.62)
       if (!shape) return []
       const connected = focusNode !== null && (e.source === focusNode || e.target === focusNode)
+      if (schematic && connected) shape.mid = pointNear(route, e.source === focusNode ? 'end' : 'start', 44)
       const isSel = focusEdge?.id === e.id
       return [{
-        id: e.id, type: 'flow', source: e.source, target: e.target, zIndex: 500, selected: isSel,
+        id: e.id, type: 'flow', source: e.source, target: e.target, zIndex: !schematic ? 500 : e.quantity ? -40 : -50, selected: isSel,
         data: {
           color: e.color, width, quantity: e.quantity, cost: e.cost, valued: e.valued, unit: e.unit, isLoss: e.isLoss, count: e.count, estimatedShare: e.estimatedShare,
           dimmed: (focusNode !== null || focusEdge !== undefined) && !connected && !isSel,
@@ -181,7 +190,7 @@ function Canvas({ site, onOpenLayers }: { site: SiteInfo; onOpenLayers: (target:
         },
       }]
     })
-  }, [layout, shown, widthOf, focusNode, focusEdge])
+  }, [layout, shown, widthOf, focusNode, focusEdge, schematic, direction])
 
   // Cadrage : à l'arrivée d'un nouveau placement et quand la sélection de machines change.
   const visibleIds = useMemo(
@@ -191,7 +200,12 @@ function Canvas({ site, onOpenLayers }: { site: SiteInfo; onOpenLayers: (target:
   const fitKey = `${layoutKey}|${[...hiddenEntities].sort().join(',')}`
   const firstFit = useRef(true)
   const idsRef = useRef(visibleIds)
-  idsRef.current = visibleIds
+  // Téléphone : le schéma entier y serait illisible, on s'ouvre sur la première zone de l'usine (le bouton de cadrage montre le reste).
+  const firstZone = compact && schematic && hiddenEntities.size === 0
+    ? [...(structure?.groups.values() ?? [])].find((g) => g.entities.length > 0 && roles.boundary(g.entities[0]) === null) : undefined
+  const zoneIds = new Set(firstZone?.all.map(entityNodeId))
+  const inZone = visibleIds.filter((id) => zoneIds.has(id))
+  idsRef.current = inZone.length > 0 ? inZone : visibleIds
   // Lien vers un équipement (`#/usine?entity=code`, depuis la documentation) : on le sélectionne, son panneau s'ouvre et le cadrage se fait sur lui
   // et ses voisins. Tant que ce cadrage n'est pas fait, le cadrage général attend (sinon il le défait).
   const [route] = useRoute()
@@ -248,8 +262,8 @@ function Canvas({ site, onOpenLayers }: { site: SiteInfo; onOpenLayers: (target:
   }, [structure, rf, entityShown])
   const currency = graph?.currency ?? site.currency
   const ctx = useMemo(
-    () => ({ lod, animate, schematic, euro: euro && valued.size > 0, byDay: span === 'day', currency, resources: resourceMap, onToggleGroup: toggleGroup, onFocusGroup: focusGroup }),
-    [lod, animate, schematic, euro, valued, span, currency, resourceMap, toggleGroup, focusGroup],
+    () => ({ lod, animate, schematic, direction, euro: euro && valued.size > 0, byDay: span === 'day', currency, resources: resourceMap, onToggleGroup: toggleGroup, onFocusGroup: focusGroup }),
+    [lod, animate, schematic, direction, euro, valued, span, currency, resourceMap, toggleGroup, focusGroup],
   )
 
   // Au moins un flux affiché est estimé (en tout ou en partie) : la note du bas explique « ≈ ».
@@ -278,6 +292,7 @@ function Canvas({ site, onOpenLayers }: { site: SiteInfo; onOpenLayers: (target:
           nodesConnectable={false}
           nodesDraggable={false}
           elementsSelectable
+          elevateEdgesOnSelect={!schematic}
           zoomOnDoubleClick={false}
           onNodeClick={(_, n) => { if (n.type === 'entity') setSelection({ type: 'node', id: n.id }) }}
           onEdgeClick={(_, e) => setSelection({ type: 'edge', id: e.id })}
@@ -312,7 +327,7 @@ function Canvas({ site, onOpenLayers }: { site: SiteInfo; onOpenLayers: (target:
       </div>
 
       <div className="legend-note" aria-hidden="true">
-        {schematic ? `${t('factory.note.activeOnly')} ` : ''}{euro && valued.size > 0 ? `${t(span === 'day' ? 'factory.note.euroDay' : 'factory.note.euro')} ` : ''}{t('factory.note.width')}{anyEstimated ? ` ${t('prov.legend')}` : ''}
+        {schematic ? `${t('factory.note.schematic')} ` : ''}{euro && valued.size > 0 ? `${t(span === 'day' ? 'factory.note.euroDay' : 'factory.note.euro')} ` : ''}{schematic ? '' : t('factory.note.width')}{anyEstimated ? ` ${t('prov.legend')}` : ''}
       </div>
 
       {!layout && !nothing && <div className="overlay-msg">{t('factory.computing')}</div>}

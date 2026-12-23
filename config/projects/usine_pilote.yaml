@@ -111,13 +111,13 @@ entities:
   # --- Machines : utilités ---
   - { code: chaudiere,   name: { en: "Boiler", fr: "Chaudière", it: "Caldaia" },   zone: utilites, display: { icon: flame },
       description: "Puissance : 400 kW, combustible : mazout" }
-  - { code: compresseur, name: { en: "Compressor", fr: "Compresseur", it: "Compressore" }, zone: utilites, display: { icon: gauge },
+  - { code: compresseur, name: { en: "Compressor", fr: "Compresseur", it: "Compressore" }, zone: utilites, display: { icon: tech-compressor },
       description: "Puissance : 37 kW" }
   - { code: adoucisseur, name: { en: "Water softener", fr: "Adoucisseur", it: "Addolcitore" }, zone: utilites, display: { icon: flask-conical } }
   # Stock livré SANS capteur de niveau : les livraisons sont saisies dans l'application, un relevé de jauge mensuel recale le niveau déduit (dernier relevé + livraisons - sorties).
-  - { code: stock_sel,   name: { en: "Salt store", fr: "Stock de sel", it: "Deposito di sale" }, zone: utilites, display: { icon: container },
+  - { code: stock_sel,   name: { en: "Salt store", fr: "Stock de sel", it: "Deposito di sale" }, zone: utilites, display: { icon: tech-pile },
       description: "Sel de régénération de l'adoucisseur. Capacité 800 kg. Pas de capteur de niveau : livraisons saisies, niveau déduit et recalé par un relevé de jauge mensuel" }
-  - { code: osmoseur,    name: { en: "Reverse-osmosis unit", fr: "Osmoseur", it: "Unità a osmosi inversa" },    zone: utilites, display: { icon: filter } }
+  - { code: osmoseur,    name: { en: "Reverse-osmosis unit", fr: "Osmoseur", it: "Unità a osmosi inversa" },    zone: utilites, display: { icon: tech-reverse-osmosis } }
 
   # --- Machines : production ---
   - { code: premousseur, name: { en: "Pre-expander", fr: "Prémousseur", it: "Preespansore" }, zone: production, display: { icon: expand },

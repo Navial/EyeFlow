@@ -23,6 +23,8 @@ Le formulaire demande le nom, la zone, le pictogramme, puis ses flux. Le **nom**
 
 Un élément plus ancien peut encore avoir un nom traduit (français, anglais, italien) dans le fichier de l'usine : le formulaire montre son nom français, et l'enregistrer remplace les traductions par ce seul nom. Les éléments qu'on n'enregistre pas gardent leurs traductions. La description d'un flux (écran [Flux](wiki:flux)) suit la même règle, sans obligation d'unicité. Le champ **Documentation** permet de rédiger tout de suite la fiche de l'équipement (rôle, réglages, maintenance…) : voir [Fiches d'équipement](wiki:equipements).
 
+Le choix du **pictogramme** propose d'abord les **symboles techniques**, rangés par famille (stockage, machines, chaleur et froid, électricité, instruments…), puis les pictogrammes. Une ressource a aussi ses propres symboles (vapeur, liquide, gaz, granulés…). Dans la vue schématique, un pictogramme courant est remplacé par le symbole équivalent ; un symbole technique choisi est toujours respecté.
+
 ![Le formulaire d'un équipement](img:formulaire-equipement.png)
 
 > **À savoir.** Les flux ne sont jamais repris quand on copie une usine : on les retrace dans le nouveau projet, avec **Ajouter > Flux**.

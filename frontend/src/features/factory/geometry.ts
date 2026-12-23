@@ -32,6 +32,22 @@ export function polylineMid(points: Point[]): Point {
   return points[points.length - 1]
 }
 
+/** Point du tracé à `gap` px du départ ou de l'arrivée (au plus au milieu) : étiquette posée du côté propre à ce flux, hors de la conduite commune. */
+export function pointNear(points: Point[], end: 'start' | 'end', gap: number): Point {
+  const pts = end === 'start' ? points : [...points].reverse()
+  const total = pts.slice(1).reduce((a, p, i) => a + dist(pts[i], p), 0)
+  let left = Math.min(gap, total / 2)
+  for (let i = 1; i < pts.length; i++) {
+    const len = dist(pts[i - 1], pts[i])
+    if (left <= len && len > 0) {
+      const t = left / len
+      return { x: pts[i - 1].x + (pts[i].x - pts[i - 1].x) * t, y: pts[i - 1].y + (pts[i].y - pts[i - 1].y) * t }
+    }
+    left -= len
+  }
+  return pts[pts.length - 1]
+}
+
 /**
  * Transforme une ligne brisée (départ, coudes, arrivée) en tracé SVG aux coins arrondis, terminé par une pointe.
  */

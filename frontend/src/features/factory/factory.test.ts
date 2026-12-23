@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import graph from './__fixtures__/graph.json'
 import type { GraphResponse } from '../../api/types'
-import { polylineMid, routeShape } from './geometry'
+import { pointNear, polylineMid, routeShape } from './geometry'
 import { computeLayout } from './layout'
-import { SCHEMA_H, SCHEMA_W, aggregateEdges, buildStructure, chipsByNode, groupNodeId, nodeIdFor, hourBill, nodeMoney, stripPrice, widthScale } from './model'
+import { SCHEMA_SIZE, aggregateEdges, buildStructure, chipsByNode, groupNodeId, nodeIdFor, hourBill, nodeMoney, schemaLabel, stripPrice, widthScale } from './model'
 
 const g = graph as unknown as GraphResponse
 const structure = buildStructure(g.nodes, g.zones)
@@ -136,30 +136,50 @@ describe('euros', () => {
 })
 
 describe('vue schématique', () => {
-  it('place des tuiles compactes sans chevauchement', async () => {
-    const edges = aggregateEdges(g.edges, structure, none)
-    const detailed = await computeLayout(structure, none, edges, chipsByNode(edges), 'RIGHT', false)
-    const schema = await computeLayout(structure, none, edges, chipsByNode(edges), 'RIGHT', true)
-    const leaves = schema.nodes.filter((n) => n.kind === 'entity')
-    expect(leaves).toHaveLength(g.nodes.length)
-    expect(leaves.every((n) => n.w === SCHEMA_W && n.h >= SCHEMA_H)).toBe(true)
-    // chaque flèche part d'une tuile et arrive sur une tuile
-    expect(schema.routes.size).toBe(edges.length)
-    // moins large que la vue détaillée (c'est le but : tenir à l'écran sans zoom)
-    const width = (l: typeof schema) => Math.max(...[...l.rects.values()].map((r) => r.x + r.w))
-    expect(width(schema)).toBeLessThan(width(detailed))
-    for (let i = 0; i < leaves.length; i++) {
-      for (let j = i + 1; j < leaves.length; j++) {
-        const a = schema.rects.get(leaves[i].id)!, b = schema.rects.get(leaves[j].id)!
-        const overlap = a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
-        expect(overlap, `${leaves[i].id} / ${leaves[j].id}`).toBe(false)
-      }
-    }
+  const edges = aggregateEdges(g.edges, structure, none)
+  const size = (l: Awaited<ReturnType<typeof computeLayout>>) => ({
+    w: Math.max(...[...l.rects.values()].map((r) => r.x + r.w)), h: Math.max(...[...l.rects.values()].map((r) => r.y + r.h)),
   })
-  it("les flèches sont plus fines en vue schématique", () => {
-    const agg = aggregateEdges(g.edges, structure, none)
-    const biggest = [...agg].sort((a, b) => (b.quantity ?? 0) - (a.quantity ?? 0))[0]
-    expect(widthScale(agg, true)(biggest)).toBeLessThan(widthScale(agg, false)(biggest))
+  for (const direction of ['RIGHT', 'DOWN'] as const) {
+    it(`place des symboles et leurs noms sans chevauchement (${direction})`, async () => {
+      const detailed = size(await computeLayout(structure, none, edges, chipsByNode(edges), direction, false))
+      const schema = await computeLayout(structure, none, edges, chipsByNode(edges), direction, true)
+      const leaves = schema.nodes.filter((n) => n.kind === 'entity')
+      expect(leaves).toHaveLength(g.nodes.length)
+      expect(leaves.every((n) => n.w === SCHEMA_SIZE && n.h === SCHEMA_SIZE)).toBe(true)
+      expect(schema.routes.size).toBe(edges.length)
+      // nettement plus compacte que la vue détaillée
+      expect(size(schema).w * size(schema).h).toBeLessThan(0.75 * detailed.w * detailed.h)
+      const boxes = leaves.flatMap((n) => {
+        const r = schema.rects.get(n.id)!, l = schemaLabel(structure.nodes.get(n.ref)!.name)
+        const name = direction === 'RIGHT' ? { x: r.x + (r.w - l.width) / 2, y: r.y + r.h + 3, w: l.width, h: l.height } : { x: r.x + r.w + 4, y: r.y + (r.h - l.height) / 2, w: l.width, h: l.height }
+        return [{ id: n.id, ...r }, { id: n.id, ...name }]
+      })
+      for (const a of boxes) {
+        for (const b of boxes) {
+          if (a.id === b.id) continue
+          expect(a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h, `${a.id} / ${b.id}`).toBe(false)
+        }
+      }
+    })
+  }
+  it('une ressource sort par un seul point : ses flux partagent la même conduite', async () => {
+    const schema = await computeLayout(structure, none, edges, chipsByNode(edges), 'RIGHT', true)
+    const starts = edges.filter((e) => e.source === 'e:tableau_elec' && e.resource === 'elec' && !e.isLoss).map((e) => schema.routes.get(e.id)![0])
+    expect(starts.length).toBeGreaterThan(2)
+    expect(new Set(starts.map((p) => `${p.x},${p.y}`)).size).toBe(1)
+  })
+  it('place aussi une zone repliée', async () => {
+    const collapsed = new Set(['utilites'])
+    const agg = aggregateEdges(g.edges, structure, collapsed)
+    const schema = await computeLayout(structure, collapsed, agg, chipsByNode(agg), 'RIGHT', true)
+    expect(schema.nodes.find((n) => n.id === 'g:utilites')).toMatchObject({ kind: 'collapsed', w: SCHEMA_SIZE })
+  })
+  it("pose l'étiquette d'un flux du côté propre à ce flux", () => {
+    const route = [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }]
+    expect(pointNear(route, 'end', 40)).toEqual({ x: 100, y: 60 })
+    expect(pointNear(route, 'start', 40)).toEqual({ x: 40, y: 0 })
+    expect(pointNear(route, 'start', 500)).toEqual({ x: 100, y: 0 })
   })
 })
 

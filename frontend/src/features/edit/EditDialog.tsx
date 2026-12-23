@@ -270,7 +270,7 @@ function ResourceForm({ model, code, onCancel, onSaved }: FormProps) {
           </Field>
         )}
         <Field label={t('edit.icon')} wide>
-          <IconPicker value={icon} onChange={setIcon} color={tint(color)} fallback={resourceIcon({ category })} />
+          <IconPicker kind="resource" value={icon} onChange={setIcon} color={tint(color)} fallback={resourceIcon({ category })} />
         </Field>
         <Field label={t('edit.description')} wide><textarea rows={2} value={description} onChange={(e) => setDescription(e.target.value)} /></Field>
       </div>
@@ -484,7 +484,7 @@ function EntityForm({ model, code, onCancel, onSaved }: FormProps) {
           </select>
         </Field>
         <Field label={t('edit.icon')} wide>
-          <IconPicker value={icon} onChange={setIcon} fallback={entityIcon('entity')} />
+          <IconPicker kind="entity" value={icon} onChange={setIcon} fallback={entityIcon('entity')} />
         </Field>
 
         {canWiki && (

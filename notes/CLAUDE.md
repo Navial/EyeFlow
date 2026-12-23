@@ -144,9 +144,10 @@ ressources groupées par famille, pertes), thème clair/sombre, mobile, icônes 
 - Menus : `CheckTreeSelect` générique (props `root`, `hidden`, `onChange`, `iconOf`...) ; `ZoneTreeSelect` et `ResourceTreeSelect` (groupes
   = catégories) en sont des habillages. Les icônes sont teintées par `useIconColor()` (couleur de la
   ressource, éclaircie de 0,42 en thème sombre).
-- Vue schématique (`filters.schematic`) : vignettes `SCHEMA_W x SCHEMA_H` (132 x 128, +12 avec jauge), grande icône, nom, rangée de
-  petites icônes de ressources, pastille € en mode euros ; seuls les flux non nuls sont tracés (flèches `2,5 + 6,5*sqrt`), lod forcé
-  à 1, positions recalculées (clé de layout préfixée `S`/`D`), vignettes inactives grisées. Même filtres, même panneau de détail.
+- Vue schématique (`filters.schematic`, refaite le 23/12/2026) : symboles techniques sans carte (`SCHEMA_SIZE` 46, `lib/symbols.tsx`, noms `tech-*`), nom à l'extérieur du
+  symbole (dessous, ou à droite en vertical : `schemaLabel`), conduites d'épaisseur unique (`SCHEMA_LINE`). Dans `layout.ts`, un PORT ELK par ressource et par sens : les flux qui
+  le partagent forment une conduite qui se ramifie. Gris = flux nul ou sans valeur, tirets = perte, niveau connu = remplissage de la cuve. `schemaSymbol()` traduit les pictogrammes
+  Lucide déjà choisis en symbole équivalent. lod forcé à 1, clé de layout préfixée `S`/`D`, mêmes filtres et même panneau. Téléphone : cadrage sur la première zone de l'usine.
 - Mode euros (`filters.euro`) : montants sur flèches/pastilles/panneau + `CostStrip` (hauteur via variable CSS `--strip-h`). Ne valorise que
   les ressources `valuation: tariff`. Direct = `at` nul, rafraîchi toutes les 60 s.
 - Filtres mémorisés dans `flowmon.filters.v2` (`state/storage.ts`, fonctions pures testées) : masqués + showLosses/animate/euro, et

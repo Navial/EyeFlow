@@ -134,7 +134,7 @@ entities:
   # --- Machines : utilités ---
   - { code: chaudiere,   name: { en: "Boiler", fr: "Chaudière", it: "Caldaia" },   zone: utilites, display: { icon: flame },
       description: "Combustible : mazout. Puissance à lire sur la plaque" }
-  - { code: compresseur, name: { en: "Compressor", fr: "Compresseur", it: "Compressore" }, zone: utilites, display: { icon: gauge },
+  - { code: compresseur, name: { en: "Compressor", fr: "Compresseur", it: "Compressore" }, zone: utilites, display: { icon: tech-compressor },
       description: "Puissance : 37 kW" }
   # --- Circuit d'eau (synoptique du manager, 18/12/2026) ---
   - { code: puits,       name: { en: "Borehole", fr: "Puits de forage", it: "Pozzo" }, zone: exterieur_in, display: { icon: arrow-up-from-line },
@@ -147,7 +147,7 @@ entities:
       description: "Collecteur COL 1 : eau brute de C1 (surpresseur PO-C1) vers les adoucisseurs T1 et T2" }
   - { code: adoucisseur_t1, name: { en: "Water softener T1", fr: "Adoucisseur T1", it: "Addolcitore T1" }, zone: utilites, display: { icon: flask-conical } }
   - { code: adoucisseur_t2, name: { en: "Water softener T2", fr: "Adoucisseur T2", it: "Addolcitore T2" }, zone: utilites, display: { icon: flask-conical } }
-  - { code: compteur_eau_adoucie, name: { en: "Softened water meter", fr: "Compteur d'eau adoucie", it: "Contatore acqua addolcita" }, zone: utilites, display: { icon: gauge },
+  - { code: compteur_eau_adoucie, name: { en: "Softened water meter", fr: "Compteur d'eau adoucie", it: "Contatore acqua addolcita" }, zone: utilites, display: { icon: tech-flow-counter },
       description: "Compteur volumétrique en sortie des adoucisseurs T1 et T2, avant COL 2. Pas encore relié à Home Assistant" }
   - { code: col2,        name: { en: "Manifold 2 (softened water)", fr: "Collecteur 2 (eau adoucie)", it: "Collettore 2 (acqua addolcita)" }, zone: utilites, display: { icon: network },
       description: "Collecteur COL 2 : eau adoucie vers C2, C5 et l'osmose inverse" }
@@ -169,26 +169,26 @@ entities:
                       factor: 100, max_gap_minutes: 10080 } }
   - { code: cuve_c4,     name: { en: "Tank C4 (hot water)", fr: "Cuve C4 (eau chaude)", it: "Serbatoio C4 (acqua calda)" }, zone: utilites, display: { icon: cylinder },
       description: "Eau chaude de retour des formeuses, avant la tour de refroidissement (pompe PO-TR). Capacité 15 000 L d'après le synoptique. Pas de capteur de niveau" }
-  - { code: tour_refroidissement, name: { en: "Cooling tower", fr: "Tour de refroidissement", it: "Torre di raffreddamento" }, zone: utilites, display: { icon: fan },
+  - { code: tour_refroidissement, name: { en: "Cooling tower", fr: "Tour de refroidissement", it: "Torre di raffreddamento" }, zone: utilites, display: { icon: tech-cooling-tower },
       description: "Refroidit l'eau de C4, retour gravitaire dans C2" }
   # Stock livré SANS capteur de niveau : les livraisons sont saisies dans l'application, un relevé de jauge mensuel recale le niveau déduit (dernier relevé + livraisons - sorties).
-  - { code: stock_sel,   name: { en: "Salt store", fr: "Stock de sel", it: "Deposito di sale" }, zone: utilites, display: { icon: container },
+  - { code: stock_sel,   name: { en: "Salt store", fr: "Stock de sel", it: "Deposito di sale" }, zone: utilites, display: { icon: tech-pile },
       description: "Sel de régénération des adoucisseurs T1 et T2. Capacité 800 kg. Pas de capteur de niveau : livraisons saisies, niveau déduit et recalé par un relevé de jauge mensuel" }
-  - { code: osmoseur,    name: { en: "Reverse-osmosis unit", fr: "Osmoseur", it: "Unità a osmosi inversa" },    zone: utilites, display: { icon: filter } }
+  - { code: osmoseur,    name: { en: "Reverse-osmosis unit", fr: "Osmoseur", it: "Unità a osmosi inversa" },    zone: utilites, display: { icon: tech-reverse-osmosis } }
 
   # --- Machines : production ---
   - { code: premousseur, name: { en: "Pre-expander", fr: "Prémousseur", it: "Preespansore" }, zone: production, display: { icon: expand },
       description: "Pré-expansion des billes (vapeur, électricité, air comprimé) avant stockage en silos" }
-  - { code: rv_m1,      name: { en: "Vacuum tank M1", fr: "Réservoir de vide M1", it: "Serbatoio del vuoto M1" }, zone: production, display: { icon: container },
+  - { code: rv_m1,      name: { en: "Vacuum tank M1", fr: "Réservoir de vide M1", it: "Serbatoio del vuoto M1" }, zone: production, display: { icon: tech-vacuum },
       description: "Reçoit l'eau froide du collecteur des formeuses pour la pompe à anneau liquide PAL-M1" }
   - { code: formeuse_m1, name: { en: "Moulding machine M1", fr: "Formeuse M1", it: "Stampatrice M1" }, zone: production, display: { icon: stamp } }
-  - { code: rv_m2,      name: { en: "Vacuum tank M2", fr: "Réservoir de vide M2", it: "Serbatoio del vuoto M2" }, zone: production, display: { icon: container },
+  - { code: rv_m2,      name: { en: "Vacuum tank M2", fr: "Réservoir de vide M2", it: "Serbatoio del vuoto M2" }, zone: production, display: { icon: tech-vacuum },
       description: "Reçoit l'eau froide du collecteur des formeuses pour la pompe à anneau liquide PAL-M2" }
   - { code: formeuse_m2, name: { en: "Moulding machine M2", fr: "Formeuse M2", it: "Stampatrice M2" }, zone: production, display: { icon: stamp } }
-  - { code: rv_m3,      name: { en: "Vacuum tank M3", fr: "Réservoir de vide M3", it: "Serbatoio del vuoto M3" }, zone: production, display: { icon: container },
+  - { code: rv_m3,      name: { en: "Vacuum tank M3", fr: "Réservoir de vide M3", it: "Serbatoio del vuoto M3" }, zone: production, display: { icon: tech-vacuum },
       description: "Reçoit l'eau froide du collecteur des formeuses pour la pompe à anneau liquide PAL-M3" }
   - { code: formeuse_m3, name: { en: "Moulding machine M3", fr: "Formeuse M3", it: "Stampatrice M3" }, zone: production, display: { icon: stamp } }
-  - { code: rv_m4,      name: { en: "Vacuum tank M4", fr: "Réservoir de vide M4", it: "Serbatoio del vuoto M4" }, zone: production, display: { icon: container },
+  - { code: rv_m4,      name: { en: "Vacuum tank M4", fr: "Réservoir de vide M4", it: "Serbatoio del vuoto M4" }, zone: production, display: { icon: tech-vacuum },
       description: "Reçoit l'eau froide du collecteur des formeuses pour la pompe à anneau liquide PAL-M4" }
   - { code: formeuse_m4, name: { en: "Moulding machine M4", fr: "Formeuse M4", it: "Stampatrice M4" }, zone: production, display: { icon: stamp } }
   - { code: bache_recup, name: { en: "Recovered water tank", fr: "Bâche d'eau récupérée", it: "Vasca acqua recuperata" }, zone: production, display: { icon: container },
