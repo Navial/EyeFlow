@@ -213,8 +213,8 @@ def graph(at: str | None = Query(None, description="heure affichée (AAAA-MM-JJT
         raise HTTPException(422, "`span` doit être hour ou day")
     tz = site["tz"]
     ts = _at(conn, site, at)
-    resources = conn.execute("SELECT code, name, unit, category, color, icon, valuation FROM resource ORDER BY code").fetchall()
-    zones = conn.execute("SELECT code, name, parent_code, boundary FROM zone ORDER BY code").fetchall()
+    resources = conn.execute("SELECT code, name, unit, category, color, icon, valuation FROM resource WHERE active ORDER BY code").fetchall()
+    zones = conn.execute("SELECT code, name, parent_code, boundary FROM zone WHERE active ORDER BY code").fetchall()
     valued = {r["code"] for r in resources if r["valuation"] == "tariff"}
     day = span == "day" and ts is not None
     if day:
@@ -271,60 +271,11 @@ def graph(at: str | None = Query(None, description="heure affichée (AAAA-MM-JJT
     return hide_costs(costs, {**base, "nodes": nodes, "edges": edges})
 
 
-@router.get("/graph/hours", summary="Heures disponibles (curseur de temps de la vue d'usine)")
-def graph_hours(period: Period = Depends(period_params), conn=Depends(get_conn)):
-    rows = conn.execute(
-        "SELECT ts, count(*) AS flows FROM measurement WHERE ts >= %s AND ts < %s GROUP BY ts ORDER BY ts LIMIT 5000",
-        (period.start, period.end)).fetchall()
-    return {"meta": period.meta(), "rows": [{"t": local_iso(r["ts"], period.tz), "flows": r["flows"]} for r in rows]}
-
-
 def _entity_or_404(conn, code):
     e = conn.execute("SELECT code, name FROM entity WHERE code = %s", (code,)).fetchone()
     if e is None:
         raise HTTPException(404, f"entité inconnue : '{code}'")
     return e
-
-
-@router.get("/entities/{code}/balance", summary="Bilan d'un équipement sur une période : entrées, sorties, pertes, rendement, coût")
-def entity_balance(code: str, period: Period = Depends(period_params), conn=Depends(get_conn),
-                   names: Names = Depends(get_names), show_costs: bool = Depends(costs_visible)):
-    e = _entity_or_404(conn, code)
-    e["names"] = names.of("entity", code)
-    rows = conn.execute(
-        """SELECT f.resource_code AS resource, r.unit, r.color, (f.to_entity = %(c)s) AS is_input, f.is_loss,
-                  sum(m.quantity) AS total, count(DISTINCT m.ts) AS hours
-           FROM flow f JOIN resource r ON r.code = f.resource_code
-           JOIN measurement m ON m.flow_id = f.flow_id AND m.ts >= %(s)s AND m.ts < %(e)s
-           WHERE f.active AND (f.to_entity = %(c)s OR f.from_entity = %(c)s)
-           GROUP BY 1, 2, 3, 4, 5 ORDER BY 1""", {"c": code, "s": period.start, "e": period.end}).fetchall()
-    inputs = [r for r in rows if r["is_input"]]
-    outputs = [r for r in rows if not r["is_input"] and not r["is_loss"]]
-    losses = [r for r in rows if not r["is_input"] and r["is_loss"]]
-    tot = lambda lst, res: sum(r["total"] for r in lst if r["resource"] == res)
-    per_resource = []
-    for res in sorted({r["resource"] for r in rows}):
-        i, o, l = tot(inputs, res), tot(outputs, res), tot(losses, res)
-        unit = next(r["unit"] for r in rows if r["resource"] == res)
-        # absorbé = entrées - sorties utiles - pertes : ce que l'équipement transforme ou stocke (proche de 0 pour un simple répartiteur)
-        per_resource.append({"resource": res, "unit": unit, "in": i, "out_useful": o, "loss": l,
-                             "absorbed": (i - o - l) if i > 0 else None})
-    efficiency = []
-    for c in conn.execute("SELECT input_resource, output_resource, nominal_ratio FROM conversion WHERE entity_code = %s", (code,)).fetchall():
-        i, o = tot(inputs, c["input_resource"]), tot(outputs, c["output_resource"])
-        actual = o / i if i else None
-        efficiency.append({"input_resource": c["input_resource"], "output_resource": c["output_resource"], "nominal_ratio": c["nominal_ratio"],
-                           "input": i, "useful_output": o, "actual_ratio": actual,
-                           "ratio_vs_nominal": actual / c["nominal_ratio"] if actual is not None else None})
-    costs = conn.execute(
-        """SELECT resource_code AS resource, sum(quantity) AS quantity, sum(cost) AS cost, count(*) FILTER (WHERE cost IS NULL) AS uncosted
-           FROM v_flow_cost WHERE to_entity = %(c)s AND ts >= %(s)s AND ts < %(e)s
-           GROUP BY 1 ORDER BY 1""", {"c": code, "s": period.start, "e": period.end}).fetchall()
-    strip = lambda lst: [{k: v for k, v in r.items() if k not in ("is_input", "is_loss")} for r in lst]
-    return hide_costs(show_costs, {"entity": e, "period": period.meta(), "hours": period.hours,
-            "inputs": strip(inputs), "outputs": strip(outputs), "losses": strip(losses),
-            "by_resource": per_resource, "efficiency": efficiency,
-            "input_costs": costs, "input_cost_total": sum(c["cost"] for c in costs if c["cost"] is not None) if costs else None})
 
 
 @router.get("/entities/{code}/flows", summary="Flux entrants et sortants d'un équipement sur la période, avec valeur en euros (vue Sankey)")

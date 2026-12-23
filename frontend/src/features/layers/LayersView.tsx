@@ -2,7 +2,7 @@
  * Écran Consommations (le dossier garde son nom d'origine, `layers`) : les réglages (ressource, période, unité), puis la vue d'ensemble d'une ressource (`Overview`), ou, pour un
  * équipement ouvert depuis une ligne ou un lien `#/consommations?entity=`, sa fiche (`EquipmentSheet`).
  */
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo } from 'react'
 import { apiUrl } from '../../api/client'
 import { useResources } from '../../api/queries'
 import type { Resource, SiteInfo, TreeNodeDto } from '../../api/types'
@@ -11,7 +11,8 @@ import { canSeeCosts } from '../../auth/model'
 import { useT } from '../../i18n'
 import { currencySymbol, prettyUnit } from '../../lib/format'
 import { HOUR, addDays, daysBetween, localDate, toApiTime } from '../../lib/time'
-import { routeHref } from '../../state/route'
+import { useRemembered } from '../../state/remember'
+import { replaceHash, routeHref } from '../../state/route'
 import { MAX_PERIOD_DAYS, isDrawableRange } from './buckets'
 import type { EntityInfo } from './buildLayers'
 import { selectableGroups } from './entityOptions'
@@ -46,18 +47,19 @@ export function LayersView({ site, tree, initialResource, initialEntity }: Props
   const tz = site.timezone
   const resources: Resource[] = resourcesQ.data ?? []
 
-  const [picked, setPicked] = useState(initialResource ?? 'elec')
-  useEffect(() => { if (initialResource) setPicked(initialResource) }, [initialResource])
+  const [picked, setPicked] = useRemembered('conso.resource', 'elec', initialResource)
+  useEffect(() => { if (initialResource) setPicked(initialResource) }, [initialResource, setPicked])
+  const pick = (code: string) => { setPicked(code); replaceHash('consommations', { resource: code }) }
   const current = resources.find((r) => r.code === picked) ?? resources[0]
   // Quantités (kWh, kg…) ou prix (euros) : le prix demande le droit de voir les montants, et une ressource valorisée par un tarif.
   const costsAllowed = canSeeCosts(useAuth().state)
-  const [value, setValue] = useState<'quantity' | 'cost'>('quantity')
-  const [preset, setPreset] = useState<Preset>('7d')
-  const [detail, setDetail] = useState<'day' | 'hour' | null>(null)
+  const [value, setValue] = useRemembered<'quantity' | 'cost'>('conso.value', 'quantity')
+  const [preset, setPreset] = useRemembered<Preset>('conso.preset', '7d')
+  const [detail, setDetail] = useRemembered<'day' | 'hour' | null>('conso.detail', null)
 
   const endExclusive = site.measurements?.end_exclusive ? Date.parse(site.measurements.end_exclusive) : null
   const lastDate = endExclusive === null ? null : localDate(endExclusive - HOUR, tz)
-  const [custom, setCustom] = useState<{ from: string; to: string } | null>(null)
+  const [custom, setCustom] = useRemembered<{ from: string; to: string } | null>('conso.custom', null)
 
   const period = useMemo(() => {
     if (endExclusive === null || lastDate === null) return null
@@ -106,13 +108,13 @@ export function LayersView({ site, tree, initialResource, initialEntity }: Props
         ) : (
           <div className="pills" role="group" aria-label={t('layers.resource')}>
             {resources.slice(0, PILLS).map((r) => (
-              <button key={r.code} type="button" className={current?.code === r.code ? 'is-on' : ''} aria-pressed={current?.code === r.code} onClick={() => setPicked(r.code)}>{r.name}</button>
+              <button key={r.code} type="button" className={current?.code === r.code ? 'is-on' : ''} aria-pressed={current?.code === r.code} onClick={() => pick(r.code)}>{r.name}</button>
             ))}
             {resources.length > PILLS && (
               <select aria-label={t('cons.allResources', { n: resources.length })}
                 className={resources.slice(PILLS).some((r) => r.code === current?.code) ? 'is-on' : ''}
                 value={resources.slice(PILLS).some((r) => r.code === current?.code) ? current!.code : ''}
-                onChange={(e) => e.target.value && setPicked(e.target.value)}>
+                onChange={(e) => e.target.value && pick(e.target.value)}>
                 <option value="">{t('cons.allResources', { n: resources.length })}</option>
                 {resources.slice(PILLS).map((r) => <option key={r.code} value={r.code}>{r.name}</option>)}
               </select>

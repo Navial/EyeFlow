@@ -54,6 +54,11 @@ const parse = (): Route => {
   return parseRoute(window.location.hash)
 }
 
+/** Aligne l'adresse sur un réglage qu'on vient de changer à la main (sinon un rechargement reviendrait à celui du lien d'origine), sans changer d'écran. */
+export function replaceHash(name: RouteName, params?: Record<string, string>): void {
+  window.history.replaceState(window.history.state, '', routeHref(name, params))
+}
+
 export function useRoute(): [Route, (name: RouteName, params?: Record<string, string>) => void] {
   const [route, setRoute] = useState<Route>(parse)
   useEffect(() => {

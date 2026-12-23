@@ -1,12 +1,9 @@
-"""Écran 4 : coûts, tarifs et prix du marché. Les coûts ne sont jamais stockés : calculés à la lecture."""
+"""Facture. Les coûts ne sont jamais stockés : calculés à la lecture."""
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from .i18n import Names, get_names
-from .routes_core import latest_complete_hour
-from .util import (GRANULARITIES, Period, bucket_label, bucket_sql, floor_hour, format_param, get_conn, get_site, local_iso,
-                   parse_time, period_params, table_response)
+from .util import (GRANULARITIES, Period, bucket_label, bucket_sql, format_param, get_conn, get_site, period_params, table_response)
 
 router = APIRouter(tags=["Coûts et tarifs"])
 
@@ -52,85 +49,3 @@ def bill(group_by: str = Query("resource", description="resource | flow"), granu
     return table_response(out, cols, fmt, {**period.meta(), "currency": site["currency"], "net_total": total,
                                            "estimated_share": _amount_share(sum(r["abs_estimated"] or 0 for r in rows), sum(r["abs_cost"] or 0 for r in rows)),
                                            "note": "injection du surplus = revenu (coût négatif) ; coût vide = pas de tarif sur ces heures"}, "facture")
-
-
-@router.get("/costs/by-entity", summary="Coût de ce que consomme chaque équipement (vue consommation, ne s'additionne pas à la facture)")
-def by_entity(period: Period = Depends(period_params), fmt: str = Depends(format_param),
-              conn=Depends(get_conn), site=Depends(get_site), names: Names = Depends(get_names)):
-    rows = conn.execute(
-        """SELECT c.to_entity AS entity, e.name AS entity_name, c.resource_code AS resource, sum(c.quantity) AS quantity, sum(c.cost) AS cost,
-                  sum(abs(c.cost)) AS abs_cost, sum(abs(c.cost)) FILTER (WHERE m.quality = 1) AS abs_estimated
-           FROM v_flow_cost c
-           JOIN flow f ON f.flow_id = c.flow_id AND f.usage = 'consumption' AND NOT f.is_loss
-           JOIN measurement m ON m.flow_id = c.flow_id AND m.ts = c.ts
-           JOIN entity e ON e.code = c.to_entity LEFT JOIN zone z ON z.code = e.zone_code
-           WHERE z.boundary IS NULL AND c.ts >= %s AND c.ts < %s GROUP BY 1, 2, 3 ORDER BY 1, 3""", (period.start, period.end)).fetchall()
-    for r in rows:                                                       # part du montant calculée sur des quantités estimées (qualité 1)
-        r["estimated_share"] = _amount_share(r.pop("abs_estimated"), r.pop("abs_cost"))
-    names.add(rows, "entity", "entity", "entity_names")
-    return table_response(rows, ["entity", "entity_name", "resource", "quantity", "cost"], fmt,
-                          {**period.meta(), "currency": site["currency"],
-                           "note": "valorise la consommation : à ne pas additionner à la facture (même énergie, vue « achat »)"}, "cout_par_equipement")
-
-
-@router.get("/tariffs", summary="Tarifs (versions de prix) : plages horaires, validité, indexation, origine")
-def tariffs(conn=Depends(get_conn), site=Depends(get_site)):
-    tz = site["tz"]
-    rows = conn.execute(
-        """SELECT t.tariff_id, t.code, t.rhythm, t.origin, t.status, t.label, t.resource_code AS resource, r.unit, t.entity_code AS entity, f.code AS flow_code, t.is_revenue,
-                  t.series_code, t.series_multiplier, t.series_adder, t.valid_from, t.valid_to, t.description
-           FROM tariff t JOIN resource r ON r.code = t.resource_code LEFT JOIN flow f ON f.flow_id = t.flow_id
-           ORDER BY t.resource_code, t.valid_from, t.code""").fetchall()
-    periods = conn.execute("SELECT tariff_id, period_name AS name, days_of_week AS days, start_hour, end_hour, unit_price FROM tariff_period ORDER BY tariff_id, start_hour").fetchall()
-    for t in rows:
-        t["periods"] = [{k: v for k, v in p.items() if k != "tariff_id"} for p in periods if p["tariff_id"] == t["tariff_id"]]
-        t["valid_from"], t["valid_to"] = local_iso(t["valid_from"], tz), local_iso(t["valid_to"], tz)
-        del t["tariff_id"]
-    return {"currency": site["currency"], "tariffs": rows}
-
-
-@router.get("/tariffs/effective", summary="Prix en vigueur pour un flux à une heure donnée")
-def tariff_effective(flow: str, at: str | None = None, conn=Depends(get_conn), site=Depends(get_site)):
-    ts = floor_hour(parse_time(at, site["tz"], "at")) if at else latest_complete_hour(conn)
-    if ts is None:
-        raise HTTPException(404, "aucune donnée")
-    if conn.execute("SELECT 1 FROM flow WHERE code = %s", (flow,)).fetchone() is None:
-        raise HTTPException(404, f"flux inconnu : '{flow}'")
-    row = conn.execute(
-        """SELECT t.code AS tariff_code, t.is_revenue, COALESCE(tp.period_name, 'spot') AS period_name,
-                  CASE WHEN t.series_code IS NOT NULL THEN ph.price * t.series_multiplier + t.series_adder ELSE tp.unit_price END AS unit_price
-           FROM flow f CROSS JOIN LATERAL (SELECT %(ts)s::timestamptz AT TIME ZONE %(tz)s AS local_ts) lt
-           JOIN tariff t ON t.resource_code = f.resource_code
-           LEFT JOIN tariff_period tp ON tp.tariff_id = t.tariff_id AND EXTRACT(ISODOW FROM lt.local_ts)::smallint = ANY (tp.days_of_week)
-                AND EXTRACT(HOUR FROM lt.local_ts) >= tp.start_hour AND EXTRACT(HOUR FROM lt.local_ts) < tp.end_hour
-           LEFT JOIN price_hourly ph ON ph.series_code = t.series_code AND ph.ts = date_trunc('hour', %(ts)s::timestamptz AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'
-           WHERE f.code = %(flow)s
-             AND (t.flow_id = f.flow_id OR (t.flow_id IS NULL AND t.entity_code = f.from_entity) OR (t.flow_id IS NULL AND t.entity_code IS NULL))
-             AND %(ts)s >= t.valid_from AND (t.valid_to IS NULL OR %(ts)s < t.valid_to) AND (t.series_code IS NOT NULL OR tp.period_id IS NOT NULL)
-           ORDER BY CASE WHEN t.flow_id IS NOT NULL THEN 3 WHEN t.entity_code IS NOT NULL THEN 2 ELSE 1 END DESC, t.valid_from DESC
-           LIMIT 1""", {"ts": ts, "tz": site["timezone"], "flow": flow}).fetchone()
-    return {"flow": flow, "at": local_iso(ts, site["tz"]), "currency": site["currency"], "tariff": row}
-
-
-@router.get("/prices", summary="Prix horaires du marché (séries de prix)")
-def prices(series: str | None = None, granularity: str = Query("hour", description="hour | day | week | month"),
-           period: Period = Depends(period_params), fmt: str = Depends(format_param), conn=Depends(get_conn), site=Depends(get_site)):
-    all_series = conn.execute("SELECT s.series_code, s.name, s.resource_code AS resource, r.unit FROM price_series s JOIN resource r ON r.code = s.resource_code ORDER BY 1").fetchall()
-    if series is None:
-        if len(all_series) != 1:
-            raise HTTPException(422, "`series` obligatoire : " + ", ".join(s["series_code"] for s in all_series) if all_series else "aucune série de prix")
-        series = all_series[0]["series_code"]
-    meta_s = next((s for s in all_series if s["series_code"] == series), None)
-    if meta_s is None:
-        raise HTTPException(404, f"série inconnue : '{series}'")
-    if granularity not in ("hour", "day", "week", "month"):
-        raise HTTPException(422, "`granularity` doit être hour, day, week ou month")
-    bucket = bucket_sql(granularity, "ts")
-    rows = conn.execute(
-        f"""SELECT {bucket} AS b, avg(price) AS price, min(price) AS price_min, max(price) AS price_max, count(*) AS hours
-            FROM price_hourly WHERE series_code = %(sc)s AND ts >= %(s)s AND ts < %(e)s GROUP BY 1 ORDER BY 1""",
-        {"sc": series, "s": period.start, "e": period.end, "tz": period.tz.key}).fetchall()
-    out = [{"t": bucket_label(r["b"], granularity, period.tz), "price": r["price"], "price_min": r["price_min"], "price_max": r["price_max"], "hours": r["hours"]} for r in rows]
-    return table_response(out, ["t", "price", "price_min", "price_max", "hours"], fmt,
-                          {**period.meta(), "series": meta_s, "granularity": granularity, "currency": site["currency"],
-                           "note": "prix du marché hors marge, réseau et taxes ; le tarif indexé y ajoute multiplier et adder"}, f"prix_{series}")

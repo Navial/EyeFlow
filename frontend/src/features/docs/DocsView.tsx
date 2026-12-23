@@ -4,6 +4,7 @@ import { useAuth } from '../../auth/AuthContext'
 import { canWriteDocs } from '../../auth/model'
 import { Icon } from '../../components/Icon'
 import { useLang, useT } from '../../i18n'
+import { useRemembered } from '../../state/remember'
 import { useRoute } from '../../state/route'
 import { DocTree } from './DocTree'
 import { useDocPages, useDocsConfig, useMoveDoc } from './hooks'
@@ -27,7 +28,7 @@ export function DocsView({ timezone }: { timezone: string }) {
   const canWrite = canWriteDocs(useAuth().state)
   const config = useDocsConfig()
   const move = useMoveDoc()
-  const [search, setSearch] = useState('')
+  const [search, setSearch] = useRemembered('docs.search', '')
   const [creating, setCreating] = useState<{ parent: number | null } | null>(null)
   const q = useDebounced(search, 250)
   const all = useDocPages(ui, '')

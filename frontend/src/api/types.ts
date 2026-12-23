@@ -25,6 +25,8 @@ export interface Resource {
   icon?: string | null
   /** 'tariff' = valeur en euros affichée au tarif en vigueur ; absent = pas d'euros. */
   valuation?: string | null
+  /** `false` : supprimée du projet, son historique reste. */
+  active?: boolean
   /** Rang du groupe (catégorie) dans l'ordre d'affichage choisi (voir PUT /order). */
   group_position?: number
 }

@@ -10,6 +10,8 @@ import { ErrorText } from '../../components/ErrorText'
 import { Icon } from '../../components/Icon'
 import { fmtNumber } from '../../lib/format'
 import { translate, useLang, useT } from '../../i18n'
+import { readView, useRemembered } from '../../state/remember'
+import { replaceHash, routeHref } from '../../state/route'
 import { fmtInstant } from '../admin/model'
 import { pathLabel } from '../flows/model'
 import { ServerError } from '../sources/ConfirmDialog'
@@ -43,8 +45,8 @@ export function AlertsTab({ initialStatuses, timezone }: { initialStatuses?: Ale
   const t = useT()
   const { lang } = useLang()
   const canAck = canAckAlerts(useAuth().state)
-  const [filters, setFilters] = useState<AlertFilters>({ ...DEFAULT_FILTERS, statuses: initialStatuses ?? DEFAULT_FILTERS.statuses })
-  const [limit, setLimit] = useState(PAGE_SIZE)
+  const [filters, setFilters] = useRemembered<AlertFilters>('alertes.filters', DEFAULT_FILTERS, initialStatuses ? { ...readView('alertes.filters', DEFAULT_FILTERS), statuses: initialStatuses } : null)
+  const [limit, setLimit] = useRemembered('alertes.limit', PAGE_SIZE)
   const now = useMinute()
   const q = useAlerts(toQuery(filters, limit))
   const treeQ = useTree()
@@ -82,7 +84,7 @@ export function AlertsTab({ initialStatuses, timezone }: { initialStatuses?: Ale
             <legend>{t('alerts.filter.status')}</legend>
             {STATUSES.map((s) => (
               <label key={s} className="check">
-                <input type="checkbox" checked={filters.statuses.includes(s)} onChange={() => set({ statuses: toggleStatus(filters.statuses, s) })} />
+                <input type="checkbox" checked={filters.statuses.includes(s)} onChange={() => { set({ statuses: toggleStatus(filters.statuses, s) }); replaceHash('alerts') }} />
                 {t(STATUS_KEY[s])}
               </label>
             ))}
@@ -172,7 +174,7 @@ export function AlertItem({ alert, names, timezone, now, canAck, initiallyOpen =
             </p>
           )}
           <p className="al-meta">
-            {alert.entity && <span className="al-where">{names.entity(alert.entity)}</span>}
+            {alert.entity && <a className="al-where" href={routeHref('consommations', { entity: alert.entity })}>{names.entity(alert.entity)}</a>}
             {alert.flow && href && <a className="al-flow" href={href}>{names.flow(alert.flow)}</a>}
             {!alert.flow && alert.resource && <span>{names.resource(alert.resource)}</span>}
             <span>{t('alerts.item.since', { when: fmtInstant(alert.started_at, timezone) })}</span>

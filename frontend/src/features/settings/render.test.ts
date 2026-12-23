@@ -57,11 +57,11 @@ const view = (params = '', seed: Seed = {}) => html(createElement(SettingsView, 
 beforeEach(() => { authState = { kind: 'off' }; setCurrentLang('fr') })
 afterEach(() => setCurrentLang('en'))
 
-describe('Paramètres de l’usine : page', () => {
+describe('Paramètres du projet : page', () => {
   it('titre, sous-titre avec le nom, et les cinq rubriques dans l’ordre', () => {
     authState = admin
     const out = view()
-    expect(out).toContain('Paramètres de l&#x27;usine')
+    expect(out).toContain('Paramètres du projet')
     expect(out).toContain('Réglages de « Usine Nord »')
     const ids = [...out.matchAll(/<section id="(st-[a-z]+)"/g)].map((m) => m[1])
     expect(ids).toEqual(['st-identity', 'st-region', 'st-hours', 'st-measures', 'st-danger'])
@@ -72,7 +72,7 @@ describe('Paramètres de l’usine : page', () => {
     expect(out.match(/class="st-more" href="#\/docs\?page=7&amp;lang=fr">En savoir plus</g)).toHaveLength(5)
     expect(out.match(/class="muted st-desc"/g)).toHaveLength(5)
     expect(out).not.toContain('title="Le nom et la description')
-    expect(out).toContain('Le nom et la description de cette usine')
+    expect(out).toContain('Le nom et la description de ce projet')
     expect(out).toContain('Le fuseau horaire et la devise')
     expect(out).toContain('Quand l&#x27;usine est censée tourner')
     expect(out).toContain('À quelle fréquence une valeur est enregistrée')
@@ -97,13 +97,13 @@ describe('Paramètres de l’usine : page', () => {
   })
 })
 
-describe('Paramètres de l’usine : identité', () => {
+describe('Paramètres du projet : identité', () => {
   it('modifiable : UN seul champ de nom (avec son aide « unique »), code en lecture seule, compteur, Enregistrer désactivé tant que rien n’a changé', () => {
     authState = manager
     const out = view()
     const identity = out.slice(out.indexOf('id="st-identity"'), out.indexOf('id="st-region"'))
     expect(identity.match(/<input[^>]*type="text"/g)).toHaveLength(1)                        // pas de champ par langue
-    expect(identity).toContain('Nom de l&#x27;usine')
+    expect(identity).toContain('Nom du projet')
     expect(identity).not.toMatch(/Français|English|Italiano/)
     expect(identity).toContain('value="Usine Nord"')
     expect(identity).toContain('Unique, identique dans toutes les langues. 80 caractères au plus.')
@@ -113,11 +113,11 @@ describe('Paramètres de l’usine : identité', () => {
     expect(out).toContain('21 / 5000 caractères')
     expect(out).toMatch(/<button type="submit" class="btn btn-solid" disabled="">Enregistrer</)
     expect(out).toMatch(/<button type="button" class="btn btn-quiet" disabled="">Annuler</)
-    expect(out).not.toContain('Usine par défaut')
+    expect(out).not.toContain('Projet par défaut')
   })
   it('le champ du nom est le même dans les trois langues (l’étiquette est traduite, pas le nom)', () => {
     authState = manager
-    for (const [lang, label] of [['fr', 'Nom de l&#x27;usine'], ['en', 'Factory name'], ['it', 'Nome dello stabilimento']] as const) {
+    for (const [lang, label] of [['fr', 'Nom du projet'], ['en', 'Project name'], ['it', 'Nome del progetto']] as const) {
       setCurrentLang(lang)
       const out = view()
       expect(out, lang).toContain(label)
@@ -151,13 +151,13 @@ describe('Paramètres de l’usine : identité', () => {
     expect(identity).not.toContain('btn-solid')
     expect(identity).not.toContain('Enregistrer')
   })
-  it('projet par défaut : pastille « Usine par défaut »', () => {
+  it('projet par défaut : pastille « Projet par défaut »', () => {
     authState = manager
-    expect(view('', { settings: { ...SETTINGS, is_default: true, can_delete: false } })).toContain('Usine par défaut')
+    expect(view('', { settings: { ...SETTINGS, is_default: true, can_delete: false } })).toContain('Projet par défaut')
   })
 })
 
-describe('Paramètres de l’usine : région, horaires, mesures', () => {
+describe('Paramètres du projet : région, horaires, mesures', () => {
   it('région et unités avec config.edit : le fuseau est un champ avec liste et un bouton « Changer », la devise reste en lecture seule', () => {
     authState = admin
     const out = view()
@@ -217,19 +217,19 @@ describe('Paramètres de l’usine : région, horaires, mesures', () => {
   })
 })
 
-describe('Paramètres de l’usine : zone sensible', () => {
-  it('visible pour users.manage sur un projet supprimable : bouton rouge « Supprimer cette usine »', () => {
+describe('Paramètres du projet : zone sensible', () => {
+  it('visible pour users.manage sur un projet supprimable : bouton rouge « Supprimer ce projet »', () => {
     authState = admin
     const out = view()
     expect(out).toContain('id="st-danger"')
     expect(out).toContain('btn btn-danger')
-    expect(out).toContain('Supprimer cette usine')
+    expect(out).toContain('Supprimer ce projet')
     expect(out).toContain('Cette action est irréversible')
   })
   it('masquée sans users.manage (même avec config.edit), et pour le projet par défaut (can_delete faux)', () => {
     authState = manager
     expect(view()).not.toContain('st-danger')
-    expect(view()).not.toContain('Supprimer cette usine')
+    expect(view()).not.toContain('Supprimer ce projet')
     authState = admin
     const out = view('', { settings: { ...SETTINGS, is_default: true, can_delete: false } })
     expect(out).not.toContain('st-danger')

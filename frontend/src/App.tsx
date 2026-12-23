@@ -1,5 +1,5 @@
 import { Menu, Settings, X } from 'lucide-react'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useGraph, useResources, useSite, useTree } from './api/queries'
 import { AuthGate } from './auth/AuthGate'
 import { useAuth } from './auth/AuthContext'
@@ -35,7 +35,8 @@ import { fmtHourStart } from './lib/time'
 import { useFilters } from './state/filters'
 import { ProjectScope, useProject } from './state/project'
 import { ProjectSelect } from './features/projects/ProjectSelect'
-import { useRoute } from './state/route'
+import { useRoute, type RouteName } from './state/route'
+import { tabHref, useScreenMemory } from './state/screenMemory'
 
 function Message({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -94,6 +95,8 @@ function PricesBadge() {
 function Workspace() {
   const t = useT()
   const [route, navigate] = useRoute()
+  const mainRef = useRef<HTMLElement>(null)
+  const tab = (name: RouteName) => ({ href: tabHref(name, route.name), 'aria-current': route.name === name ? 'page' as const : undefined })
   const { project } = useProject()
   const siteQ = useSite()
   const treeQ = useTree()
@@ -125,6 +128,7 @@ function Workspace() {
   const adminRoute = route.name === 'admin'
   // Les paramètres de l'usine non plus : un projet vide (ou sans mesure) doit pouvoir être renommé, réglé et supprimé ; l'écran gère lui-même ses erreurs.
   const selfContained = adminRoute || route.name === 'settings'
+  useScreenMemory(route, mainRef, selfContained || (!!site && !!tree))
 
   if (!selfContained && (siteQ.isError || treeQ.isError)) {
     const err = (siteQ.error ?? treeQ.error) as Error
@@ -174,15 +178,15 @@ function Workspace() {
         <header className="topbar">
           <Brand name={site?.name ?? t('app.title')} />
           <nav className="tabs" aria-label={t('nav.screens')}>
-            <a href="#/usine" aria-current={route.name === 'usine' ? 'page' : undefined}>{t('nav.factory')}</a>
-            <a href="#/consommations" aria-current={route.name === 'consommations' ? 'page' : undefined}>{t('nav.layers')}</a>
-            <a href="#/flux" aria-current={route.name === 'flux' ? 'page' : undefined}>{t('nav.flows')}</a>
-            <a href="#/alerts" aria-current={route.name === 'alerts' ? 'page' : undefined}>{t('nav.alerts')}<AlertsBadge /></a>
-            {costsAllowed && <a href="#/facture" aria-current={route.name === 'facture' ? 'page' : undefined}>{t('nav.costs')}</a>}
-            {costsAllowed && <a href="#/prix" aria-current={route.name === 'prix' ? 'page' : undefined}>{t('nav.prices')}<PricesBadge /></a>}
-            <a href="#/docs" aria-current={route.name === 'docs' ? 'page' : undefined}>{t('nav.docs')}</a>
+            <a {...tab('usine')}>{t('nav.factory')}</a>
+            <a {...tab('consommations')}>{t('nav.layers')}</a>
+            <a {...tab('flux')}>{t('nav.flows')}</a>
+            <a {...tab('alerts')}>{t('nav.alerts')}<AlertsBadge /></a>
+            {costsAllowed && <a {...tab('facture')}>{t('nav.costs')}</a>}
+            {costsAllowed && <a {...tab('prix')}>{t('nav.prices')}<PricesBadge /></a>}
+            <a {...tab('docs')}>{t('nav.docs')}</a>
             {canAdmin && (
-              <a href="#/admin" aria-current={adminRoute ? 'page' : undefined}>{t('nav.admin')}<PendingBadge n={pending} /></a>
+              <a {...tab('admin')}>{t('nav.admin')}<PendingBadge n={pending} /></a>
             )}
           </nav>
           <AccountTools settings={{ current: route.name === 'settings' }} lead={<>
@@ -208,7 +212,7 @@ function Workspace() {
       </div>
       {menuOpen && <div className="chrome-backdrop" onClick={() => setMenuOpen(false)} aria-hidden="true" />}
 
-      <main className="main">
+      <main className="main" ref={mainRef}>
         {showNoDataBanner(site, route.name) && !(site && site.counts.entities === 0 && project !== null) && <NoDataBanner />}
         {adminRoute ? (
           <AdminShell params={route.params} timezone={timezone} />
@@ -218,7 +222,7 @@ function Workspace() {
           <Message title={t('project.empty.title')}>{t('project.empty.text')}</Message>
         ) : site && tree ? (
           route.name === 'usine'
-            ? <FactoryView site={site} onOpenLayers={(target) => navigate('consommations', target)} />
+            ? <FactoryView site={site} />
             : route.name === 'docs'
             ? <DocsView timezone={timezone} />
             : route.name === 'flux'

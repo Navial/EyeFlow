@@ -3,7 +3,7 @@ title: Données simulées
 parent: technique
 order: 60
 ---
-flowmon peut fabriquer des mesures fictives pour une démonstration ou une formation. La simulation est **éteinte par défaut** et ne concerne que l'usine par défaut.
+flowmon peut fabriquer des mesures fictives pour une démonstration ou une formation. La simulation est **éteinte par défaut** et ne concerne que le projet par défaut.
 
 > **Jamais sur une vraie usine** : on ne distinguerait plus un exemple d'une mesure.
 

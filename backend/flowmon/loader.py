@@ -234,7 +234,7 @@ def apply_config(conn, cfg: dict, *, allow_site_change: bool = False, now: dt.da
                 ON CONFLICT (code) DO UPDATE SET name = EXCLUDED.name, name_i18n = EXCLUDED.name_i18n,
                     unit = EXCLUDED.unit, category = EXCLUDED.category, color = EXCLUDED.color,
                     description = EXCLUDED.description, icon = EXCLUDED.icon, valuation = EXCLUDED.valuation,
-                    position = EXCLUDED.position
+                    position = EXCLUDED.position, active = TRUE
                 RETURNING (xmax = 0)""",
                 (r["code"], name, _jsonb(names), r["unit"], r.get("category", "utility"), r["color"],
                  r.get("description"), r.get("icon"), r.get("valuation"), position))
@@ -242,12 +242,7 @@ def apply_config(conn, cfg: dict, *, allow_site_change: bool = False, now: dt.da
         for position, group in enumerate(group_order(cfg)):
             cur.execute("""INSERT INTO resource_group (code, position) VALUES (%s, %s)
                            ON CONFLICT (code) DO UPDATE SET position = EXCLUDED.position""", (group, position))
-        cur.execute("SELECT code FROM resource WHERE code <> ALL(%s::text[])",
-                    ([r["code"] for r in cfg["resources"]],))
-        stale = [c for (c,) in cur.fetchall()]
-        if stale:
-            summary["warnings"].append(
-                f"ressources en base mais absentes du fichier (conservées) : {', '.join(stale)}")
+        cur.execute("UPDATE resource SET active = FALSE WHERE active AND code <> ALL(%s::text[])", ([r["code"] for r in cfg["resources"]],))
 
         # ---------------------------------------------------------------- zones (parents d'abord)
         zones = {z["code"]: z for z in cfg["zones"]}
@@ -267,7 +262,7 @@ def apply_config(conn, cfg: dict, *, allow_site_change: bool = False, now: dt.da
                 VALUES (%s, %s, %s, %s, %s, %s, %s)
                 ON CONFLICT (code) DO UPDATE SET name = EXCLUDED.name, name_i18n = EXCLUDED.name_i18n,
                     parent_code = EXCLUDED.parent_code, description = EXCLUDED.description, boundary = EXCLUDED.boundary,
-                    position = EXCLUDED.position
+                    position = EXCLUDED.position, active = TRUE
                 RETURNING (xmax = 0)""",
                 (z["code"], name, _jsonb(names), z.get("parent"), z.get("description"), z.get("boundary"), rank[z["code"]]))
             _count(stats, inserted)
@@ -292,7 +287,8 @@ def apply_config(conn, cfg: dict, *, allow_site_change: bool = False, now: dt.da
                        WHERE active AND code <> ALL(%s::text[]) RETURNING code""",
                     ([e["code"] for e in cfg["entities"]],))
         stats["deactivated"] = sorted(c for (c,) in cur.fetchall())
-        # Une zone qui n'est plus dans le fichier (ex. l'ancienne « Extérieur » scindée en entrée / sortie) disparaît si plus rien ne s'y rattache.
+        # Une zone qui n'est plus dans le fichier est masquée ; elle disparaît si plus rien ne s'y rattache (un équipement retiré garde la sienne).
+        cur.execute("UPDATE zone SET active = FALSE WHERE active AND code <> ALL(%s::text[])", ([z["code"] for z in cfg["zones"]],))
         cur.execute("""DELETE FROM zone WHERE code <> ALL(%s::text[])
                        AND NOT EXISTS (SELECT 1 FROM entity e WHERE e.zone_code = zone.code)
                        AND NOT EXISTS (SELECT 1 FROM zone c WHERE c.parent_code = zone.code)""", ([z["code"] for z in cfg["zones"]],))
@@ -324,6 +320,10 @@ def apply_config(conn, cfg: dict, *, allow_site_change: bool = False, now: dt.da
         cur.execute("""UPDATE flow SET active = FALSE, retired_at = now()
                        WHERE active AND code <> ALL(%s::text[]) RETURNING code""", (list(flow_ids),))
         stats["deactivated"] = sorted(c for (c,) in cur.fetchall())
+        # Une alerte en cours sur un flux ou un équipement retiré n'a plus d'objet (sans attendre l'évaluation de l'heure suivante).
+        cur.execute("""UPDATE alert SET status = 'resolved', ended_at = GREATEST(COALESCE(%s, now()), started_at), detail = detail || '{"resolved_by": "subject_gone"}'
+                       WHERE status <> 'resolved' AND (flow_id IN (SELECT flow_id FROM flow WHERE NOT active)
+                                                       OR entity_code IN (SELECT code FROM entity WHERE NOT active))""", (now,))
 
         # ---------------------------------------------------------------- capteurs
         sources_changed: set[str] = set()                 # flux dont les sources changent : leur historique est recalculé plus bas
@@ -458,7 +458,9 @@ def apply_config(conn, cfg: dict, *, allow_site_change: bool = False, now: dt.da
                 + ", ".join(stats["modified_periods"])
                 + " -> pour un changement de prix, ajoute plutôt un nouveau tarif avec une nouvelle `valid_from`")
         # origin 'delivery' (plein_* / achat_*, dérivés des prix de remplissage, flowmon/storage.py) et 'app' (prix saisis dans l'application) : jamais dans le fichier
-        cur.execute("""SELECT code FROM tariff WHERE code <> ALL(%s::text[]) AND origin = 'file'""", ([t["code"] for t in cfg["tariffs"]],))
+        # ni celui d'un élément supprimé : il ne sert plus qu'aux coûts passés
+        cur.execute("""SELECT t.code FROM tariff t JOIN resource r ON r.code = t.resource_code LEFT JOIN flow f ON f.flow_id = t.flow_id LEFT JOIN entity e ON e.code = t.entity_code
+                       WHERE t.code <> ALL(%s::text[]) AND t.origin = 'file' AND r.active AND COALESCE(f.active, TRUE) AND COALESCE(e.active, TRUE)""", ([t["code"] for t in cfg["tariffs"]],))
         stale = [c for (c,) in cur.fetchall()]
         if stale:
             summary["warnings"].append(f"tarifs en base mais absents du fichier (conservés) : {', '.join(stale)}")

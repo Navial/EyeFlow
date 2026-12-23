@@ -3,7 +3,7 @@ title: Notifications par e-mail
 parent: administration
 order: 40
 ---
-Qui reçoit les nouvelles [alertes](wiki:alertes) de l'usine affichée. Chaque usine a sa liste.
+Qui reçoit les nouvelles [alertes](wiki:alertes) du projet affiché. Chaque projet a sa liste.
 
 ![La section Notifications](img:admin-notifications.png)
 

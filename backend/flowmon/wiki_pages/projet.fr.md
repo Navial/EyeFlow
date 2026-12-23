@@ -1,5 +1,5 @@
 ---
-title: Paramètres de l'usine
+title: Paramètres du projet
 parent: configurer
 order: 30
 ---
@@ -9,7 +9,7 @@ L'icône d'engrenage, en haut à droite. Tout le monde peut lire ces réglages ;
 
 ## Identité
 
-- **Nom** : unique parmi vos usines, le même dans toutes les langues.
+- **Nom** : unique parmi vos projets, le même dans toutes les langues.
 - **Description** : ce qu'on y fabrique, qui contacter.
 - **Code** : l'identifiant technique, fixé à la création.
 
@@ -33,4 +33,4 @@ En lecture seule : l'intervalle (une heure) et la période couverte par les donn
 
 ## Zone sensible
 
-La suppression de l'usine. Voir [Plusieurs usines](wiki:usines).
+La suppression du projet. Voir [Plusieurs projets](wiki:usines).

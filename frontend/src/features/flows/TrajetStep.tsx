@@ -4,11 +4,12 @@ import type { FlowOverview, Resource } from '../../api/types'
 import { useT } from '../../i18n'
 import { fmtPercent } from '../../lib/format'
 import { routeHref } from '../../state/route'
+import { DeleteItem } from '../edit/DeleteItem'
 import { useEditor } from '../edit/EditContext'
 import { Field, LossCheck, UsageControls } from '../edit/EditDialog'
 import { useCanEdit } from '../edit/useCanEdit'
 import { ServerError } from '../sources/ConfirmDialog'
-import { buildPatch, draftFrom, fromName, hasLowPct, isLowPct, lowPctProblems, toName, trajetProblems, usageSummary, type TrajetDraft } from './model'
+import { buildPatch, draftFrom, fromName, hasLowPct, isLowPct, lowPctProblems, pathLabel, toName, trajetProblems, usageSummary, type TrajetDraft } from './model'
 import { ResourceLabel } from './parts'
 
 /**
@@ -18,6 +19,7 @@ import { ResourceLabel } from './parts'
 export function TrajetStep({ flow, resource }: { flow: FlowOverview; resource: Resource | undefined }) {
   const t = useT()
   const canEdit = useCanEdit()
+  const { notify } = useEditor()
   // Le brouillon est repris à zéro quand les valeurs du serveur changent (après un enregistrement, ou si quelqu'un d'autre a modifié le flux).
   const signature = JSON.stringify([flow.loss, flow.usage, flow.max, flow.low_pct ?? null, flow.description, flow.descriptions ?? null])
   return (
@@ -30,6 +32,11 @@ export function TrajetStep({ flow, resource }: { flow: FlowOverview; resource: R
       </dl>
       <p className="muted fx-note">{t('flows.trajet.fixed')}</p>
       {canEdit ? <TrajetForm key={signature} flow={flow} /> : <TrajetReadOnly flow={flow} />}
+      {canEdit && (
+        <div className="fx-actions fx-delete">
+          <DeleteItem kind="flows" code={flow.code} name={pathLabel(flow)} onDeleted={(n) => { window.location.hash = routeHref('flux'); notify(n) }} />
+        </div>
+      )}
     </div>
   )
 }

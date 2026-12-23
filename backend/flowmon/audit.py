@@ -30,7 +30,7 @@ ACTIONS: dict[str, str] = {code: code.split(".", 1)[0] for code in (
     "account.disable", "account.enable", "account.reset_password", "account.delete", "account.session_revoke", "account.alert_settings",
     # config : configuration de l'usine (avec le code du projet)
     "config.resource_add", "config.resource_edit", "config.zone_add", "config.zone_edit", "config.entity_add", "config.entity_edit",
-    "config.flow_add", "config.flow_edit", "config.order", "config.site_edit", "config.schedule_edit", "config.alert_rule_edit",
+    "config.flow_add", "config.flow_edit", "config.resource_delete", "config.zone_delete", "config.entity_delete", "config.flow_delete", "config.order", "config.site_edit", "config.schedule_edit", "config.alert_rule_edit",
     "config.source_add", "config.source_edit", "config.source_delete", "config.source_reorder", "config.reading_add", "config.reading_delete",
     "config.source_day_set", "config.source_day_delete", "config.sensor_add", "config.sensor_edit", "config.sensor_delete",
     "config.price_version_add", "config.price_version_edit", "config.price_version_delete",

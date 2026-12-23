@@ -262,7 +262,16 @@ Remplace « lecture seule » et « prévu / en défaut / retiré » de la sectio
 - Demande de Victor : retirer le superflu accumulé (fichiers, code mort, tests en double), tester toute l'application, écrire une documentation complète.
 - Documentation réécrite de zéro, en français seulement, en 7 dossiers. Elle ne décrit que ce qui existe. Le « Parcours de démonstration » est retiré : il ne parlait que de l'usine fictive.
 - Chargée dans toutes les usines, et à la création d'une usine (avant : seulement l'usine par défaut, donc vide chez Fixolite).
-- Reporté : retirer un équipement, une zone, une ressource ou un flux depuis l'application (possible seulement par le fichier d'usine) ; routes d'API que l'interface n'appelle pas, laissées en place.
+- Reporté : routes d'API que l'interface n'appelle pas, laissées en place.
+
+## Suppression, vocabulaire et navigation (23/12/2026)
+
+- **Supprimer** un équipement, une zone, une ressource ou un flux depuis l'application (`config.edit`). L'élément est masqué, jamais effacé : mesures en base, factures passées inchangées, le recréer retrouve son historique. Un équipement part avec ses flux ; une zone doit être vide ; une ressource ne doit plus servir. Refus si l'estimation d'un autre flux en dépend.
+- **« Projet »** (terme de Fixolite) = ce qu'on crée, choisit, règle, supprime. **« Usine »** = le lieu réel (écran Usine, usine fermée, heure de l'usine).
+- Prix : une ressource à plusieurs prix sans prix général montre le minimum et le maximum. Origine des valeurs : part des heures, comme sur les cartes des sources.
+- **Réglages d'écran gardés** (recherche, filtres, période, heure, zoom, défilement) au changement d'écran et au rechargement. Dans l'onglet du navigateur seulement : une vieille recherche qui réapparaît des jours plus tard ferait croire que des flux ont disparu.
+- **Liens entre écrans** : utiles à tous, pas seulement au développement (devant un chiffre étonnant, la question suivante est « d'où vient-il ? »). Règle : un nom ou un chiffre mène à SA fiche ; pas de boutons ajoutés pour le reste. Toute navigation est un vrai lien (clic molette).
+- **Routes d'API inutilisées supprimées** (écrites avant les écrans, remplacées depuis) : `/sankey`, `/costs/by-entity`, `/tariffs`, `/tariffs/effective`, `/totals`, `/graph/hours`, `/config/loads`, `/compare`, `/losses`, `/efficiency`, `/stats/periods`, `/prices`, `/entities/{code}/balance`, `/config`. Gardée sans écran : `/data-quality` (heures manquantes, utile avec de vrais capteurs). Les vues SQL et l'agrégat journalier restent. Comparer deux périodes reste reporté : à refaire avec l'écran.
 
 ## Règles permanentes
 

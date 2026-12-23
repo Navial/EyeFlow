@@ -63,6 +63,6 @@ git pull
 docker compose -f docker-compose.prod.yml up -d --build
 ```
 
-La base est mise à niveau toute seule. La configuration des usines et cette documentation sont rechargées au démarrage, sans écraser les pages que vous avez modifiées.
+La base est mise à niveau toute seule. La configuration des projets et cette documentation sont rechargées au démarrage, sans écraser les pages que vous avez modifiées.
 
 > **Jamais `down -v`** sur un serveur en service : cette option efface la base.

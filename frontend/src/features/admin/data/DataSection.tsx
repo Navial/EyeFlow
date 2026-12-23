@@ -1,8 +1,9 @@
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useMemo } from 'react'
 import { useResources, useTree } from '../../../api/queries'
 import { useFlowsOverview } from '../../../api/flows'
 import { useAuth } from '../../../auth/AuthContext'
 import { canCorrectData } from '../../../auth/model'
+import { useRemembered } from '../../../state/remember'
 import { ErrorText } from '../../../components/ErrorText'
 import { Notice } from '../../../components/Form'
 import { useT, type TKey } from '../../../i18n'
@@ -22,12 +23,12 @@ const TABS: readonly { id: Tab; label: TKey }[] = [
  * d'une heure avec motif, historique des corrections et rétablissement. Lecture : `data.read` ; corriger / rétablir : `data.correct`.
  * `timezone` : fuseau de l'usine (toutes les heures y sont écrites).
  */
-export function DataSection({ timezone }: { timezone: string }) {
+export function DataSection({ timezone, initialFlow = null }: { timezone: string; initialFlow?: string | null }) {
   const t = useT()
   const { state } = useAuth()
   const canCorrect = canCorrectData(state)
   const tz = timezone || 'UTC'
-  const [tab, setTab] = useState<Tab>('values')
+  const [tab, setTab] = useRemembered<Tab>('donnees.tab', 'values', initialFlow ? 'values' : null)
   const flowsQ = useFlowsOverview()
   const treeQ = useTree()
   const resQ = useResources()
@@ -51,7 +52,7 @@ export function DataSection({ timezone }: { timezone: string }) {
       {flowsQ.isError && <Notice tone="error"><ErrorText error={flowsQ.error} /></Notice>}
       <div role="tabpanel" id={`dv-pane-${tab}`} aria-labelledby={`dv-tab-${tab}`}>
         {tab === 'values'
-          ? <ValuesPanel flows={flows} zones={zones} resourceName={resourceName} timezone={tz} canCorrect={canCorrect} />
+          ? <ValuesPanel key={initialFlow ?? ''} initialFlow={initialFlow} flows={flows} zones={zones} resourceName={resourceName} timezone={tz} canCorrect={canCorrect} />
           : <CorrectionsPanel flows={flows} resourceName={resourceName} timezone={tz} canCorrect={canCorrect} />}
       </div>
     </section>

@@ -12,6 +12,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import * as api from '../api/auth'
 import type { AuthUser } from '../api/authTypes'
+import { forgetViews } from '../state/remember'
 import { bumpSessionEpoch, onAuthEvent } from '../api/client'
 import { applyAccountLanguage, getLang, registerLanguagePersistor } from '../i18n'
 import { resolveAuthState, sameUser, userOf, type AuthState, type HealthResult, type MeResult } from './model'
@@ -150,6 +151,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     bumpSessionEpoch()
     void queryClient.cancelQueries()
     queryClient.clear()
+    forgetViews()
     setExpired(false)
     setMe('anonymous')
   }, [queryClient])

@@ -48,7 +48,7 @@ Un écart qui grossit mérite une vérification : nouveau branchement, compteur 
 
 ![La fiche d'une chaudière](img:fiche.png)
 
-- **Reçoit** et **Fournit** : une ligne par flux, avec sa quantité, sa part et son coût. Les barres ne se comparent qu'au sein d'une ressource.
+- **Reçoit** et **Fournit** : une ligne par flux, avec sa quantité, sa part et son coût. **Flux ↗** ouvre la fiche du flux, pour savoir d'où vient le chiffre. Les barres ne se comparent qu'au sein d'une ressource.
 - **Rendement** : seulement si une transformation a été déclarée (mazout vers vapeur, par exemple). Il est calculé sur les heures où tout est mesuré, et comparé à la valeur attendue.
 - **Consommation usine fermée** et **Coût connu des Input**.
 - **Voir sur le plan** revient à l'écran Usine, centré sur l'équipement.

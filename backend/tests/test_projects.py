@@ -169,7 +169,7 @@ def test_empty_project_has_nothing_from_the_default_project(admin, env):
     site = admin.get("/api/v1/site?project=usine_nord").json()
     assert site["name"] == "Usine Nord" and site["counts"] == {"entities": 0, "flows": 0, "zones": 0, "resources": 0}
     assert site["editing"] == {"enabled": True} and site["live"]["enabled"] is False
-    for path in ("resources", "zones", "tree", "graph", "series", "totals", "entities", "losses"):
+    for path in ("resources", "zones", "tree", "graph", "series", "entities"):
         assert admin.get(f"/api/v1/{path}?project=usine_nord").status_code == 200, path
     assert admin.get("/api/v1/resources?project=usine_nord").json() == []
     assert (env[1] / "usine_nord.yaml").is_file()

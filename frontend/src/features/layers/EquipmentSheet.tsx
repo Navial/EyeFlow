@@ -1,15 +1,17 @@
 /** Fiche d'un équipement : ses indicateurs, ses Input et Output ressource par ressource, puis une ressource dans le temps. */
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import { useSiteSchedule } from '../../api/alerts'
 import { apiUrl } from '../../api/client'
 import { useEntityDetail, useEntityFlows, useEntitySeries, useZoneMembership } from '../../api/queries'
 import type { EntityFlowRow, Resource, SiteInfo } from '../../api/types'
 import { ErrorText } from '../../components/ErrorText'
+import { FlowLink } from '../../components/FlowLink'
 import { Prov, ShareNote } from '../../components/Provenance'
 import { useT, type TKey } from '../../i18n'
 import { currencySymbol, fmtMoney, fmtNumber, fmtPercent, fmtQty, prettyUnit } from '../../lib/format'
 import { hasEstimate, isMixed } from '../../lib/provenance'
 import { useFilters } from '../../state/filters'
+import { useRemembered } from '../../state/remember'
 import { routeHref } from '../../state/route'
 import { useTheme } from '../../state/theme'
 import { buildAxis, currentHour, measuredCoverage, rebucket, type Granularity } from './buckets'
@@ -49,14 +51,17 @@ interface SideProps {
   currency: string
   resources: Map<string, Resource>
   nameOf: (entity: string) => string
+  /** Nom de l'équipement de la fiche. */
+  self: string
 }
 
-function Neighbour({ line, nameOf }: { line: Line; nameOf: (entity: string) => string }) {
+function Neighbour({ line, nameOf, path }: { line: Line; nameOf: (entity: string) => string; path: string }) {
   const t = useT()
   return (
     <span className="side-name">
       <a href={routeHref('consommations', { entity: line.neighbour })}>{nameOf(line.neighbour)}</a>
       {line.isLoss && <small className="loss-tag">{t('io.loss')}</small>}
+      <FlowLink flow={line.flow} path={path} />
     </span>
   )
 }
@@ -94,7 +99,7 @@ function Cost({ line, resource, costs, pending, currency }: { line: Line; resour
 }
 
 /** Input : une ligne par ressource et par origine, en colonnes alignées. */
-function Inputs({ groups, costs, pending, periodHours, currency, resources, nameOf }: SideProps) {
+function Inputs({ groups, costs, pending, periodHours, currency, resources, nameOf, self }: SideProps) {
   const t = useT()
   const row = `in-row${costs === null ? ' no-cost' : ''}`
   return (
@@ -110,7 +115,7 @@ function Inputs({ groups, costs, pending, periodHours, currency, resources, name
             {groups.flatMap((g) => [
               ...g.lines.map((l) => (
                 <li key={l.flow} className={row}>
-                  <span><b>{resources.get(g.resource)?.name ?? g.resource}</b><br /><Neighbour line={l} nameOf={nameOf} /></span>
+                  <span><b>{resources.get(g.resource)?.name ?? g.resource}</b><br /><Neighbour line={l} nameOf={nameOf} path={`${nameOf(l.neighbour)} → ${self}`} /></span>
                   <Quantity line={l} unit={g.unit} periodHours={periodHours} />
                   <Cost line={l} resource={resources.get(g.resource)} costs={costs} pending={pending} currency={currency} />
                 </li>
@@ -132,7 +137,7 @@ function Inputs({ groups, costs, pending, periodHours, currency, resources, name
 }
 
 /** Output : par ressource, son total puis les destinations en barres, comparées seulement entre elles. */
-function Outputs({ groups, costs, pending, periodHours, currency, resources, nameOf, noLoss }: SideProps & {
+function Outputs({ groups, costs, pending, periodHours, currency, resources, nameOf, self, noLoss }: SideProps & {
   /** Aucune perte déclarée dans la configuration : jugé sur tous les flux, pas sur les lignes affichées (filtres). */
   noLoss: boolean
 }) {
@@ -154,7 +159,7 @@ function Outputs({ groups, costs, pending, periodHours, currency, resources, nam
             <ul>
               {g.lines.map((l) => (
                 <li key={l.flow} className={`out-row${priced ? ' has-cost' : ''}`}>
-                  <Neighbour line={l} nameOf={nameOf} />
+                  <Neighbour line={l} nameOf={nameOf} path={`${self} → ${nameOf(l.neighbour)}`} />
                   <span className="side-track" aria-hidden="true">
                     <i style={{ width: `${max > 0 && l.total !== null ? Math.max(0, l.total / max) * 100 : 0}%`, background: r?.color }} />
                   </span>
@@ -177,7 +182,7 @@ export function EquipmentSheet({ site, entity, period, info, resources, costsAll
   const { resolved } = useTheme()
   const { hiddenEntities, showLosses } = useFilters()
   const tz = site.timezone
-  const [picked, setPicked] = useState<string | null>(null)
+  const [picked, setPicked] = useRemembered<string | null>(`fiche.resource.${entity}`, null)
   const canDetail = (period?.days ?? 7) <= 100
   const granularity = pickGranularity(period?.days ?? 7, detail)
 
@@ -341,8 +346,8 @@ export function EquipmentSheet({ site, entity, period, info, resources, costsAll
           )}
 
           <div className="sheet-sides">
-            <Inputs groups={inputs} costs={costs} pending={pending} periodHours={axis.slot.size} currency={site.currency} resources={byCode} nameOf={nameOf} />
-            <Outputs groups={outputs} costs={costs} pending={pending} periodHours={axis.slot.size} currency={site.currency} resources={byCode} nameOf={nameOf} noLoss={!flows.some((f) => f.from_entity === entity && f.is_loss)} />
+            <Inputs groups={inputs} costs={costs} pending={pending} periodHours={axis.slot.size} currency={site.currency} resources={byCode} nameOf={nameOf} self={nameOf(entity)} />
+            <Outputs groups={outputs} costs={costs} pending={pending} periodHours={axis.slot.size} currency={site.currency} resources={byCode} nameOf={nameOf} self={nameOf(entity)} noLoss={!flows.some((f) => f.from_entity === entity && f.is_loss)} />
           </div>
 
           {current !== null && (

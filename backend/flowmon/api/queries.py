@@ -88,7 +88,7 @@ def series_rows(series: list[dict], unit: str | None = None) -> list[dict]:
 SERIES_COLUMNS = ["t", "flow_code", "resource", "unit", "is_loss", "value", "hours"]
 
 
-# --------------------------------------------------------------------------- flux d'une entité (vue « par équipement » : Sankey)
+# --------------------------------------------------------------------------- flux d'une entité (fiche d'un équipement)
 ENTITY_FLOWS_COLUMNS = ["flow_code", "direction", "from_entity", "from_name", "to_entity", "to_name", "resource", "unit", "is_loss",
                         "total", "hours", "cost", "unit_price_avg", "uncosted_hours"]
 

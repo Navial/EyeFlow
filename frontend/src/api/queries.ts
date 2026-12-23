@@ -2,7 +2,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { useMemo } from 'react'
 import { externalEntities, type EntityRef, type ZoneRef } from '../features/layers/unattributed'
 import { useLocalizer } from '../i18n'
-import { getJson, patchJson, postJson, putJson } from './client'
+import { deleteJson, getJson, patchJson, postJson, putJson } from './client'
 import type { CostBillResponse, EditableModel, Project, ProjectCreateBody, SaveResult } from './types'
 import type { StockLevelResponse } from './types'
 import type { EntityDetail, EntityFlowsResponse, GraphResponse, Resource, SeriesResponse, SiteInfo, TreeNodeDto } from './types'
@@ -25,12 +25,13 @@ export function useSite() {
   })
 }
 
-export function useResources() {
+/** `withDeleted` : aussi les ressources supprimées du projet, que la facture des mois passés doit encore pouvoir nommer. */
+export function useResources(withDeleted = false) {
   const localize = useLocalizer()
   return useQuery({
     queryKey: ['resources'],
     queryFn: ({ signal }) => getJson<Resource[]>('/resources', undefined, signal),
-    select: localize,
+    select: (rows: Resource[]) => localize(withDeleted ? rows : rows.filter((r) => r.active !== false)),
     staleTime: 10 * MINUTE,
   })
 }
@@ -163,6 +164,17 @@ export function useSaveConfig() {
       r.code === null
         ? postJson<SaveResult>(`/${r.kind}`, r.body)
         : patchJson<SaveResult>(`/${r.kind}/${encodeURIComponent(r.code)}`, r.body),
+    onSuccess: () => qc.invalidateQueries(),
+  })
+}
+
+export type DeleteKind = SaveKind
+
+/** Supprime un élément du projet : masqué partout, ses mesures et la facture passée restent. Refus 409 `in_use` : `errors` nomme ce qui bloque. */
+export function useDeleteConfig() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (r: { kind: DeleteKind; code: string }) => deleteJson<SaveResult>(`/${r.kind}/${encodeURIComponent(r.code)}`),
     onSuccess: () => qc.invalidateQueries(),
   })
 }

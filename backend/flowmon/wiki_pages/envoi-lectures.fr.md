@@ -23,7 +23,7 @@ Content-Type: application/json
 | `ts` | l'instant de la lecture, **avec son fuseau** |
 | `value` | la valeur lue, sans conversion |
 
-Le [jeton](wiki:admin-capteurs) désigne l'usine : inutile de la préciser.
+Le [jeton](wiki:admin-capteurs) désigne le projet : inutile de le préciser.
 
 ## La réponse
 

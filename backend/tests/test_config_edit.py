@@ -78,11 +78,11 @@ def test_removing_a_flow_deletes_its_lines_even_in_block_style():
     parse_config(out.encode())
 
 
-def test_removing_a_flow_used_by_a_tariff_is_refused_by_validation():
+def test_removing_a_flow_takes_its_own_tariff_with_it():
     keep = [f for f in ce.entity_flows(ce.load(DEMO), "panneau_solaire") if f["code"] != "injection_pv"]
     out = ce.upsert_entity(DEMO, "panneau_solaire", {}, keep, False)
-    with pytest.raises(ConfigError, match="injection_pv"):
-        parse_config(out.encode())
+    assert "injection_pv" not in out                               # ni le flux, ni son tarif propre
+    parse_config(out.encode())
 
 
 def test_codes_are_checked():

@@ -7,6 +7,7 @@ import { Notice } from '../../../components/Form'
 import { Icon } from '../../../components/Icon'
 import { useT, type TKey } from '../../../i18n'
 import { copyText, selectContents } from '../../../lib/clipboard'
+import { useRemembered } from '../../../state/remember'
 import { routeHref } from '../../../state/route'
 import { ConfirmDialog } from '../../sources/ConfirmDialog'
 import { fmtInstant } from '../model'
@@ -73,8 +74,8 @@ const KIND_KEYS: Record<SensorKind, TKey> = { all: 'admin.sensors.kind.all', flo
 function SensorsCard({ timezone }: { timezone: string }) {
   const t = useT()
   const q = useSensors()
-  const [filters, setFilters] = useState<SensorFilters>(NO_SENSOR_FILTERS)
-  const [sort, setSort] = useState<SensorSort>(DEFAULT_SENSOR_SORT)
+  const [filters, setFilters] = useRemembered<SensorFilters>('capteurs.filters', NO_SENSOR_FILTERS)
+  const [sort, setSort] = useRemembered<SensorSort>('capteurs.sort', DEFAULT_SENSOR_SORT)
   const [editing, setEditing] = useState<SensorRow | 'new' | null>(null)
   const [removing, setRemoving] = useState<SensorRow | null>(null)
   const remove = useRemoveSensor()

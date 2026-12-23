@@ -228,9 +228,9 @@ describe('détail d’une alerte', () => {
 
 describe('onglet Règles', () => {
   const rules = (seed: Seed = {}) => html(createElement(RulesTab), seed)
-  it('la règle « hors ouverture » dit où se règlent les horaires : lien vers Paramètres de l’usine > Horaires', () => {
+  it('la règle « hors ouverture » dit où se règlent les horaires : lien vers Paramètres du projet > Horaires', () => {
     const out = rules()
-    expect(out).toContain('Les horaires d\'ouverture se règlent dans <a href="#/settings?section=hours">Paramètres de l\'usine &gt; Horaires d\'ouverture</a>.'.replace(/'/g, '&#x27;'))
+    expect(out).toContain('Les horaires d\'ouverture se règlent dans <a href="#/settings?section=hours">Paramètres du projet &gt; Horaires d\'ouverture</a>.'.replace(/'/g, '&#x27;'))
     expect(out.match(/section=hours/g)).toHaveLength(1)           // seulement cette règle
   })
   it('une carte par règle, dans l’ordre du contrat, la règle inconnue à la fin', () => {

@@ -80,6 +80,7 @@ SENSORS_SQL = """
                                            AND sr.origin = 'sensor')
                                    ELSE (SELECT max(ts) FROM flow_source_value v WHERE v.source_id = src.source_id AND v.origin = 'sensor')
                               END AS last_hour) agg ON TRUE
+    WHERE COALESCE(f.active, e.active, TRUE)          -- le capteur d'un flux ou d'un stock supprimé n'est plus à surveiller
     ORDER BY s.code"""
 
 

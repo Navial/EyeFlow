@@ -1,11 +1,13 @@
 import { ArrowDown, ArrowUp, ArrowUpDown, Plus, Search } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import { useFlowsOverview } from '../../api/flows'
 import { useResources } from '../../api/queries'
 import type { FlowOverview } from '../../api/types'
 import { ErrorText } from '../../components/ErrorText'
 import { Icon } from '../../components/Icon'
 import { useLang, useT, type TKey } from '../../i18n'
+import { rowLink } from '../../lib/openLink'
+import { useRemembered } from '../../state/remember'
 import { routeHref } from '../../state/route'
 import { useCanEdit } from '../edit/useCanEdit'
 import {
@@ -35,8 +37,8 @@ export function FlowList() {
   const canEdit = useCanEdit()
   const flowsQ = useFlowsOverview()
   const resQ = useResources()
-  const [filters, setFilters] = useState<FlowFilters>(NO_FILTERS)
-  const [sort, setSort] = useState<Sort>(DEFAULT_SORT)
+  const [filters, setFilters] = useRemembered<FlowFilters>('flux.filters', NO_FILTERS)
+  const [sort, setSort] = useRemembered<Sort>('flux.sort', DEFAULT_SORT)
 
   const resources = useMemo(() => new Map((resQ.data ?? []).map((r) => [r.code, r] as const)), [resQ.data])
   const rows = flowsQ.data
@@ -151,12 +153,8 @@ export function FlowList() {
 function FlowRow({ flow: f }: { flow: FlowOverview }) {
   const href = routeHref('flux', { flow: f.code })
   // Toute la ligne est cliquable à la souris ; au clavier, c'est le lien du trajet (un seul arrêt de tabulation par ligne).
-  const open = (e: React.MouseEvent) => {
-    if ((e.target as HTMLElement).closest('a, button, input, select')) return
-    window.location.hash = href.slice(1)
-  }
   return (
-    <tr className="fx-row" onClick={open}>
+    <tr className="fx-row" {...rowLink(href)}>
       <td><a className="fx-open" href={href}>{pathLabel(f)}</a></td>
       <td className="fx-usage">{usageSummary(f)}</td>
       <td><OriginBadge flow={f} detail /></td>

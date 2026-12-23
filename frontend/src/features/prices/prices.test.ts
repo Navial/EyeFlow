@@ -4,7 +4,7 @@ import type { PriceLine } from '../../api/types'
 import { parseRoute } from '../../state/route'
 import {
   NO_BAND, curveIsEmpty, curvePoints, daysRange, emptyForm, emptyGrid, formBody, formProblems, gridToPeriods, headlineLine, isLastKnown, paint,
-  parseAmount, parsePriceInput, parseSeriesText, periodsToGrid, presetGrid, pricingErrorKey, removeBand, resourceState, sortLines, uncoveredHours,
+  parseAmount, parsePriceInput, priceRange, parseSeriesText, periodsToGrid, presetGrid, pricingErrorKey, removeBand, resourceState, sortLines, uncoveredHours,
 } from './model'
 
 const line = (over: Partial<PriceLine>): PriceLine => ({
@@ -128,6 +128,13 @@ describe('lecture des lignes de prix', () => {
     const lines = [line({ flow: 'a>b:elec' }), line({ is_revenue: true }), line({ entity: 'x' }), line({})]
     expect(sortLines(lines).map((l) => [l.is_revenue, l.entity, l.flow])).toEqual([[false, null, null], [false, 'x', null], [false, null, 'a>b:elec'], [true, null, null]])
     expect(headlineLine(lines)?.entity).toBeNull()
+  })
+  it('sans prix pour toute l\'usine, la liste montre du moins cher au plus cher (eau de pluie gratuite, eau de ville payante)', () => {
+    const at = (entity: string | null, unit_price: number, more: Partial<PriceLine> = {}) => line({ entity, now: { unit_price, period_name: null, price_at: '' }, ...more })
+    expect(priceRange([at('pluie', 0), at('ville', 4.8), at('ville', 9, { is_revenue: true })])).toEqual({ min: 0, max: 4.8, count: 2 })
+    expect(priceRange([at(null, 0.2), at('solaire', 0)])).toBeNull()
+    expect(priceRange([at('ville', 4.8)])).toBeNull()
+    expect(priceRange([at('a', 2), at('b', 2), line({ entity: 'c', now: null })])).toBeNull()
   })
   it('le prix « maintenant » d\'une série de marché ancienne est signalé comme dernière valeur connue', () => {
     expect(isLastKnown('2026-11-15T02:00:00+01:00', '2026-11-15T02:00:00+01:00')).toBe(false)

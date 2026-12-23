@@ -13,7 +13,7 @@ import { useDeleteVersion, usePriceCurve, usePricingOverview, usePricingResource
 import { PriceChart } from './PriceChart'
 import { SeriesPanel } from './SeriesManager'
 import { VersionDialog, flowLabel, type DialogMode } from './VersionDialog'
-import { RHYTHM_KEY, WARNING_KEY, curveIsEmpty, headlineLine, isLastKnown, lineKey, pricingErrorKey, resourceState, scopeKind, sortLines } from './model'
+import { RHYTHM_KEY, WARNING_KEY, curveIsEmpty, headlineLine, isLastKnown, lineKey, priceRange, pricingErrorKey, resourceState, scopeKind, sortLines } from './model'
 
 const ORIGIN_KEY: Record<PriceOrigin, TKey> = { file: 'prices.origin.file', app: 'prices.origin.app', delivery: 'prices.origin.delivery' }
 
@@ -72,6 +72,7 @@ export function PricesView({ site }: { site: SiteInfo }) {
 function ResourceRow({ resource: r, selected, currency }: { resource: PricedResource; selected: boolean; currency: string }) {
   const t = useT()
   const head = headlineLine(r.lines)
+  const range = priceRange(r.lines)
   const state = resourceState(r.lines)
   const extra = r.lines.filter((l) => l !== head && !l.derived).length
   return (
@@ -80,7 +81,8 @@ function ResourceRow({ resource: r, selected, currency }: { resource: PricedReso
       <span className="pr-row-main">
         <strong>{r.name}</strong>
         <span className="muted">
-          {head?.now ? <>{fmtUnitPrice(head.now.unit_price, currency, r.unit)} · {t(RHYTHM_KEY[head.rhythm])}{extra > 0 ? ` · ${t('prices.row.more', { n: extra })}` : ''}</>
+          {range ? <>{fmtUnitPrice(range.min, currency, r.unit)} – {fmtUnitPrice(range.max, currency, r.unit)} · {t('prices.row.count', { n: range.count })}</>
+            : head?.now ? <>{fmtUnitPrice(head.now.unit_price, currency, r.unit)} · {t(RHYTHM_KEY[head.rhythm])}{extra > 0 ? ` · ${t('prices.row.more', { n: extra })}` : ''}</>
             : head ? t('prices.row.noPriceNow') : t('prices.row.none')}
         </span>
       </span>

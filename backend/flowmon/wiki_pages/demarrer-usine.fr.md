@@ -1,13 +1,13 @@
 ---
-title: Mettre une usine en route
+title: Mettre un projet en route
 parent: configurer
 order: 10
 ---
 L'ordre conseillé, de la page blanche aux premières alertes. Rien n'oblige à tout faire d'un coup : une usine décrite à moitié fonctionne déjà.
 
-## 1. Créer l'usine
+## 1. Créer le projet
 
-**Ajouter > Projet**, puis le nom, le fuseau horaire et la devise. La devise ne pourra plus changer. Voir [Plusieurs usines](wiki:usines).
+**Ajouter > Projet**, puis le nom, le fuseau horaire et la devise. La devise ne pourra plus changer. Voir [Plusieurs projets](wiki:usines).
 
 ## 2. Déclarer les ressources
 
@@ -50,7 +50,7 @@ Au moins l'électricité et les ressources livrées. Voir [Prix](wiki:prix).
 
 ## 8. Déclarer les horaires
 
-**Paramètres de l'usine > Horaires d'ouverture**. Ils servent à repérer ce qui consomme quand tout devrait être arrêté.
+**Paramètres du projet > Horaires d'ouverture**. Ils servent à repérer ce qui consomme quand tout devrait être arrêté.
 
 ## 9. Ouvrir l'accès
 

@@ -20,6 +20,7 @@ import unicodedata
 
 import yaml
 
+from .audit import label_of
 from .config import default_flow_code
 
 CODE_RE = re.compile(r"^[a-z][a-z0-9_]*$")
@@ -37,8 +38,9 @@ ENTITY_KEYS = ("code", "name", "zone", "display", "description")
 class EditError(ValueError):
     """Modification impossible (élément introuvable, code déjà pris, fichier d'une forme inattendue)."""
 
-    def __init__(self, message: str, status: int = 422, code: str | None = None):
+    def __init__(self, message: str, status: int = 422, code: str | None = None, errors: list[str] | None = None):
         super().__init__(message)
+        self.errors = errors or []      # ce qui bloque, nommé (code `in_use`)
         self.status = status
         self.code = code                # code d'erreur de l'API quand il est plus précis que celui du statut (ex. `name_taken`)
 
@@ -442,13 +444,7 @@ def upsert_entity(text: str, code: str, fields: dict, flows: list[dict] | None, 
     unknown = keep - known
     if unknown:
         raise EditError(f"flux inconnu(s) pour '{code}' : {', '.join(sorted(unknown))}", 404)
-    while True:                                   # un retrait à la fois : les positions changent après chaque retrait
-        data = load(text)
-        stale = [i for i, f in enumerate(_list(data, "flows"))
-                 if isinstance(f, dict) and code in (f.get("from"), f.get("to")) and flow_code(f) not in keep]
-        if not stale:
-            break
-        text = remove_item(text, "flows", stale[-1])
+    text = _drop_flows(text, known - keep)
     for f in flows:
         if f.get("code"):
             if f.get("usage") or f.get("max") is not None or f.get("no_max") or f.get("other") or f.get("loss") is not None:
@@ -469,6 +465,70 @@ def upsert_entity(text: str, code: str, fields: dict, flows: list[dict] | None, 
             item["description"] = f["description"]
         text = append_item(text, "flows", item)
     return text
+
+
+# ----------------------------------------------------------------------------- suppressions
+def _drop(text: str, section: str, gone) -> str:
+    """Retire du fichier les éléments de la section pour lesquels `gone(élément)` est vrai (du dernier au premier : les positions restent justes)."""
+    for index, item in reversed(list(enumerate(_list(load(text), section)))):
+        if isinstance(item, dict) and gone(item):
+            text = remove_item(text, section, index)
+    return text
+
+
+def _drop_flows(text: str, codes: set[str]) -> str:
+    """Flux et tarifs qui ne valent que pour eux (un tarif déjà chargé reste en base : les coûts passés ne changent pas)."""
+    if not codes:
+        return text
+    return _drop(_drop(text, "tariffs", lambda t: t.get("flow") in codes), "flows", lambda f: flow_code(f) in codes)
+
+
+def _must_exist(data: dict, section: str, code: str, label: str) -> None:
+    if find(data, section, code) is None:
+        raise EditError(f"{label} '{code}' introuvable dans le fichier", 404)
+
+
+def _refuse_if_used(label: str, code: str, users: list[str]) -> None:
+    if users:
+        raise EditError(f"{label} '{code}' : encore utilisé(e)", 409, "in_use", users)
+
+
+def remove_flow(text: str, code: str) -> str:
+    if code not in {flow_code(f) for f in _list(load(text), "flows")}:
+        raise EditError(f"flux inconnu : {code}", 404)
+    return _drop_flows(text, {code})
+
+
+def remove_entity(text: str, code: str) -> str:
+    """Équipement, ses flux, ses rendements et les tarifs qui ne valent que pour lui."""
+    data = load(text)
+    _must_exist(data, "entities", code, "équipement")
+    text = _drop_flows(text, {f["code"] for f in entity_flows(data, code)})
+    text = _drop(text, "conversions", lambda c: c.get("entity") == code)
+    text = _drop(text, "tariffs", lambda t: t.get("entity") == code)
+    return remove_item(text, "entities", find(load(text), "entities", code))
+
+
+def remove_zone(text: str, code: str) -> str:
+    """Zone vide seulement : supprimer une zone ne supprime jamais ce qu'elle contient."""
+    data = load(text)
+    _must_exist(data, "zones", code, "zone")
+    inside = [z for z in _list(data, "zones") if z.get("parent") == code] + [e for e in _list(data, "entities") if e.get("zone") == code]
+    _refuse_if_used("zone", code, [label_of(x.get("name")) or x["code"] for x in inside])
+    return remove_item(text, "zones", find(data, "zones", code))
+
+
+def remove_resource(text: str, code: str) -> str:
+    """Ressource que plus aucun flux ne transporte, avec ses rendements, ses tarifs et ses séries de prix."""
+    data = load(text)
+    _must_exist(data, "resources", code, "ressource")
+    names = {e["code"]: label_of(e.get("name")) or e["code"] for e in _list(data, "entities")}
+    _refuse_if_used("ressource", code, [f"{names.get(f['from'], f['from'])} → {names.get(f['to'], f['to'])}"
+                                        for f in _list(data, "flows") if f.get("resource") == code])
+    text = _drop(text, "conversions", lambda c: code in (c.get("input"), c.get("output")))
+    for section in ("tariffs", "price_series"):
+        text = _drop(text, section, lambda x: x.get("resource") == code)
+    return remove_item(text, "resources", find(load(text), "resources", code))
 
 
 # ----------------------------------------------------------------------------- ordre d'affichage

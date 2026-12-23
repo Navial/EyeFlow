@@ -40,12 +40,13 @@ export function AddMenu() {
       </button>
       {shown && (
         <div className="popover menu" role="menu">
-          {ITEMS.map((it) => (
-            <button key={it.type} role="menuitem" className="menu-item" onClick={() => { setShown(false); if (it.type === 'flow') window.location.hash = routeHref('flux', { new: '1' }).slice(1); else open({ type: it.type, code: null }) }}>
-              <Icon icon={it.icon} size={17} />
-              <span><b>{t(it.label)}</b><em>{t(it.hint)}</em></span>
-            </button>
-          ))}
+          {ITEMS.map((it) => {
+            const inner = <><Icon icon={it.icon} size={17} /><span><b>{t(it.label)}</b><em>{t(it.hint)}</em></span></>
+            const type = it.type
+            return type === 'flow'
+              ? <a key={type} role="menuitem" className="menu-item" href={routeHref('flux', { new: '1' })} onClick={() => setShown(false)}>{inner}</a>
+              : <button key={type} role="menuitem" className="menu-item" onClick={() => { setShown(false); open({ type, code: null }) }}>{inner}</button>
+          })}
           {canPrice && (
             <button role="menuitem" className="menu-item" onClick={() => { setShown(false); setPricing(true) }}>
               <Icon icon={Banknote} size={17} />

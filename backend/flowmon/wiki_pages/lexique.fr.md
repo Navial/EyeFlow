@@ -18,7 +18,7 @@ order: 50
 | **Jeton** | la clé qui autorise un collecteur à envoyer des lectures |
 | **Plein** | une livraison dans une citerne ou un silo |
 | **Priorité** | l'ordre dans lequel les sources d'un flux sont essayées |
-| **Projet** | autre nom d'une usine dans les menus |
+| **Projet** | une usine suivie par flowmon, avec sa configuration, ses mesures et ses prix |
 | **Relevé** | une valeur lue sur place et saisie à la main |
 
 ## Les mots de l'usine

@@ -1,4 +1,4 @@
-"""Assemblage des lignes de `/entities/{code}/flows` (vue Sankey par machine) : logique pure, sans base."""
+"""Assemblage des lignes de `/entities/{code}/flows` (fiche d’un équipement) : logique pure, sans base."""
 import pytest
 
 pytest.importorskip("fastapi")

@@ -15,11 +15,12 @@ import { useTheme } from '../../state/theme'
 import { hasEstimate } from '../../lib/provenance'
 import { FactoryContext, type Lod } from './context'
 import { useProject } from '../../state/project'
-import { useRoute } from '../../state/route'
+import { readView, useRemembered, writeView } from '../../state/remember'
+import { replaceHash, useRoute } from '../../state/route'
 import { useIsCompact } from '../../lib/useMedia'
 import { schemaSymbol } from '../../lib/symbols'
 import { ViewMenu } from './ViewMenu'
-import { DetailPanel, type LayersTarget, type Selection } from './DetailPanel'
+import { DetailPanel, type Selection } from './DetailPanel'
 import { FlowEdge, type FlowEdgeType } from './edge'
 import { pointNear, routeShape } from './geometry'
 import { computeLayout, type LayoutResult } from './layout'
@@ -30,7 +31,9 @@ import { EntityNode, ZoneNode, type EntityNodeType, type ZoneNodeType } from './
 
 const nodeTypes: NodeTypes = { entity: EntityNode, zone: ZoneNode }
 const edgeTypes: EdgeTypes = { flow: FlowEdge }
-const EMPTY: ReadonlySet<string> = new Set()
+const NONE: readonly string[] = []
+/** Cadrage gardé d'une visite à l'autre ; `key` = le dessin auquel il correspond (un autre dessin est recadré en entier). */
+interface SavedViewport { key: string; x: number; y: number; zoom: number }
 
 const selectLod = (s: { transform: [number, number, number] }): Lod => (s.transform[2] < 0.42 ? 0 : s.transform[2] < 0.9 ? 1 : 2)
 
@@ -40,7 +43,7 @@ function structureKey(g: GraphResponse, lang: string): string {
     '#' + g.zones.map((z) => `${z.code}:${z.parent_code}:${z.name}`).join('|')
 }
 
-function Canvas({ site, onOpenLayers }: { site: SiteInfo; onOpenLayers: (target: LayersTarget) => void }) {
+function Canvas({ site }: { site: SiteInfo }) {
   const t = useT()
   const { lang } = useLang()
   const { at, span, hiddenEntities, setHiddenEntities, hiddenResources, showLosses, setShowLosses, animate, setAnimate, schematic, setSchematic, direction, setDirection, euro, setEuro } = useFilters()
@@ -54,8 +57,9 @@ function Canvas({ site, onOpenLayers }: { site: SiteInfo; onOpenLayers: (target:
   // En vue schématique les symboles restent lisibles de loin : on ne descend pas sous le niveau 1.
   const lod: Lod = schematic ? (Math.max(1, zoomLod) as Lod) : zoomLod
 
-  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(EMPTY)
-  const [selection, setSelection] = useState<Selection | null>(null)
+  const [collapsedList, setCollapsedList] = useRemembered<readonly string[]>('usine.collapsed', NONE)
+  const collapsed = useMemo<ReadonlySet<string>>(() => new Set(collapsedList), [collapsedList])
+  const [selection, setSelection] = useRemembered<Selection | null>('usine.selection', null)
   const [hover, setHover] = useState<string | null>(null)
   const [layout, setLayout] = useState<LayoutResult | null>(null)
 
@@ -112,8 +116,8 @@ function Canvas({ site, onOpenLayers }: { site: SiteInfo; onOpenLayers: (target:
     [structure, entityShown],
   )
 
-  // Nœud mis en avant : survol, sinon sélection.
-  const focusNode = hover ?? (selection?.type === 'node' ? selection.id : null)
+  // Nœud mis en avant : survol, sinon sélection (si elle est encore dessinée : un équipement supprimé ou replié ne grise pas tout le reste).
+  const focusNode = hover ?? (selection?.type === 'node' && layout?.nodes.some((n) => n.id === selection.id) ? selection.id : null)
   const focusEdge = selection?.type === 'edge' ? shown.find((e) => e.id === selection.id) : undefined
   const neighbours = useMemo(() => {
     if (!focusNode && !focusEdge) return null
@@ -228,16 +232,25 @@ function Canvas({ site, onOpenLayers }: { site: SiteInfo; onOpenLayers: (target:
       if (!rf.getNode(id)) { focused.current = wanted; return }
       focused.current = wanted
       setSelection({ type: 'node', id })
+      replaceHash('usine')                       // un rechargement garde ce qu'on regarde alors, sans revenir à l'équipement du lien
       rf.fitView({ nodes: [...around].filter((n) => rf.getNode(n)).map((n) => ({ id: n })), padding: 0.3, maxZoom: 1.3, duration: firstFit.current ? 0 : 600 })
       firstFit.current = false
     }, 150)
     return () => window.clearTimeout(timer)
-  }, [wanted, layout, graph, graphNodes, hiddenEntities, setHiddenEntities, shown, rf])
+  }, [wanted, layout, graph, graphNodes, hiddenEntities, setHiddenEntities, shown, rf, setSelection])
+  const fitKeyRef = useRef(fitKey)
+  fitKeyRef.current = fitKey
   useEffect(() => {
     if (!layout || focusPending) return
     const ids = idsRef.current
     if (ids.length === 0) return
     const timer = window.setTimeout(() => {
+      const saved = firstFit.current ? readView<SavedViewport | null>('usine.viewport', null) : null
+      if (saved?.key === fitKey) {
+        void rf.setViewport(saved)
+        firstFit.current = false
+        return
+      }
       rf.fitView({ nodes: ids.map((id) => ({ id })), padding: 0.08, maxZoom: 1.1, duration: firstFit.current ? 0 : 450 })
       firstFit.current = false
     }, 80)
@@ -247,13 +260,8 @@ function Canvas({ site, onOpenLayers }: { site: SiteInfo; onOpenLayers: (target:
 
   const toggleGroup = useCallback((gid: string) => {
     setSelection(null)
-    setCollapsed((prev) => {
-      const next = new Set(prev)
-      if (next.has(gid)) next.delete(gid)
-      else next.add(gid)
-      return next
-    })
-  }, [])
+    setCollapsedList((prev) => (prev.includes(gid) ? prev.filter((g) => g !== gid) : [...prev, gid]))
+  }, [setSelection, setCollapsedList])
   const focusGroup = useCallback((gid: string) => {
     const g = structure?.groups.get(gid)
     if (!g) return
@@ -296,6 +304,7 @@ function Canvas({ site, onOpenLayers }: { site: SiteInfo; onOpenLayers: (target:
           zoomOnDoubleClick={false}
           onNodeClick={(_, n) => { if (n.type === 'entity') setSelection({ type: 'node', id: n.id }) }}
           onEdgeClick={(_, e) => setSelection({ type: 'edge', id: e.id })}
+          onMoveEnd={(_, v) => { if (!firstFit.current) writeView('usine.viewport', { key: fitKeyRef.current, x: v.x, y: v.y, zoom: v.zoom }) }}
           onPaneClick={() => setSelection(null)}
           onNodeMouseEnter={(_, n) => { if (n.type === 'entity') setHover(n.id) }}
           onNodeMouseLeave={() => setHover(null)}
@@ -322,8 +331,8 @@ function Canvas({ site, onOpenLayers }: { site: SiteInfo; onOpenLayers: (target:
         </button>
         <ViewMenu direction={direction} setDirection={setDirection} schematic={schematic} setSchematic={setSchematic} animate={animate} setAnimate={setAnimate}
           canExpand={collapsed.size > 0} canCollapse={!!structure && !structure.roots.every((r) => collapsed.has(r))}
-          onExpandAll={() => { setSelection(null); setCollapsed(EMPTY) }}
-          onCollapseAll={() => { setSelection(null); if (structure) setCollapsed(new Set(structure.roots)) }} />
+          onExpandAll={() => { setSelection(null); setCollapsedList(NONE) }}
+          onCollapseAll={() => { setSelection(null); if (structure) setCollapsedList(structure.roots) }} />
       </div>
 
       <div className="legend-note" aria-hidden="true">
@@ -348,14 +357,13 @@ function Canvas({ site, onOpenLayers }: { site: SiteInfo; onOpenLayers: (target:
         structure={structure}
         edges={allEdges}
         onClose={() => setSelection(null)}
-        onOpenLayers={onOpenLayers}
         onToggleGroup={toggleGroup}
       />
     </div>
   )
 }
 
-export function FactoryView(props: { site: SiteInfo; onOpenLayers: (target: LayersTarget) => void }) {
+export function FactoryView(props: { site: SiteInfo }) {
   return (
     <ReactFlowProvider>
       <Canvas {...props} />

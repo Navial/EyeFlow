@@ -197,7 +197,7 @@ def test_a_flow_with_three_sources_is_read_with_state_stats_and_events(admin):
     assert s["est_fixed"]["stats"]["gap_pct"] == pytest.approx(-20.0)                  # 8 contre 10 sur les 132 heures où le capteur est la référence
     assert s["rel_manual"]["stats"]["gap_pct"] == pytest.approx(-10.0) and s["rel_manual"]["stats"]["reference_hours"] == 0
     assert s["cpt_future"]["stats"] == {"hours": 0, "total": 0, "reference_hours": 0, "gap_pct": None, "last_ts": None}
-    assert r["reference_shares"]["sensor"] == pytest.approx(1320 / 1608) and r["reference_shares"]["estimate"] == pytest.approx(288 / 1608)
+    assert r["reference_shares"]["sensor"] == pytest.approx(132 / 168) and r["reference_shares"]["estimate"] == pytest.approx(36 / 168)     # part des HEURES
     assert r["reference_shares"]["manual"] == 0
     assert (s["cpt_main"]["kind"], s["est_fixed"]["method"], s["est_fixed"]["params"], s["est_fixed"]["origin"]) == ("sensor", "fixed_rate", {"quantity_per_hour": 8}, "app")
     assert s["cpt_main"]["sensor"] == {"code": "cpt_main", "model": "Compteur X", "protocol": "modbus", "status": "installed", "connection": {},
@@ -327,12 +327,10 @@ def test_costs_carry_the_share_of_the_amount_that_is_estimated(admin, roles):
     daily = j(admin, f"/costs/bill?{WEEK}&granularity=day&group_by=flow")["rows"]
     first = next(r for r in daily if r["flow"] == R and r["t"] == "2026-10-05")
     assert first["estimated_share"] == 1 and next(r for r in daily if r["flow"] == R and r["t"] == "2026-10-11")["estimated_share"] == 0
-    # F1 (osmoseur) : 12 h de capteur à 10 puis 36 h de... l'estimation à 8 ; vue « consommation par équipement »
-    est_cost = sum(8 * price(n) for n in range(FALLBACK_HOUR, HOURS))
-    total = sum(10 * price(n) for n in range(FALLBACK_HOUR)) + est_cost
-    entity = {(r["entity"], r["resource"]): r for r in j(admin, f"/costs/by-entity?{WEEK}")["rows"]}[("osmoseur", "elec")]
-    assert entity["estimated_share"] == pytest.approx(est_cost / total) and entity["cost"] == pytest.approx(total)
-    assert j(admin, f"/costs/by-entity?{WEEK}")["rows"][0]["estimated_share"] >= 0
+    # F1 (osmoseur) : 12 h de capteur à 10 puis 36 h de... l'estimation à 8 ; coût de l'équipement
+    total = sum(10 * price(n) for n in range(FALLBACK_HOUR)) + sum(8 * price(n) for n in range(FALLBACK_HOUR, HOURS))
+    entity = next(r for r in j(admin, f"/entities/osmoseur/flows?{WEEK}")["rows"] if r["resource"] == "elec")
+    assert entity["cost"] == pytest.approx(total)
     assert roles["ouvrier"].get(f"/api/v1/costs/bill?{WEEK}").status_code == 403                    # les routes de coûts gardent leurs droits
     assert roles["viewer"].get(f"/api/v1/costs/bill?{WEEK}").status_code == 200
 

@@ -19,15 +19,15 @@ Ajoutez `--help` à n'importe laquelle pour voir ses options.
 | `reset-password --email E` | donne un mot de passe temporaire |
 | `list-users` | liste les comptes |
 
-## Usines
+## Projets
 
 | Commande | Rôle |
 |---|---|
 | `status` | résume le contenu de la base |
-| `check-config FICHIER` | vérifie un fichier d'usine sans rien changer |
-| `load-config FICHIER` | charge l'usine par défaut, puis les autres ; `--dry-run` pour essayer à blanc |
-| `load-project FICHIER` | installe ou recharge une usine supplémentaire |
-| `load-docs` | charge la documentation livrée dans toutes les usines ; `--project CODE` pour une seule ; `--force` remet le texte et le rangement d'origine, même sur les pages modifiées |
+| `check-config FICHIER` | vérifie un fichier de projet sans rien changer |
+| `load-config FICHIER` | charge le projet par défaut, puis les autres ; `--dry-run` pour essayer à blanc |
+| `load-project FICHIER` | installe ou recharge un projet supplémentaire |
+| `load-docs` | charge la documentation livrée dans tous les projets ; `--project CODE` pour un seul ; `--force` remet le texte et le rangement d'origine, même sur les pages modifiées |
 
 ## Capteurs et calculs
 

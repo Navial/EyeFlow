@@ -34,7 +34,7 @@ export function AlertsView({ params, timezone }: { params: URLSearchParams; time
           ))}
         </ul>
       </nav>
-      {tab === 'alerts' && <AlertsTab key={statusParam ?? ''} initialStatuses={parseStatuses(statusParam)} timezone={timezone} />}
+      {tab === 'alerts' && <AlertsTab key={statusParam ?? ''} initialStatuses={statusParam ? parseStatuses(statusParam) : undefined} timezone={timezone} />}
       {tab === 'rules' && <RulesTab />}
     </div>
   )

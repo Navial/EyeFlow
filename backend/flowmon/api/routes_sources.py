@@ -151,7 +151,7 @@ def _flow_sources(conn, flow: dict, period: Period, tz, names: Names) -> dict:
            WHERE v.source_id = ANY(%(ids)s::int[]) AND v.ts >= %(s)s AND v.ts < %(e)s AND m.source_id IS DISTINCT FROM v.source_id
            GROUP BY v.source_id""", p).fetchall()}
     reference = conn.execute(
-        """SELECT source_id, count(*) AS hours, sum(quantity) AS total FROM measurement
+        """SELECT source_id, count(*) AS hours FROM measurement
            WHERE flow_id = %(flow)s AND ts >= %(s)s AND ts < %(e)s GROUP BY source_id""", p).fetchall()
     latest = conn.execute(
         "SELECT source_id FROM measurement WHERE flow_id = %(flow)s AND ts >= %(s)s AND ts < %(e)s ORDER BY ts DESC LIMIT 1", p).fetchone()
@@ -161,15 +161,12 @@ def _flow_sources(conn, flow: dict, period: Period, tz, names: Names) -> dict:
     kinds = {r["source_id"]: r["kind"] for r in rows}
     code_of = {r["source_id"]: r["code"] for r in rows}
     ref_hours = {r["source_id"]: r["hours"] for r in reference if r["source_id"] is not None}
-    # Parts de la quantité de référence par type de source ; une mesure directe (sans source) compte comme « capteur ».
-    by_kind = {"sensor": 0.0, "estimate": 0.0, "manual": 0.0}
-    counts = dict(by_kind)
+    # Parts des HEURES de référence par type de source, comme la carte de chaque source (« % des heures ») ; une mesure directe (sans source) compte comme « capteur ».
+    by_kind = {"sensor": 0, "estimate": 0, "manual": 0}
     for r in reference:
-        kind = kinds.get(r["source_id"], "sensor")
-        by_kind[kind] += r["total"] or 0.0
-        counts[kind] += r["hours"]
-    total, n = sum(by_kind.values()), sum(counts.values())
-    shares = {k: (v / total if total > 0 else (counts[k] / n if n else 0.0)) for k, v in by_kind.items()}
+        by_kind[kinds.get(r["source_id"], "sensor")] += r["hours"]
+    total = sum(by_kind.values())
+    shares = {k: v / total if total else 0.0 for k, v in by_kind.items()}
     out = []
     for r in rows:
         v, g, sid = values.get(r["source_id"]), gaps.get(r["source_id"]), r["source_id"]

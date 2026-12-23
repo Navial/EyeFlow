@@ -18,7 +18,7 @@ from flowmon.auth.settings import AuthSettings  # noqa: E402
 from flowmon.auth.store import create_user  # noqa: E402
 from flowmon.config import read_config  # noqa: E402
 from flowmon.loader import apply_config, apply_migrations  # noqa: E402
-from helpers import ROOT, URL, call, check_test_db, login, needs_db  # noqa: E402
+from helpers import JSON, ROOT, URL, call, check_test_db, login, needs_db  # noqa: E402
 
 pytestmark = needs_db
 
@@ -79,7 +79,7 @@ def test_create_resource_zone_and_machine_go_straight_to_the_database(setup):
     assert by_resource["polystyrene_preexpanse"]["usage"] == "transit" and by_resource["polystyrene_preexpanse"]["max_quantity"] is None
     text = path.read_text(encoding="utf-8")
     assert 'name: { en: "Shredder", fr: "Broyeur", it: "Trituratore" }' in text and "HYPOTHÈSE" in text
-    assert read_config(path)["_sha256"] == call(client, "GET", "/config")["sha256"]      # fichier = dernier chargement
+    assert read_config(path)["_sha256"][:12] == call(client, "GET", "/site")["config_load"]["sha"]      # fichier = dernier chargement
 
 
 def test_update_entity_and_remove_a_flow(setup):
@@ -221,17 +221,62 @@ def test_invalid_change_leaves_file_and_database_untouched(setup):
     client, path = setup
     before = path.read_bytes()
     model = call(client, "GET", "/config/editable")
-    keep = [{"code": f["code"]} for f in model["flows"] if "panneau_solaire" in (f["from"], f["to"]) and f["code"] != "injection_pv"]
-    err = call(client, "PATCH", "/entities/panneau_solaire", {"name": "PV", "zone": "energie", "flows": keep}, 422)
-    assert err["code"] == "config_invalid" and any("injection_pv" in e for e in err["errors"])
+    keep = [{"code": f["code"]} for f in model["flows"] if "citerne_mazout" in (f["from"], f["to"]) and f["usage"] != "storage"]
+    err = call(client, "PATCH", "/entities/citerne_mazout", {"name": "Cuve", "zone": "energie", "flows": keep}, 422)      # un capteur de niveau sans stock
+    assert err["code"] == "config_invalid" and any("citerne_mazout" in e for e in err["errors"])
     assert path.read_bytes() == before
-    assert call(client, "GET", "/entities/panneau_solaire")["name"] != "PV"
+    assert call(client, "GET", "/entities/citerne_mazout")["name"] != "Cuve"
     assert call(client, "POST", "/zones", {"code": "energie", "name": "Doublon"}, 409)["code"] == "edit_conflict"
     call(client, "POST", "/zones", {"code": "Zone B", "name": "Mauvais code"}, 422)
     assert call(client, "PATCH", "/entities/fantome", {"name": "?"}, 404)["code"] == "not_found"
     call(client, "POST", "/resources", {"code": "x", "name": "X", "unit": "kg", "category": "autre", "color": "#000000"}, 422)
     call(client, "POST", "/zones", {"code": "z", "name": {"de": "Zone"}}, 422)                  # langue inconnue
     assert path.read_bytes() == before
+
+
+def test_deleting_hides_everywhere_and_keeps_the_history_and_the_past_bill(setup):
+    client, path = setup
+    before = path.read_bytes()
+    with psycopg.connect(URL, autocommit=True) as conn:                                     # une heure d'achat d'électricité et une heure d'injection
+        conn.execute("""INSERT INTO measurement (ts, flow_id, quantity) SELECT '2026-06-01 10:00+00', flow_id, 100 FROM flow
+                        WHERE code IN ('injection_pv', 'panneau_solaire>tableau_elec:elec')""")
+    bill = lambda: call(client, "GET", "/costs/bill?from=2026-06-01&to=2026-06-02&group_by=flow&granularity=total")["rows"]
+    past = bill()
+    assert [r["flow"] for r in past] == ["injection_pv"] and past[0]["cost"] < 0
+
+    # refusé, en nommant ce qui bloque : zone occupée, ressource utilisée, flux lu par une estimation
+    err = call(client, "DELETE", "/zones/energie", None, 409)
+    assert err["code"] == "in_use" and any("solaire" in e.lower() for e in err["errors"])
+    err = call(client, "DELETE", "/resources/elec", None, 409)
+    assert err["code"] == "in_use" and all(" → " in e for e in err["errors"])
+    err = call(client, "DELETE", "/flows/citerne_mazout>chaudiere:mazout", None, 409)
+    assert err["code"] == "in_use" and any("Tableau" in e or "board" in e.lower() for e in err["errors"])
+    call(client, "DELETE", "/entities/citerne_mazout", None, 409)
+    call(client, "DELETE", "/entities/fantome", None, 404)
+    call(client, "DELETE", "/flows/fantome", None, 404)
+    assert path.read_bytes() == before
+
+    out = call(client, "DELETE", "/entities/panneau_solaire")                              # avec ses 2 flux et le prix de l'injection
+    assert out["deactivated"] == {"entities": ["panneau_solaire"], "flows": ["injection_pv", "panneau_solaire>tableau_elec:elec"]} and out["warnings"] == []
+    graph = call(client, "GET", "/graph")
+    assert all(n["code"] != "panneau_solaire" for n in graph["nodes"]) and all(e["code"] != "injection_pv" for e in graph["edges"])
+    lines = next(r for r in call(client, "GET", "/pricing/overview")["resources"] if r["code"] == "elec")["lines"]
+    assert all(ln["entity"] != "panneau_solaire" and ln["flow"] != "injection_pv" for ln in lines)
+    assert bill() == past                                                                    # la facture passée ne change pas
+    assert read_config(path)["_warnings"] is not None and "HYPOTHÈSE" in path.read_text(encoding="utf-8")
+
+    call(client, "POST", "/zones", {"code": "vide", "name": "Vide"}, 201)
+    call(client, "DELETE", "/zones/vide")
+    assert all(z["code"] != "vide" for z in call(client, "GET", "/zones"))
+    call(client, "POST", "/resources", {"code": "azote", "name": "Azote", "unit": "Nm3", "category": "utility", "color": "#123456"}, 201)
+    call(client, "DELETE", "/resources/azote")
+    assert next(r for r in call(client, "GET", "/resources") if r["code"] == "azote")["active"] is False      # gardée pour nommer la facture passée
+    assert all(r["code"] != "azote" for r in call(client, "GET", "/graph")["resources"])
+
+    path.write_bytes(before)                                                                 # remis dans le fichier : tout revient, historique compris
+    call(client, "POST", "/zones", {"code": "retour", "name": "Retour"}, 201)
+    assert any(n["code"] == "panneau_solaire" for n in call(client, "GET", "/graph")["nodes"])
+    path.write_bytes(before)
 
 
 def test_viewer_cannot_edit(setup):
@@ -242,6 +287,7 @@ def test_viewer_cannot_edit(setup):
         assert other.put("/api/v1/order", json={"kind": "groups", "codes": ["energy"]}).status_code == 403
         assert other.get("/api/v1/config/editable").status_code == 403
         assert other.post("/api/v1/zones", json={"code": "z", "name": "Z"}).status_code == 403
+        assert other.request("DELETE", "/api/v1/zones/energie", headers=JSON).status_code == 403
     assert path.read_bytes() == before
 
 
@@ -250,4 +296,3 @@ def test_without_config_file_the_api_stays_read_only():
         assert c.get("/api/v1/config/editable").json()["enabled"] is False
         r = c.post("/api/v1/zones", json={"code": "z", "name": "Z"})
         assert r.status_code == 409 and r.json()["code"] == "edit_disabled"
-

@@ -133,7 +133,7 @@ def _apply(request: Request, conn, mutate: Callable[[str], str], actor: dict | N
     try:
         result = editor.change(conn, mutate, journal if audit_with is not None else None, now=getattr(request.app.state, "clock", utc_now)())
     except ce.EditError as exc:
-        raise ApiError(exc.status, exc.code or EDIT_CODES.get(exc.status, "edit_invalid"), str(exc)) from None
+        raise ApiError(exc.status, exc.code or EDIT_CODES.get(exc.status, "edit_invalid"), str(exc), extra={"errors": exc.errors} if exc.errors else None) from None
     except ConfigError as exc:
         raise ApiError(422, "config_invalid", "The configuration would no longer be valid", extra={"errors": exc.errors}) from None
     except LoaderError as exc:
@@ -337,8 +337,57 @@ def create_flow(body: FlowCreate, request: Request, conn=Depends(get_conn), user
 
 @router.patch("/entities/{code}", summary="Modifier un équipement et ses flux (un flux retiré est désactivé, son historique reste)")
 def update_entity(code: str, body: EntityIn, request: Request, conn=Depends(get_conn), user=Depends(require_permission("config.edit"))):
+    if body.flows is not None:
+        _refuse_if_estimated_from(conn, set(_file_flows(request, code)) - {f.code for f in body.flows})
     return {"code": code, **_apply(request, conn, lambda t: ce.upsert_entity(t, code, _fields(body), _flows(body), False), user,
                                    _audit_item("entities", "entity", ENTITY_FIELDS, code, False))}
+
+
+# ----------------------------------------------------------------------------- suppressions
+def _refuse_if_estimated_from(conn, codes: set[str]) -> None:
+    """Une estimation d'un AUTRE flux qui lit un flux supprimé s'arrêterait sans bruit : on refuse, en nommant ces estimations (409 `in_use`)."""
+    rows = conn.execute("""SELECT s.name, s.code, s.params, fe.name AS from_name, te.name AS to_name FROM flow_source s
+                            JOIN flow f ON f.flow_id = s.flow_id JOIN entity fe ON fe.code = f.from_entity JOIN entity te ON te.code = f.to_entity
+                           WHERE f.active AND s.kind = 'estimate' AND s.status <> 'retired' AND f.code <> ALL(%s::text[]) ORDER BY s.code""", (list(codes),)).fetchall()
+    used = [r for r in rows if codes & {(r["params"] or {}).get("flow"), (r["params"] or {}).get("running_flow"), *((r["params"] or {}).get("ignore") or [])}]
+    if used:
+        raise ApiError(409, "in_use", "Another flow is estimated from this one",
+                       extra={"errors": [f"{r['name'] or r['code']} ({r['from_name']} → {r['to_name']})" for r in used]})
+
+
+def _file_flows(request: Request, entity: str) -> list[str]:
+    editor = editor_of(request)
+    return [] if editor is None else [f["code"] for f in ce.entity_flows(ce.load(editor.read()), entity)]
+
+
+def _delete(request: Request, conn, user, noun: str, section: str, code: str, remove: Callable[[str, str], str], flows: list[str]) -> dict:
+    """Retire l'élément du fichier et le masque partout. Rien n'est effacé en base : les mesures et la facture passée restent."""
+    _refuse_if_estimated_from(conn, set(flows))
+
+    def journal(before: dict, after: dict):
+        item = _item_of(before, section, code) or {}
+        return (f"config.{noun}_delete", (noun, code, audit.label_of(item.get("name"))), {"flows_removed": sorted(flows)} if noun == "entity" and flows else {})
+    return {"code": code, **_apply(request, conn, lambda text: remove(text, code), user, journal)}
+
+
+@router.delete("/resources/{code}", summary="Supprimer une ressource qu'aucun flux n'utilise (409 `in_use` sinon) ; son historique reste en base")
+def delete_resource(code: str, request: Request, conn=Depends(get_conn), user=Depends(require_permission("config.edit"))):
+    return _delete(request, conn, user, "resource", "resources", code, ce.remove_resource, [])
+
+
+@router.delete("/zones/{code}", summary="Supprimer une zone vide (409 `in_use` sinon)")
+def delete_zone(code: str, request: Request, conn=Depends(get_conn), user=Depends(require_permission("config.edit"))):
+    return _delete(request, conn, user, "zone", "zones", code, ce.remove_zone, [])
+
+
+@router.delete("/entities/{code}", summary="Supprimer un équipement et ses flux ; leurs mesures restent en base")
+def delete_entity(code: str, request: Request, conn=Depends(get_conn), user=Depends(require_permission("config.edit"))):
+    return _delete(request, conn, user, "entity", "entities", code, ce.remove_entity, _file_flows(request, code))
+
+
+@router.delete("/flows/{code}", summary="Supprimer un flux ; ses mesures restent en base")
+def delete_flow(code: str, request: Request, conn=Depends(get_conn), user=Depends(require_permission("config.edit"))):
+    return _delete(request, conn, user, "flow", "flows", code, ce.remove_flow, [code])
 
 
 class OrderIn(_In):

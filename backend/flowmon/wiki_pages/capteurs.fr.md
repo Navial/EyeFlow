@@ -40,7 +40,7 @@ Plus bas sur la même page, **Jetons d'envoi** : un nom, puis **Créer un jeton*
 
 ![Les capteurs à vérifier et les jetons d'envoi](img:admin-jetons.png)
 
-Le jeton complet ne s'affiche **qu'une fois**. Copiez-le tout de suite dans le réglage du collecteur, et nulle part ailleurs : il se traite comme un mot de passe. Faites-en un par collecteur. Il ne vaut que pour l'usine où il a été créé.
+Le jeton complet ne s'affiche **qu'une fois**. Copiez-le tout de suite dans le réglage du collecteur, et nulle part ailleurs : il se traite comme un mot de passe. Faites-en un par collecteur. Il ne vaut que pour le projet où il a été créé.
 
 ## 3. Régler le collecteur
 

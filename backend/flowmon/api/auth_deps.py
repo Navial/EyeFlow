@@ -148,7 +148,7 @@ ACCOUNT_PERMISSIONS = frozenset({"users.manage", "audit.read"})
 costs_visible = permission_flag("finance.read")
 
 # Champs d'une réponse qui portent des euros ou des prix : retirés pour un rôle sans `finance.read`.
-COST_KEYS = frozenset({"cost", "unit_price", "price_period", "gain", "unit_price_avg", "uncosted_hours", "input_costs", "input_cost_total"})
+COST_KEYS = frozenset({"cost", "unit_price", "price_period", "gain", "unit_price_avg", "uncosted_hours"})
 
 
 def hide_costs(visible: bool, data):

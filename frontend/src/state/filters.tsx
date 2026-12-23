@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { Direction } from '../features/factory/layout'
 import { useIsCompact, useIsPortrait } from '../lib/useMedia'
+import { useRemembered } from './remember'
 import { loadScoped, parseStored, resolveDirection, resolveSchematic, saveScoped, type Stored } from './storage'
 
 /** Filtres partagés par toutes les vues (le format mémorisé et ses valeurs par défaut sont dans `storage.ts`). */
@@ -44,8 +45,8 @@ const Ctx = createContext<FiltersApi | null>(null)
 /** `scope` : code du projet affiché (null = projet par défaut) ; ses éléments masqués sont mémorisés à part. */
 export function FiltersProvider({ children, scope = null }: { children: ReactNode; scope?: string | null }) {
   const [stored, setStored] = useState<Stored>(() => load(scope))
-  const [at, setAt] = useState<number | null>(null)
-  const [span, setSpan] = useState<'hour' | 'day'>('hour')
+  const [at, setAt] = useRemembered<number | null>('usine.at', null)
+  const [span, setSpan] = useRemembered<'hour' | 'day'>('usine.span', 'hour')
   const compact = useIsCompact()
   // Un schéma vertical n'a de sens que sur un écran haut : téléphone tenu en travers = flux de gauche à droite.
   const portrait = useIsPortrait()

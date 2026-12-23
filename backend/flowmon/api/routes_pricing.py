@@ -101,7 +101,8 @@ def overview(conn=Depends(get_conn), site=Depends(get_site), names: Names = Depe
     tz, now = site["tz"], _site_now(site)
     resources = conn.execute(
         """SELECT r.code, r.name, r.unit, r.category, r.color, r.icon, r.valuation FROM resource r
-           LEFT JOIN resource_group g ON g.code = r.category ORDER BY COALESCE(g.position, 99), r.category, r.position, r.code""").fetchall()
+           LEFT JOIN resource_group g ON g.code = r.category WHERE r.active
+           ORDER BY COALESCE(g.position, 99), r.category, r.position, r.code""").fetchall()
     by_resource: dict[str, list[dict]] = {}
     for ln in pricing.lines(conn, tz, now, limit=0):
         by_resource.setdefault(ln["resource"], []).append(ln)

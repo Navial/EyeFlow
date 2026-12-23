@@ -1,5 +1,6 @@
 import { useMemo, type ReactNode } from 'react'
 import type { GraphResponse, Resource, SiteInfo } from '../../api/types'
+import { FlowLink } from '../../components/FlowLink'
 import { Pencil, X } from 'lucide-react'
 import { useAuth } from '../../auth/AuthContext'
 import { canEditConfig } from '../../auth/model'
@@ -31,7 +32,6 @@ interface Props {
   structure: Structure | null
   edges: DisplayEdge[]
   onClose: () => void
-  onOpenLayers: (target: LayersTarget) => void
   onToggleGroup: (groupId: string) => void
 }
 
@@ -94,7 +94,7 @@ function GainSection({ rows, nameOf, labelOf, fmt }: { rows: DisplayEdge[]; name
   )
 }
 
-function FlowList({ title, rows, nameOf, otherEnd, fmt }: { title: string; rows: DisplayEdge[]; nameOf: (r: string) => string; otherEnd: (r: DisplayEdge) => string; fmt: Fmt }) {
+function FlowList({ title, rows, nameOf, otherEnd, pathOf, fmt }: { pathOf: (r: DisplayEdge) => string; title: string; rows: DisplayEdge[]; nameOf: (r: string) => string; otherEnd: (r: DisplayEdge) => string; fmt: Fmt }) {
   const t = useT()
   if (rows.length === 0) return null
   return (
@@ -104,7 +104,7 @@ function FlowList({ title, rows, nameOf, otherEnd, fmt }: { title: string; rows:
         {rows.map((r) => (
           <li key={r.id}>
             <ResIcon resource={r.resource} color={r.color} fmt={fmt} />
-            <span className="fl-name">{nameOf(r.resource)}{r.isLoss && <em> ({t('edge.loss')})</em>}<small className="muted">{otherEnd(r)}</small>{isMixed(r.estimatedShare) && <ShareNote share={r.estimatedShare} block />}</span>
+            <span className="fl-name">{nameOf(r.resource)}{r.isLoss && <em> ({t('edge.loss')})</em>}<small className="muted">{otherEnd(r)}{r.count === 1 && <FlowLink flow={r.codes[0]} path={pathOf(r)} />}</small>{isMixed(r.estimatedShare) && <ShareNote share={r.estimatedShare} block />}</span>
             <span className="fl-val">
               <Prov share={r.estimatedShare}>{fmtQty(r.quantity, r.unit)}</Prov>
               {r.valued && <Money cost={r.cost} currency={fmt.currency} share={r.estimatedShare} />}
@@ -116,10 +116,7 @@ function FlowList({ title, rows, nameOf, otherEnd, fmt }: { title: string; rows:
   )
 }
 
-/** Où mène le bouton du panneau : la fiche pour un équipement, sinon la vue d'ensemble de la ressource. */
-export type LayersTarget = { resource: string } | { entity: string }
-
-export function DetailPanel({ site, graph, selection, structure, edges, onClose, onOpenLayers, onToggleGroup }: Props) {
+export function DetailPanel({ site, graph, selection, structure, edges, onClose, onToggleGroup }: Props) {
   const t = useT()
   const editor = useEditor()
   // Crayon : seulement si l'API sait modifier le fichier d'usine et si le compte en a le droit.
@@ -131,6 +128,13 @@ export function DetailPanel({ site, graph, selection, structure, edges, onClose,
     if (!structure) return id
     if (id.startsWith('g:')) return structure.groups.get(id.slice(2))?.label ?? id
     return structure.nodes.get(id.slice(2))?.name ?? id
+  }
+
+  const pathOf = (e: DisplayEdge) => `${labelOfNode(e.source)} → ${labelOfNode(e.target)}`
+  const codePath = (code: string): string => {
+    const f = graph?.edges.find((x) => x.code === code)
+    const name = (c: string) => graph?.nodes.find((n) => n.code === c)?.name ?? c
+    return f ? `${name(f.from_entity)} → ${name(f.to_entity)}` : code
   }
 
   const roles = useMemo(() => (graph ? nodeRoles(graph) : null), [graph])
@@ -208,7 +212,7 @@ export function DetailPanel({ site, graph, selection, structure, edges, onClose,
         {e.count > 1 && (
           <section className="panel-sec">
             <h3>{t('panel.mergedDetail')}</h3>
-            <ul className="flow-list">{e.codes.map((c) => <li key={c}><span className="fl-name code">{c}</span></li>)}</ul>
+            <ul className="flow-list">{e.codes.map((c) => <li key={c}><a className="fl-name" href={routeHref('flux', { flow: c })}>{codePath(c)}</a></li>)}</ul>
           </section>
         )}
       </>
@@ -223,8 +227,8 @@ export function DetailPanel({ site, graph, selection, structure, edges, onClose,
     body = (
       <>
         <button className="btn" onClick={() => onToggleGroup(content.groupId)}>{t('panel.expandZone')}</button>
-        <FlowList title={t('io.input')} rows={content.related.filter((e) => e.target === content.id)} nameOf={nameOf} otherEnd={(e) => `← ${labelOfNode(e.source)}`} fmt={fmt} />
-        <FlowList title={t('io.output')} rows={content.related.filter((e) => e.source === content.id)} nameOf={nameOf} otherEnd={(e) => `→ ${labelOfNode(e.target)}`} fmt={fmt} />
+        <FlowList title={t('io.input')} rows={content.related.filter((e) => e.target === content.id)} nameOf={nameOf} pathOf={pathOf} otherEnd={(e) => `← ${labelOfNode(e.source)}`} fmt={fmt} />
+        <FlowList title={t('io.output')} rows={content.related.filter((e) => e.source === content.id)} nameOf={nameOf} pathOf={pathOf} otherEnd={(e) => `→ ${labelOfNode(e.target)}`} fmt={fmt} />
       </>
     )
   } else {
@@ -255,9 +259,9 @@ export function DetailPanel({ site, graph, selection, structure, edges, onClose,
           </section>
         )}
         <EquipmentDocSection code={n.code} legacy={n.description} />
-        <FlowList title={t('io.input')} rows={inflow} nameOf={nameOf} otherEnd={(e) => `← ${labelOfNode(e.source)}`} fmt={fmt} />
-        <FlowList title={t('io.output')} rows={outflow.filter((e) => !e.isLoss)} nameOf={nameOf} otherEnd={(e) => `→ ${labelOfNode(e.target)}`} fmt={fmt} />
-        <FlowList title={t('io.losses')} rows={outflow.filter((e) => e.isLoss)} nameOf={nameOf} otherEnd={(e) => `→ ${labelOfNode(e.target)}`} fmt={fmt} />
+        <FlowList title={t('io.input')} rows={inflow} nameOf={nameOf} pathOf={pathOf} otherEnd={(e) => `← ${labelOfNode(e.source)}`} fmt={fmt} />
+        <FlowList title={t('io.output')} rows={outflow.filter((e) => !e.isLoss)} nameOf={nameOf} pathOf={pathOf} otherEnd={(e) => `→ ${labelOfNode(e.target)}`} fmt={fmt} />
+        <FlowList title={t('io.losses')} rows={outflow.filter((e) => e.isLoss)} nameOf={nameOf} pathOf={pathOf} otherEnd={(e) => `→ ${labelOfNode(e.target)}`} fmt={fmt} />
         {storage && <StockSection entity={content.code} storage={storage} unit={resources.get(storage.resource)?.unit ?? ''} timezone={site.timezone} currency={fmt.currency} />}
       </>
     )
@@ -287,9 +291,9 @@ export function DetailPanel({ site, graph, selection, structure, edges, onClose,
       </header>
       <div className="panel-body">
         {(openEntity || openResource) && (
-          <button className="btn btn-primary panel-open" onClick={() => onOpenLayers(openEntity ? { entity: openEntity } : { resource: openResource! })}>
+          <a className="btn btn-primary panel-open" href={routeHref('consommations', openEntity ? { entity: openEntity } : { resource: openResource! })}>
             {t(openEntity ? 'panel.openSheet' : 'panel.openLayers')}
-          </button>
+          </a>
         )}
         {body}
       </div>

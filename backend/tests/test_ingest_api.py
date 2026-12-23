@@ -224,9 +224,7 @@ def test_a_batch_is_accepted_line_by_line_and_the_hours_reach_the_flow_values(ad
     src = {s["code"]: s for s in listed["sources"]}["cpt_idx"]
     assert src["stats"]["hours"] == 3 and src["stats"]["total"] == 63.0 and src["sensor"]["nature"] == "index" and src["sensor"]["factor"] == 2
     assert listed["current_reference"] == "cpt_idx" and listed["reference_shares"]["sensor"] == 1.0
-    totals = call(admin, "GET", f"/totals?flows={F4}&from=2026-10-28&to=2026-10-29")["rows"][0]           # la valeur est visible dans les lectures de l'application
-    assert totals["flow_code"] == F4 and totals["total"] == 63.0 and totals["hours"] == 3
-    series = call(admin, "GET", f"/series?flows={F4}&from=2026-10-28&to=2026-10-29")["series"][0]
+    series = call(admin, "GET", f"/series?flows={F4}&from=2026-10-28&to=2026-10-29")["series"][0]           # la valeur est visible dans les lectures de l'application
     assert [p[1] if isinstance(p, list) else p.get("v", p.get("quantity")) for p in series["points"]] == [20.0, 40.0, 3.0]
     assert sql("SELECT count(*) AS n FROM measurement WHERE source_id IS NULL")[0]["n"] == 0
 

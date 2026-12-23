@@ -88,7 +88,7 @@ describe('onglet Capteurs', () => {
   })
   it('aucun capteur : le dit, et le bouton d’ajout reste là', () => {
     const out = html([])
-    expect(out).toContain('Aucun capteur dans cette usine')
+    expect(out).toContain('Aucun capteur dans ce projet')
     expect(out).toContain('Ajouter un capteur')
   })
   it('jetons : nom, début du jeton (jamais le secret), dernier usage, révocation ; les actifs d’abord', () => {

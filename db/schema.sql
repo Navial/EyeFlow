@@ -1071,3 +1071,11 @@ $$;
 -- `file` = déclaré par le fichier d'usine, `app` = créé ou modifié dans l'application. Un capteur `app` n'est JAMAIS modifié ni retiré par le rechargement du
 -- fichier d'usine (même règle que `flow_source.origin`). Sert aux capteurs de niveau d'un stock ; ceux d'un flux sont portés par leur source.
 ALTER TABLE sensor ADD COLUMN IF NOT EXISTS origin TEXT NOT NULL DEFAULT 'file' CONSTRAINT sensor_origin_check CHECK (origin IN ('file', 'app'));
+
+-- =====================================================================
+-- SECTION 17 — RESSOURCES ET ZONES RETIRÉES DU PROJET (identique à db/migrations/030_hidden_items.sql)
+-- =====================================================================
+-- Comme `entity.active` et `flow.active` : ce qui n'est plus dans le fichier est masqué, jamais effacé. La facture des mois passés a encore besoin du nom de la
+-- ressource et de la frontière (`boundary`) de la zone.
+ALTER TABLE resource ADD COLUMN IF NOT EXISTS active BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE zone     ADD COLUMN IF NOT EXISTS active BOOLEAN NOT NULL DEFAULT TRUE;

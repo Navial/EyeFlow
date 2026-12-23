@@ -3,7 +3,7 @@ title: Sauvegarder et restaurer
 parent: technique
 order: 50
 ---
-Deux choses à sauvegarder : la **base** (mesures, comptes, prix, documentation, journal) et les **fichiers des usines**. Gardez aussi une copie du fichier `.env` dans un coffre-fort de mots de passe.
+Deux choses à sauvegarder : la **base** (mesures, comptes, prix, documentation, journal) et les **fichiers des projets**. Gardez aussi une copie du fichier `.env` dans un coffre-fort de mots de passe.
 
 ## Sauvegarder
 

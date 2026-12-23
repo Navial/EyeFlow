@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import { apiUrl } from '../../api/client'
 import { useCostBill, useResources } from '../../api/queries'
 import type { SiteInfo } from '../../api/types'
@@ -11,7 +11,8 @@ import { useTheme } from '../../state/theme'
 import { OTHERS_COLOR } from '../layers/palette'
 import { Collapsible } from '../../components/Collapsible'
 import { SortableSections } from '../../components/SortableSections'
-import { refillsHref } from '../../state/route'
+import { useRemembered } from '../../state/remember'
+import { refillsHref, routeHref } from '../../state/route'
 import { useRefills } from '../refills/hooks'
 import { pendingRefills } from '../refills/model'
 import { BillChart } from './CostCharts'
@@ -31,9 +32,9 @@ export function CostsView({ site }: { site: SiteInfo }) {
   const t = useT()
   const { resolved } = useTheme()
   const tz = site.timezone
-  const resourcesQ = useResources()
-  const [preset, setPreset] = useState<Preset>('30d')
-  const [custom, setCustom] = useState<{ from: string; to: string } | null>(null)
+  const resourcesQ = useResources(true)
+  const [preset, setPreset] = useRemembered<Preset>('facture.preset', '30d')
+  const [custom, setCustom] = useRemembered<{ from: string; to: string } | null>('facture.custom', null)
 
   const endExclusive = site.measurements?.end_exclusive ? Date.parse(site.measurements.end_exclusive) : null
   const lastDate = endExclusive === null ? null : localDate(endExclusive - HOUR, tz)
@@ -68,6 +69,8 @@ export function CostsView({ site }: { site: SiteInfo }) {
     for (const r of resources) m.set(r.code, { name: r.name, color: r.color })
     return m
   }, [resources])
+  // Une ressource supprimée reste sur les factures passées, mais n'a plus d'écran où aller.
+  const gone = new Set(resources.filter((r) => r.active === false).map((r) => r.code))
   const unitOf = (code: string) => prettyUnit(resources.find((r) => r.code === code)?.unit ?? '')
 
   const currency = billQ.data?.meta.currency ?? 'EUR'
@@ -161,7 +164,7 @@ export function CostsView({ site }: { site: SiteInfo }) {
               <tbody>
                 {totals.map((r) => (
                   <tr key={r.resource}>
-                    <td><span className="sw" style={{ background: looks.get(r.resource)?.color ?? OTHERS_COLOR[resolved] }} />{looks.get(r.resource)?.name ?? r.resource}</td>
+                    <td><span className="sw" style={{ background: looks.get(r.resource)?.color ?? OTHERS_COLOR[resolved] }} />{gone.has(r.resource) ? looks.get(r.resource)?.name : <a href={routeHref('consommations', { resource: r.resource })} title={t('link.resource')}>{looks.get(r.resource)?.name ?? r.resource}</a>}</td>
                     <td className="num"><Prov share={r.estimatedShare}>{r.quantity === null ? '—' : `${fmtNumber(r.quantity)} ${unitOf(r.resource)}`}</Prov></td>
                     <td className="num">{r.cost === null ? t('costs.noTariff') : <Prov share={r.estimatedShare}>{money(r.cost)}</Prov>}{r.cost !== null && isMixed(r.estimatedShare) && <ShareNote share={r.estimatedShare} block />}</td>
                     <td className="num">{r.share === null ? '—' : fmtPercent(r.share)}</td>

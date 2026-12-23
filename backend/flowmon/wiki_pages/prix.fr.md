@@ -7,7 +7,7 @@ order: 60
 
 ![Les prix d'une ressource](img:prix-fiche.png)
 
-À gauche, les ressources et leur prix du moment. Une ressource **sans prix** n'a pas de coût calculé : son coût est inconnu, pas nul. À droite, les prix de la ressource choisie.
+À gauche, les ressources et leur prix du moment. Une ressource **sans prix** n'a pas de coût calculé : son coût est inconnu, pas nul. Quand une ressource a plusieurs prix sans prix général, la liste montre le plus bas et le plus haut. À droite, les prix de la ressource choisie.
 
 ## Où s'applique un prix
 
@@ -33,7 +33,7 @@ Si plusieurs prix conviennent, **le plus précis l'emporte**. Un prix peut être
 
 **Changer le prix** ou **Ajouter un prix** ouvre un assistant : où, comment, puis la valeur et sa **date de début**.
 
-**On ne réécrit jamais le passé** : la nouvelle version commence à sa date, l'ancienne s'arrête là, et les coûts déjà calculés ne bougent pas. Une version saisie par erreur se corrige ou se supprime dans l'**Historique**. Une version marquée « Fichier d'usine » ne se modifie pas ici : ajoutez une version par-dessus.
+**On ne réécrit jamais le passé** : la nouvelle version commence à sa date, l'ancienne s'arrête là, et les coûts déjà calculés ne bougent pas. Une version saisie par erreur se corrige ou se supprime dans l'**Historique**. Une version marquée « Fichier du projet » ne se modifie pas ici : ajoutez une version par-dessus.
 
 Pour une **grille horaire**, créez vos plages (nom et prix) puis peignez-les sur la semaine. Les 168 heures doivent être remplies.
 

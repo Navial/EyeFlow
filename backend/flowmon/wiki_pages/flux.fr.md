@@ -24,13 +24,15 @@ Les pastilles au-dessus du tableau (**Sans valeur**, **Capteur à vérifier**, *
 
 ## La fiche en trois étapes
 
+Sous le titre, des liens mènent aux fiches des deux équipements et, si vous pouvez corriger les données, aux [valeurs heure par heure](wiki:donnees).
+
 ### 1. Trajet
 
 ![L'étape Trajet](img:flux-trajet.png)
 
 La ressource, le départ, l'arrivée, l'[usage](wiki:notions) et un **maximum** facultatif : la quantité par heure à ne pas dépasser, ou la capacité s'il s'agit d'un stock. Un dépassement ouvre une [alerte](wiki:regles-alertes). Pour un stock, on règle aussi ici le **seuil de stock bas**.
 
-Le départ, l'arrivée et la ressource ne changent plus après la création : ils identifient l'historique. Pour un autre trajet, créez un nouveau flux.
+Le départ, l'arrivée et la ressource ne changent plus après la création : ils identifient l'historique. Pour un autre trajet, créez un nouveau flux. **Supprimer** retire le flux des écrans sans effacer son [historique](wiki:ajouter).
 
 ### 2. Valeur
 

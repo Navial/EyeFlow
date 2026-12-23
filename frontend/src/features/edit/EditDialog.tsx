@@ -9,6 +9,7 @@ import { fmtNumber, prettyUnit } from '../../lib/format'
 import { GROUP_ORDER, entityIcon, groupLabel, resourceIcon } from '../../lib/icons'
 import { useIconColor } from '../../state/theme'
 import { CODE_RE, codeFromName, displayName, nameTakenBy, parseQuantity, singleName, uniqueCode } from './codes'
+import { DeleteItem } from './DeleteItem'
 import { useEditor, type EditTarget, type Notice } from './EditContext'
 import { IconPicker } from './IconPicker'
 import { useAuth } from '../../auth/AuthContext'
@@ -166,7 +167,7 @@ function useSubmit(kind: SaveKind, code: string | null, onSaved: (n: Notice) => 
   return { submit, pending: save.isPending, message, errors }
 }
 
-function Footer({ s, onCancel }: { s: ReturnType<typeof useSubmit>; onCancel: () => void }) {
+function Footer({ s, onCancel, remove }: { s: ReturnType<typeof useSubmit>; onCancel: () => void; remove?: ReactNode }) {
   const t = useT()
   return (
     <footer className="modal-foot">
@@ -177,6 +178,7 @@ function Footer({ s, onCancel }: { s: ReturnType<typeof useSubmit>; onCancel: ()
         </div>
       )}
       <div className="modal-actions">
+        {remove}
         <span className="muted modal-note">{t('edit.note')}</span>
         <button type="button" className="btn" onClick={onCancel}>{t('edit.cancel')}</button>
         <button type="submit" className="btn btn-solid" disabled={s.pending}>{s.pending ? t('edit.saving') : t('edit.save')}</button>
@@ -274,7 +276,9 @@ function ResourceForm({ model, code, onCancel, onSaved }: FormProps) {
         </Field>
         <Field label={t('edit.description')} wide><textarea rows={2} value={description} onChange={(e) => setDescription(e.target.value)} /></Field>
       </div>
-      <Footer s={s} onCancel={onCancel} />
+      <Footer s={s} onCancel={onCancel} remove={code && existing && (
+        <DeleteItem kind="resources" code={code} name={displayName(existing.name, lang, code)} onDeleted={onSaved} />
+      )} />
     </form>
   )
 }
@@ -333,7 +337,9 @@ function ZoneForm({ model, code, onCancel, onSaved }: FormProps) {
         <Field label={t('edit.description')} wide><textarea rows={2} value={description} onChange={(e) => setDescription(e.target.value)} /></Field>
         {!code && <p className="muted is-wide">{t('edit.zoneEmptyHint')}</p>}
       </div>
-      <Footer s={s} onCancel={onCancel} />
+      <Footer s={s} onCancel={onCancel} remove={code && existing && (
+        <DeleteItem kind="zones" code={code} name={displayName(existing.name, lang, code)} onDeleted={onSaved} />
+      )} />
     </form>
   )
 }
@@ -582,7 +588,10 @@ function EntityForm({ model, code, onCancel, onSaved }: FormProps) {
           </div>
         </fieldset>
       </div>
-      <Footer s={s} onCancel={onCancel} />
+      <Footer s={s} onCancel={onCancel} remove={code && existing && (
+        <DeleteItem kind="entities" code={code} name={displayName(existing.name, lang, code)}
+          flows={current.map((f) => `${entityName.get(f.from) ?? f.from} → ${entityName.get(f.to) ?? f.to} (${resourceName.get(f.resource) ?? f.resource})`)} onDeleted={onSaved} />
+      )} />
     </form>
   )
 }

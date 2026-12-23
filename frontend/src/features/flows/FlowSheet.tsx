@@ -3,13 +3,15 @@ import { useEffect, useRef, type ReactNode } from 'react'
 import { useFlowsOverview } from '../../api/flows'
 import { useResources } from '../../api/queries'
 import type { FlowOverview } from '../../api/types'
+import { useAuth } from '../../auth/AuthContext'
+import { canCorrectData } from '../../auth/model'
 import { ErrorText } from '../../components/ErrorText'
 import { Icon } from '../../components/Icon'
 import { useT, type TKey } from '../../i18n'
 import { routeHref } from '../../state/route'
 import { SourcesSection } from '../sources/SourcesSection'
 import { ControlStep } from './ControlStep'
-import { alertCount, pathLabel, usageSummary, STEPS, type Step } from './model'
+import { alertCount, fromName, pathLabel, toName, usageSummary, STEPS, type Step } from './model'
 import { OriginBadge, ResourceLabel } from './parts'
 import { TrajetStep } from './TrajetStep'
 
@@ -60,6 +62,7 @@ export function FlowSheet({ code, step }: { code: string; step: Step }) {
   const q = useFlowsOverview()
   const resQ = useResources()
   const title = useRef<HTMLHeadingElement>(null)
+  const canCorrect = canCorrectData(useAuth().state)
   const flow: FlowOverview | undefined = q.data?.find((f) => f.code === code)
   const resource = resQ.data?.find((r) => r.code === flow?.resource)
 
@@ -104,6 +107,11 @@ export function FlowSheet({ code, step }: { code: string; step: Step }) {
           <p className="fx-sheet-sub">
             <ResourceLabel resource={resource} code={flow.resource} />
             <span className="muted">· {usageSummary(flow)}</span>
+          </p>
+          <p className="fx-links">
+            <a href={routeHref('consommations', { entity: flow.from })}>{t('link.equipment', { name: fromName(flow) })}</a>
+            <a href={routeHref('consommations', { entity: flow.to })}>{t('link.equipment', { name: toName(flow) })}</a>
+            {canCorrect && <a href={routeHref('admin', { section: 'data', flow: flow.code })}>{t('link.hourly')}</a>}
           </p>
         </div>
         <OriginBadge flow={flow} />

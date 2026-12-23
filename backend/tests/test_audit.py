@@ -51,6 +51,10 @@ AUDITED_ROUTES: dict[tuple[str, str], tuple[str, ...]] = {
     ("PATCH", "/entities/{code}"): ("config.entity_edit",),
     ("POST", "/flows"): ("config.flow_add",),
     ("PATCH", "/flows/{code}"): ("config.flow_edit",),
+    ("DELETE", "/resources/{code}"): ("config.resource_delete",),
+    ("DELETE", "/zones/{code}"): ("config.zone_delete",),
+    ("DELETE", "/entities/{code}"): ("config.entity_delete",),
+    ("DELETE", "/flows/{code}"): ("config.flow_delete",),
     ("PUT", "/order"): ("config.order",),
     ("PATCH", "/site"): ("config.site_edit", "config.timezone_change"),
     ("PUT", "/site/schedule"): ("config.schedule_edit",),
@@ -257,7 +261,7 @@ def test_migration_019_and_the_global_block_of_schema_sql_are_identical():
 
 
 def test_the_catalogue_is_complete_and_categories_follow_the_prefix():
-    assert len(audit.ACTIONS) == 64 and all(code.split(".")[0] == cat for code, cat in audit.ACTIONS.items())
+    assert len(audit.ACTIONS) == 68 and all(code.split(".")[0] == cat for code, cat in audit.ACTIONS.items())
     assert set(audit.ACTIONS.values()) == {"auth", "account", "config", "data"}
     for code in ("auth.login", "auth.login_failed", "auth.login_blocked", "auth.password_change", "account.register", "account.session_revoke",
                  "account.alert_settings", "config.resource_add", "config.order", "config.price_values_edit", "config.refill_dismiss",
@@ -416,6 +420,14 @@ def test_resource_zone_entity_and_flow_edits(env, admin, viewer, default_project
     e = act(admin, "PUT", "/order", "/order", {"kind": "resources", "parent": "energy", "codes": list(reversed(energy))}, 200, "config.order", project=P)
     assert e["details"]["kind"] == "resources" and e["details"]["codes"] == list(reversed(energy))
     refuses(admin, "PUT", "/order", {"kind": "groups", "codes": ["inconnu"]}, 422)
+
+    refuses(admin, "DELETE", "/zones/recyclage", None, 409)                                                             # le broyeur y est encore
+    refuses(viewer, "DELETE", "/flows/compresseur>broyeur:air", None, 403)
+    act(admin, "DELETE", "/flows/{code}", "/flows/compresseur>broyeur:air", None, 200, "config.flow_delete", project=P, target=("flow", "compresseur>broyeur:air"))
+    e = act(admin, "DELETE", "/entities/{code}", "/entities/broyeur", None, 200, "config.entity_delete", project=P, target=("entity", "broyeur"))
+    assert e["target_label"] == "Broyeur de rebuts" and e["details"] == {"flows_removed": ["tableau_elec>broyeur:elec"]}
+    act(admin, "DELETE", "/zones/{code}", "/zones/recyclage", None, 200, "config.zone_delete", project=P, target=("zone", "recyclage"))
+    act(admin, "DELETE", "/resources/{code}", "/resources/gaz", None, 200, "config.resource_delete", project=P, target=("resource", "gaz"))
 
 
 @needs_db

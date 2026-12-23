@@ -5,6 +5,7 @@ import { AuthErrorText } from '../../auth/AuthErrorText'
 import { Notice } from '../../components/Form'
 import { Icon } from '../../components/Icon'
 import { getLocale, useLang, useT, type TKey } from '../../i18n'
+import { useRemembered } from '../../state/remember'
 import { useAuditFacets, useAuditPages } from './hooks'
 import {
   AUDIT_CATEGORIES, AUDIT_PERIODS, DEFAULT_AUDIT_FILTERS, authorText, changeLines, customRangeInvalid, describeAction, extraLines, fmtAuditTime, hasActiveFilters,
@@ -35,11 +36,11 @@ function useDebounced<T>(value: T, ms: number): T {
 export function AuditSection({ timezone }: { timezone: string }) {
   const t = useT()
   useLang()
-  const [filters, setFilters] = useState<AuditFilters>(DEFAULT_AUDIT_FILTERS)
-  const [text, setText] = useState('')
+  const [filters, setFilters] = useRemembered<AuditFilters>('journal.filters', DEFAULT_AUDIT_FILTERS)
+  const [text, setText] = useState(filters.q)
   const [stamp, setStamp] = useState(() => Date.now())
   const typed = useDebounced(text, 350)
-  useEffect(() => { setFilters((f) => (f.q === typed ? f : { ...f, q: typed })) }, [typed])
+  useEffect(() => { setFilters((f) => (f.q === typed ? f : { ...f, q: typed })) }, [typed, setFilters])
 
   // `now` ne change qu'à l'action de la personne : la clé de cache reste stable entre deux affichages.
   const query = useMemo(() => toAuditQuery(filters, stamp, timezone), [filters, stamp, timezone])

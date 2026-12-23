@@ -1,5 +1,6 @@
 import { PenLine } from 'lucide-react'
 import { useMemo, useState } from 'react'
+import { FlowLink } from '../../../components/FlowLink'
 import { useCorrectionMutations, useDataHours, type DataFlowInfo, type DataHour } from '../../../api/data'
 import type { FlowOverview } from '../../../api/types'
 import { Notice } from '../../../components/Form'
@@ -7,7 +8,10 @@ import { Icon } from '../../../components/Icon'
 import { useT, type TKey } from '../../../i18n'
 import { APPROX } from '../../../lib/provenance'
 import { fmtNumber, fmtQty, prettyUnit } from '../../../lib/format'
+import { useRemembered } from '../../../state/remember'
+import { replaceHash } from '../../../state/route'
 import { useTheme } from '../../../state/theme'
+import { pathLabel } from '../../flows/model'
 import { fmtInstant } from '../model'
 import { CorrectDialog } from './CorrectDialog'
 import { DataChart } from './DataChart'
@@ -58,9 +62,11 @@ export function ValuesPanel({ flows, zones, resourceName, timezone, canCorrect, 
   const t = useT()
   const { resolved } = useTheme()
   const now = useMinute()
-  const [flowCode, setFlowCode] = useState<string | null>(initialFlow)
-  const [period, setPeriod] = useState<Period>(() => defaultPeriod(Date.now(), timezone))
-  const [onlyAttention, setOnlyAttention] = useState(false)
+  const [flowCode, setFlowCode] = useRemembered<string | null>('donnees.flow', null, initialFlow)
+  // null = les derniers jours, qui avancent avec la date ; une période choisie est gardée.
+  const [chosen, setPeriod] = useRemembered<Period | null>('donnees.period', null)
+  const period = chosen ?? defaultPeriod(now, timezone)
+  const [onlyAttention, setOnlyAttention] = useRemembered('donnees.attention', false)
   const [limit, setLimit] = useState(PAGE)
   const [editing, setEditing] = useState<DataHour | null>(null)
   const [flash, setFlash] = useState<TKey | null>(null)
@@ -81,7 +87,7 @@ export function ValuesPanel({ flows, zones, resourceName, timezone, canCorrect, 
     return onlyAttention ? list.filter((h) => needsAttention(h, now)) : list
   }, [hours, onlyAttention, now])
 
-  const setDate = (key: keyof Period, value: string) => { setPeriod((p) => ({ ...p, [key]: value })); setLimit(PAGE) }
+  const setDate = (key: keyof Period, value: string) => { setPeriod({ ...period, [key]: value }); setLimit(PAGE) }
   const last = (days: number) => { setPeriod(defaultPeriod(now, timezone, days)); setLimit(PAGE) }
   const submit = (body: Parameters<typeof correct.mutate>[0]) =>
     correct.mutate(body, { onSuccess: () => { setEditing(null); setFlash('dataview.flash.corrected') } })
@@ -89,7 +95,7 @@ export function ValuesPanel({ flows, zones, resourceName, timezone, canCorrect, 
   return (
     <div className="dv-panel">
       <div className="dv-controls">
-        <FlowPicker flows={flows} zones={zones} resourceName={resourceName} value={flowCode} onChange={(c) => { setFlowCode(c); setLimit(PAGE); setFlash(null) }} />
+        <FlowPicker flows={flows} zones={zones} resourceName={resourceName} value={flowCode} onChange={(c) => { setFlowCode(c); setLimit(PAGE); setFlash(null); replaceHash('admin', { section: 'data', ...(c ? { flow: c } : {}) }) }} />
         <fieldset className="dv-period">
           <legend>{t('dataview.period.label')}</legend>
           <div className="dv-period-row">
@@ -129,6 +135,7 @@ export function ValuesPanel({ flows, zones, resourceName, timezone, canCorrect, 
             <>
               <p className="dv-summary" role="status">
                 {t('dataview.summary', { total: summary.total, gaps: summary.gaps, suspects: summary.suspects, corrected: summary.corrected })}
+                {overview && <FlowLink flow={overview.code} path={pathLabel(overview)} />}
               </p>
               <div className="chart-card dv-chart"><DataChart model={chart} unit={flow.unit} timezone={timezone} theme={resolved} /></div>
               <label className="dv-check">

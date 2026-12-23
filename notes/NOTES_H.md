@@ -112,7 +112,7 @@ Erreurs : même forme que les autres routes d'édition (`ApiError` : code stable
 **Provenance dans les routes existantes** (tous optionnels, défaut 0 / null, jamais d'erreur si la table est vide) :
 - `GET /graph` : par flux `estimated_share` (0..1 = quantité de l'heure / de la période avec `quality = 1` ÷ quantité totale ; pour une heure : 0 ou 1 par flux) et `source_kind` (`sensor|estimate|manual|mixed|null` : type de la source de référence ; null = flux sans source) ;
 - `GET /entities/{code}/flows` : `estimated_share` par ligne ; `GET /series`, `GET /entities/{code}/series` : `estimated_share` par flux ;
-- `GET /costs/bill` (par ligne + `meta.estimated_share`), `GET /costs/by-entity` (par ligne) : `estimated_share` = part du MONTANT (valeur absolue de `cost`) dont la quantité est de qualité 1.
+- `GET /costs/bill` (par ligne + `meta.estimated_share`) : `estimated_share` = part du MONTANT (valeur absolue de `cost`) dont la quantité est de qualité 1.
 
 ## 7. Frontend
 

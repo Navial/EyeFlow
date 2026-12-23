@@ -118,8 +118,9 @@ def _versions(conn, tz: ZoneInfo, resource: str | None = None, tariff_id: int | 
                                                            'unit_price', p.unit_price) ORDER BY p.start_hour, p.period_id)
                          FROM tariff_period p WHERE p.tariff_id = t.tariff_id), '[]'::json) AS periods
         FROM tariff t LEFT JOIN flow f ON f.flow_id = t.flow_id LEFT JOIN price_series s ON s.series_code = t.series_code
-        LEFT JOIN app_user u ON u.id = t.created_by
+        LEFT JOIN app_user u ON u.id = t.created_by LEFT JOIN entity e ON e.code = t.entity_code
         WHERE (%(r)s::text IS NULL OR t.resource_code = %(r)s) AND (%(i)s::int IS NULL OR t.tariff_id = %(i)s)
+          AND (%(i)s::int IS NOT NULL OR (COALESCE(f.active, TRUE) AND COALESCE(e.active, TRUE)))   -- prix d'un équipement ou d'un flux supprimé : masqué
         ORDER BY t.resource_code, t.valid_from DESC, t.tariff_id DESC""", {"r": resource, "i": tariff_id})
     for v in rows:
         v["periods"] = [{"name": p["name"], "days": sorted(p["days"]), "hours": p["hours"], "unit_price": float(p["unit_price"])} for p in v["periods"]]

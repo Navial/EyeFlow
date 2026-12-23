@@ -13,6 +13,7 @@ import { Notice } from '../../components/Form'
 import { Icon } from '../../components/Icon'
 import { useT } from '../../i18n'
 import type { TKey } from '../../i18n/core'
+import { useRemembered } from '../../state/remember'
 import { CreateAccountDialog, EditAccountDialog, SessionsDialog, TempPasswordDialog } from './AccountDialogs'
 import { ADMIN_AUDIT_KEY, ADMIN_USERS_KEY, useAdminRoles, useAdminUsers } from './hooks'
 import {
@@ -56,8 +57,8 @@ export function AccountsSection({ timezone }: { timezone: string }) {
   const [busy, setBusy] = useState<string | null>(null)
   const [confirm, setConfirm] = useState<Pending | null>(null)
   const [secret, setSecret] = useState<{ user: AdminUser; password: string } | null>(null)
-  const [filter, setFilter] = useState<StatusFilter>('all')
-  const [query, setQuery] = useState('')
+  const [filter, setFilter] = useRemembered<StatusFilter>('comptes.status', 'all')
+  const [query, setQuery] = useRemembered('comptes.query', '')
   const [creating, setCreating] = useState(false)
   const [editingId, setEditingId] = useState<number | null>(null)
   const [sessionsId, setSessionsId] = useState<number | null>(null)

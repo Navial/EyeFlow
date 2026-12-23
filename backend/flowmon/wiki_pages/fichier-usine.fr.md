@@ -1,9 +1,9 @@
 ---
-title: Le fichier de l'usine
+title: Le fichier du projet
 parent: technique
 order: 30
 ---
-Toute la description d'une usine tient dans un fichier texte au format YAML. Ce que vous modifiez dans l'application y est écrit. On n'a besoin de l'ouvrir que pour ce que l'application ne propose pas : **retirer un élément**, ou déclarer un **rendement**.
+Toute la description d'un projet tient dans un fichier texte au format YAML. Ce que vous modifiez dans l'application y est écrit. On n'a besoin de l'ouvrir que pour déclarer un **rendement**, que l'application ne propose pas encore.
 
 ## Son contenu
 
@@ -19,12 +19,12 @@ Toute la description d'une usine tient dans un fichier texte au format YAML. Ce 
 
 ## Où il se trouve
 
-| Usine | Emplacement dans le conteneur `api` |
+| Projet | Emplacement dans le conteneur `api` |
 |---|---|
 | par défaut | `/app/config/usine_demo.yaml` |
 | les autres | `/app/projects/<code>.yaml` |
 
-Les fichiers des autres usines sont dans un volume Docker : ils survivent aux mises à jour. Celui de l'usine **par défaut** fait partie du programme : une mise à jour le remplace par la version du dépôt. Pour une vraie usine, créez donc une [usine supplémentaire](wiki:usines).
+Les fichiers des autres projets sont dans un volume Docker : ils survivent aux mises à jour. Celui du projet **par défaut** fait partie du programme : une mise à jour le remplace par la version du dépôt. Pour une vraie usine, créez donc un [projet supplémentaire](wiki:usines).
 
 ## Le modifier
 
@@ -44,7 +44,7 @@ Prévenez vos collègues : ce qui est modifié dans l'application entre la copie
 
 ## Retirer un élément
 
-Supprimez ses lignes, ainsi que les flux et les prix qui le citent : `check-config` signale ceux que vous auriez oubliés. L'élément est **désactivé** : il disparaît des écrans, son historique reste en base. Remettre les lignes le fait revenir.
+Le plus simple est le bouton [Supprimer](wiki:ajouter) de l'application. Dans le fichier : supprimez ses lignes, ainsi que les flux et les prix qui le citent : `check-config` signale ceux que vous auriez oubliés. L'élément est **masqué** : il disparaît des écrans, son historique reste en base. Remettre les lignes le fait revenir.
 
 ## Déclarer un rendement
 

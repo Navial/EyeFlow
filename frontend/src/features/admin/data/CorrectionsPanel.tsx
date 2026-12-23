@@ -6,6 +6,7 @@ import { Notice } from '../../../components/Form'
 import { Icon } from '../../../components/Icon'
 import { useT, type TKey } from '../../../i18n'
 import { fmtQty } from '../../../lib/format'
+import { useRemembered } from '../../../state/remember'
 import { fmtInstant } from '../model'
 import { ConfirmDialog } from '../../sources/ConfirmDialog'
 import { STATUS_FILTERS, canRestore, flowLabel, isDataAffectedKey } from './model'
@@ -23,7 +24,7 @@ export function CorrectionsPanel({ flows, resourceName, timezone, canCorrect }: 
   canCorrect: boolean
 }) {
   const t = useT()
-  const [status, setStatus] = useState<CorrectionStatus | ''>('')
+  const [status, setStatus] = useRemembered<CorrectionStatus | ''>('donnees.status', '')
   const [target, setTarget] = useState<CorrectionRow | null>(null)
   const [flash, setFlash] = useState(false)
   const q = useCorrections(status)

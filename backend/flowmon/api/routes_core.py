@@ -66,7 +66,7 @@ def site(request: Request, conn=Depends(get_conn), site=Depends(get_site), names
     load = conn.execute("SELECT id, loaded_at, left(sha256, 12) AS sha FROM config_load ORDER BY id DESC LIMIT 1").fetchone()
     counts = conn.execute(
         """SELECT (SELECT count(*) FROM entity WHERE active) AS entities, (SELECT count(*) FROM flow WHERE active) AS flows,
-                  (SELECT count(*) FROM zone) AS zones, (SELECT count(*) FROM resource) AS resources""").fetchone()
+                  (SELECT count(*) FROM zone WHERE active) AS zones, (SELECT count(*) FROM resource WHERE active) AS resources""").fetchone()
     prices = conn.execute("SELECT series_code, min(ts) AS first, max(ts) AS last FROM price_hourly GROUP BY 1 ORDER BY 1").fetchall()
     current = latest_complete_hour(conn)
     return {
@@ -98,7 +98,7 @@ def site_settings_route(request: Request, conn=Depends(get_conn)):
 @router.get("/resources", summary="Ressources : unité, catégorie (= groupe), couleur, icône, valorisation en euros (légende, cases à cocher). Dans l'ordre d'affichage choisi ; `group_position` = rang du groupe")
 def resources(conn=Depends(get_conn), names: Names = Depends(get_names), costs: bool = Depends(costs_visible)):
     rows = conn.execute(
-        """SELECT r.code, r.name, r.unit, r.category, r.color, r.description, r.icon, r.valuation,
+        """SELECT r.code, r.name, r.unit, r.category, r.color, r.description, r.icon, r.valuation, r.active,
                   COALESCE(g.position, 99) AS group_position
            FROM resource r LEFT JOIN resource_group g ON g.code = r.category
            ORDER BY COALESCE(g.position, 99), r.category, r.position, r.code""").fetchall()
@@ -107,14 +107,14 @@ def resources(conn=Depends(get_conn), names: Names = Depends(get_names), costs: 
 
 @router.get("/zones", summary="Zones (liste à plat avec parent)")
 def zones(conn=Depends(get_conn), names: Names = Depends(get_names)):
-    rows = conn.execute("SELECT code, name, parent_code, description, boundary FROM zone ORDER BY position, code").fetchall()
+    rows = conn.execute("SELECT code, name, parent_code, description, boundary FROM zone WHERE active ORDER BY position, code").fetchall()
     return names.add(rows, "zone")
 
 
 @router.get("/tree", summary="Arborescence usine > zone > équipement, pour le menu déroulant à cases à cocher")
 def tree(include_inactive: bool = Query(False), conn=Depends(get_conn), site=Depends(get_site),
          names: Names = Depends(get_names)):
-    zones_ = conn.execute("SELECT code, name, parent_code FROM zone ORDER BY position, code").fetchall()
+    zones_ = conn.execute("SELECT code, name, parent_code FROM zone WHERE active ORDER BY position, code").fetchall()
     entities = conn.execute(
         f"""SELECT code, name, zone_code, display->>'icon' AS icon
             FROM entity {'' if include_inactive else 'WHERE active'} ORDER BY position, code""").fetchall()

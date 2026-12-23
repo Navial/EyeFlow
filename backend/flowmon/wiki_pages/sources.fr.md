@@ -36,6 +36,8 @@ Dans la fiche d'un [flux](wiki:flux), étape **Valeur** :
 - **Pointillé** : le capteur s'est tu ; c'est la moyenne entre deux lectures.
 - **Trou** : aucune valeur.
 
+La barre **Origine des valeurs utilisées** donne la part des **heures** venues d'un capteur, d'une estimation ou d'un relevé.
+
 Un relevé manuel ou une moyenne n'a pas la même forme qu'un compteur heure par heure. Comparez-les plutôt **par jour**.
 
 ## L'état d'une source

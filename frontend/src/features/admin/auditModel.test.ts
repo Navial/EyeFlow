@@ -74,7 +74,7 @@ describe('phrase d’une action', () => {
   it('sans cible : pas de marqueur ni de séparateur qui traîne', () => {
     expect(describeAction(row({ action: 'config.source_add', target: null }), t, TZ)).toBe('Added a value source')
     expect(describeAction(row({ action: 'data.correct', target: null }), t, TZ)).not.toMatch(/[{}]|\(\s*\)/)
-    expect(describeAction(row({ action: 'config.order', target: null }), t, TZ)).toBe('Changed the display order of the factory items')
+    expect(describeAction(row({ action: 'config.order', target: null }), t, TZ)).toBe('Changed the display order of the project items')
   })
   it('connexion refusée : pas d’auteur, le compte visé est dans la cible ; la raison est traduite', () => {
     const failed = row({ action: 'auth.login_failed', category: 'auth', actor: null, project: null, target: { type: 'user', code: '7', label: 'lea@x.be' }, details: {} })

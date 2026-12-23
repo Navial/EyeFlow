@@ -3,7 +3,7 @@ title: Comptes
 parent: administration
 order: 10
 ---
-Réservé aux administrateurs. Les comptes valent pour **toutes les usines** de l'installation.
+Réservé aux administrateurs. Les comptes valent pour **tous les projets** de l'installation.
 
 ![La section Comptes](img:admin-accounts.png)
 

@@ -48,6 +48,15 @@ export function headlineLine(lines: readonly PriceLine[]): PriceLine | null {
   return costs.find((l) => scopeKind(l) === 'site') ?? costs[0] ?? lines[0] ?? null
 }
 
+/** Prix du moment quand aucun ne vaut pour toute l'usine (eau de ville et eau de pluie...) : du moins cher au plus cher. null : un seul prix suffit. */
+export function priceRange(lines: readonly PriceLine[]): { min: number; max: number; count: number } | null {
+  const costs = lines.filter((l) => !l.is_revenue && !l.derived)
+  if (costs.some((l) => scopeKind(l) === 'site')) return null
+  const now = costs.flatMap((l) => (l.now ? [l.now.unit_price] : []))
+  const min = Math.min(...now), max = Math.max(...now)
+  return now.length > 1 && min !== max ? { min, max, count: now.length } : null
+}
+
 export const WARNING_KEY: Record<string, TKey> = {
   no_current_version: 'prices.warn.no_current_version',
   no_price_now: 'prices.warn.no_price_now',

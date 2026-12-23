@@ -77,7 +77,7 @@ export function AdminShell({ params, timezone }: { params: URLSearchParams; time
           {section === 'sensors' && <SensorsSection timezone={timezone} />}
           {section === 'notifications' && <NotificationsSection />}
           {section === 'audit' && <AuditSection timezone={timezone} />}
-          {section === 'data' && <DataSection timezone={timezone} />}
+          {section === 'data' && <DataSection timezone={timezone} initialFlow={params.get('flow')} />}
         </>
       )}
     </div>
