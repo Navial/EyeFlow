@@ -4,7 +4,6 @@ import { fmtQty } from '../../lib/format'
 import { fmtBucket, fmtDay, zonedParts } from '../../lib/time'
 import type { ResolvedTheme } from '../../state/theme'
 import { baseOption, esc, row, useEchart } from '../costs/CostCharts'
-import { CATEGORICAL } from '../layers/palette'
 import { comparisonStrokes, isLonePoint, type Comparison } from './model'
 
 /**
@@ -12,8 +11,9 @@ import { comparisonStrokes, isLonePoint, type Comparison } from './model'
  * (moyenne entre deux lectures). Un instant sans valeur est un trou dans la ligne, jamais un zéro.
  * Lisible en thème sombre (couleurs de la palette catégorielle, texte du thème) et sur téléphone (légende défilante, grille serrée).
  */
-export function SourcesChart({ comparison, unit, timezone, theme, granularity }: {
+export function SourcesChart({ comparison, colors: colorOf, unit, timezone, theme, granularity }: {
   comparison: Comparison
+  colors: ReadonlyMap<string, string>
   unit: string
   timezone: string
   theme: ResolvedTheme
@@ -22,9 +22,8 @@ export function SourcesChart({ comparison, unit, timezone, theme, granularity }:
   const t = useT()
   const option = useMemo(() => {
     const { k, ...base } = baseOption(theme)
-    const palette = CATEGORICAL[theme]
     const labels = comparison.times.map((x) => fmtBucket(x, granularity, timezone))
-    const colors = comparison.series.map((s, i) => (s.code === '' ? k.ink : palette[i % palette.length]))
+    const colors = comparison.series.map((s) => colorOf.get(s.code) ?? k.ink)
     // Case du jour incomplète (« 5 h/24 ») : un total partiel ne se lit pas comme une baisse. 23 h suffisent (changement d'heure).
     const partial = (h: number) => (granularity === 'day' && h > 0 && h < 23 ? ` <span class="tt-name">(${h} h/24)</span>` : '')
     // Étiquettes de l'axe : un repère par jour (minuit local) quand on lit heure par heure.
@@ -61,6 +60,6 @@ export function SourcesChart({ comparison, unit, timezone, theme, granularity }:
         lineStyle: { width: x.bold ? 4 : 1.5, type: x.dashed ? 'dashed' : 'solid', color: colors[si] },
       }))),
     }
-  }, [comparison, unit, timezone, theme, granularity])
+  }, [comparison, colorOf, unit, timezone, theme, granularity])
   return useEchart(option, t('sources.chart.aria'))
 }

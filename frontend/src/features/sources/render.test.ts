@@ -125,16 +125,15 @@ describe('SourcesSection (rendu)', () => {
     expect(html).toContain('30 % estimation')
     expect(html).toContain('10 % manuel')
     // ordre de priorité
-    const order = ['cpt_air', 'est_nominal', 'rel_index', 'cpt_ancien']
     expect(html.indexOf('Débitmètre air', html.indexOf('src-list'))).toBeLessThan(html.indexOf('Relevé index'))
-    expect(html.indexOf('Relevé index')).toBeLessThan(html.indexOf('Ancien capteur'))
-    expect(order).toHaveLength(4)
+    expect(html).not.toContain('Ancien capteur')                                          // retirée : ni fiche, ni courbe
+    expect(new Set(html.match(/src-swatch" style="background:[^"]+/g)).size).toBe(3)       // une couleur par source
     // états : libellé ET icône (svg), jamais la couleur seule
-    for (const label of ['Silencieux', 'Prévu', 'Retiré']) expect(html).toContain(label)
-    expect(html.match(/class="src-state is-/g)?.length).toBe(4)
-    expect(html.match(/<span class="src-state[^>]*><svg/g)?.length).toBe(4)
+    for (const label of ['Silencieux', 'Prévu']) expect(html).toContain(label)
+    expect(html.match(/class="src-state is-/g)?.length).toBe(3)
+    expect(html.match(/<span class="src-state[^>]*><svg/g)?.length).toBe(3)
     // la référence courante
-    expect(html.match(/Sert de référence/g)).toHaveLength(1)
+    expect(html.match(/Source utilisée/g)).toHaveLength(1)
     expect(html).toContain('src-item is-ok is-ref')
     // chiffres : écart avec signe explicite, part des heures de référence
     expect(html).toContain('−3,2 %')

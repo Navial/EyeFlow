@@ -41,8 +41,13 @@ export function closedHours(schedule: SiteSchedule, axis: Axis, tz: string): Set
 /** Barres de l'axe entièrement fermées (fond grisé du graphique). */
 export function closedBuckets(axis: Axis, closed: ReadonlySet<number>): boolean[] {
   const open = new Array<number>(axis.times.length).fill(0)
-  for (const [t, i] of axis.slot) if (!closed.has(t)) open[i] += 1
-  return open.map((n, i) => n === 0 && axis.expected[i] > 0)
+  const elapsed = new Array<number>(axis.times.length).fill(0)
+  for (const [t, i] of axis.slot) {
+    elapsed[i] += 1
+    if (!closed.has(t)) open[i] += 1
+  }
+  // Jour en cours : fermé jusqu'ici ne dit pas fermé toute la journée.
+  return open.map((n, i) => n === 0 && axis.expected[i] > 0 && elapsed[i] === axis.expected[i])
 }
 
 /** Deux barres, « ouverte » puis « fermée » : donne au calcul de l'écart d'un relais sa part usine fermée. */

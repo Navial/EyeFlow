@@ -8,7 +8,7 @@ import { currencySymbol, fmtMoney, fmtNumber, fmtPercent, fmtQty, prettyUnit } f
 import { fmtShare, hasEstimate } from '../../lib/provenance'
 import { useFilters } from '../../state/filters'
 import { useTheme } from '../../state/theme'
-import { buildAxis, measuredCoverage, priceCoverage, rebucket, type Granularity } from './buckets'
+import { buildAxis, currentHour, measuredCoverage, priceCoverage, rebucket, type Granularity } from './buckets'
 import { assignSlots, buildLayers, shownFlows, type EntityInfo } from './buildLayers'
 import { LayersChart } from './LayersChart'
 import { closedBuckets, closedHours, commonHours, consumers, gapFigures, onlyHours, supplyOf, type Supply } from './figures'
@@ -69,7 +69,8 @@ export function Overview({ site, resource, period, info, money, detail, onDetail
   const quantities = quantityQ.data?.series ?? []
   const values = seriesQ.data?.series ?? []
 
-  const axis = useMemo(() => buildAxis(period ?? { from: '', to: '' }, granularity, tz), [period, granularity, tz])
+  const until = currentHour()
+  const axis = useMemo(() => buildAxis(period ?? { from: '', to: '' }, granularity, tz, until), [period, granularity, tz, until])
   const schedule = scheduleQ.data?.declared ? scheduleQ.data : null
   const closed = useMemo(() => (schedule ? closedHours(schedule, axis, tz) : new Set<number>()), [schedule, axis, tz])
   const coverage = useMemo(() => measuredCoverage(quantityQ.data?.series ?? [], axis), [quantityQ.data, axis])

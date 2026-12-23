@@ -6,6 +6,12 @@ Le détail des analyses reste dans `NOTES_*.md` ; le Kanban n'est qu'une vue et 
 
 ---
 
+## 23/12/2026
+
+**Sources d'un flux : retirées masquées, couleurs repérables (demande de Victor).** Une source retirée n'est plus affichée (ni fiche, ni courbe) ; ses valeurs restent en base. Chaque fiche porte la couleur de sa courbe (petit trait et bord gauche). « Sert de référence » devient « Source utilisée » et suit la source de la dernière heure, relais compris (une mise en avant fixe de la priorité 1 a été essayée puis retirée : elle contredisait le graphique).
+
+**Une heure à venir n'est pas une heure sans valeur.** Niveau d'un stock et Consommations : l'axe s'arrête à la dernière heure terminée (`buildAxis`, `until`) ; plus de zone « Aucune valeur » dans le futur, et ces heures ne comptent plus dans « x h sur y ». La barre du jour en cours reste marquée incomplète.
+
 ## 22/12/2026
 
 **La sonde de la citerne « clignote » : vraie cause des faux pleins.** Lectures du 22/12 : 65 %, puis 68 à 75 % pendant une à trois secondes, puis 65 %, plusieurs fois par minute. flowmon gardait la dernière lecture de l'heure : un tirage au sort, à 250 L par point.

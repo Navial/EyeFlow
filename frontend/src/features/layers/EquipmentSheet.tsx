@@ -12,7 +12,7 @@ import { hasEstimate, isMixed } from '../../lib/provenance'
 import { useFilters } from '../../state/filters'
 import { routeHref } from '../../state/route'
 import { useTheme } from '../../state/theme'
-import { buildAxis, measuredCoverage, rebucket, type Granularity } from './buckets'
+import { buildAxis, currentHour, measuredCoverage, rebucket, type Granularity } from './buckets'
 import type { EntityInfo, LayerModel } from './buildLayers'
 import { buildMachineDaily } from './buildMachineDaily'
 import { closedBuckets, closedHours } from './figures'
@@ -190,7 +190,8 @@ export function EquipmentSheet({ site, entity, period, info, resources, costsAll
   const loaded = seriesQ.data !== undefined && !seriesQ.isPlaceholderData
   const flows = useMemo(() => (loaded ? seriesQ.data!.series : []), [loaded, seriesQ.data])
 
-  const axis = useMemo(() => buildAxis(period ?? { from: '', to: '' }, granularity, tz), [period, granularity, tz])
+  const until = currentHour()
+  const axis = useMemo(() => buildAxis(period ?? { from: '', to: '' }, granularity, tz, until), [period, granularity, tz, until])
   const schedule = scheduleQ.data?.declared ? scheduleQ.data : null
   const closed = useMemo(() => (schedule ? closedHours(schedule, axis, tz) : new Set<number>()), [schedule, axis, tz])
   const coverage = useMemo(() => measuredCoverage(flows, axis), [flows, axis])

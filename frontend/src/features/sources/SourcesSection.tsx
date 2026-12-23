@@ -13,6 +13,7 @@ import { getLocale } from '../../i18n/core'
 import { fmtPercent, prettyUnit } from '../../lib/format'
 import { useTheme } from '../../state/theme'
 import { fmtInstant } from '../admin/model'
+import { CATEGORICAL } from '../layers/palette'
 import { ConfirmDialog, ServerError } from './ConfirmDialog'
 import { DaysPanel } from './DaysPanel'
 import { ReadingsPanel } from './ReadingsPanel'
@@ -55,9 +56,13 @@ export function SourcesSection({ flow, embedded = false }: { flow: string; /** D
   const alerts = useMemo(() => (data ? openFallbacks(data.events, sources) : []), [data, sources])
   const drifts = useMemo(() => (data ? openDrifts(data.events, sources) : []), [data, sources])
   const movable = useMemo(() => movableCodes(sources), [sources])
+  // Une source retirée n'est plus montrée (ni fiche, ni courbe) ; ses valeurs restent en base.
+  const live = useMemo(() => sources.filter((s) => s.status !== 'retired'), [sources])
+  const { resolved } = useTheme()
+  // Une couleur par source, la même sur sa fiche et sur sa courbe.
+  const colors = useMemo(() => new Map(live.map((s, i) => [s.code, CATEGORICAL[resolved][i % CATEGORICAL[resolved].length]])), [live, resolved])
 
   if (!data && !q.isError) return null
-  const live = sources.filter((s) => s.status !== 'retired')
   const unit = data?.flow.unit ?? ''
   const openAdd = () => { setDialog({ source: null }) }
 
@@ -121,11 +126,11 @@ export function SourcesSection({ flow, embedded = false }: { flow: string; /** D
           {live.length === 0 && <p className="src-allgone">{t('sources.allRetired')}</p>}
           <Shares data={data} />
           <ServerError error={reorder.error} />
-          <ComparisonBlock flow={flow} unit={unit} timezone={timezone} sources={sources} />
+          <ComparisonBlock flow={flow} unit={unit} timezone={timezone} sources={live} colors={colors} />
 
           <ol className="src-list">
-            {sources.map((s) => (
-              <SourceItem key={s.code} source={s} unit={unit} timezone={timezone} editable={editable} isRef={data.current_reference === s.code}
+            {live.map((s) => (
+              <SourceItem key={s.code} source={s} color={colors.get(s.code)} unit={unit} timezone={timezone} editable={editable} isRef={data.current_reference === s.code}
                 share={referenceShare(sources, s.code)} busy={reorder.isPending}
                 canUp={moveCode(movable, s.code, -1) !== null} canDown={moveCode(movable, s.code, 1) !== null}
                 onMove={(dir) => move(s.code, dir)} onEdit={() => setDialog({ source: s })} onRetire={() => { retire.reset(); setRetiring(s) }}
@@ -202,8 +207,9 @@ function SensorSettings({ sensor }: { sensor: NonNullable<FlowSource['sensor']> 
   )
 }
 
-function SourceItem({ source: s, unit, timezone, editable, isRef, share, busy, canUp, canDown, onMove, onEdit, onRetire, readingsOpen, onToggleReadings }: {
+function SourceItem({ source: s, color, unit, timezone, editable, isRef, share, busy, canUp, canDown, onMove, onEdit, onRetire, readingsOpen, onToggleReadings }: {
   source: FlowSource
+  color: string | undefined
   unit: string
   timezone: string
   editable: boolean
@@ -228,9 +234,10 @@ function SourceItem({ source: s, unit, timezone, editable, isRef, share, busy, c
     : s.kind === 'sensor' && s.sensor ? (s.sensor.model ?? '')
     : ''
   return (
-    <li className={`src-item is-${s.state}${isRef ? ' is-ref' : ''}`}>
+    <li className={`src-item is-${s.state}${isRef ? ' is-ref' : ''}`} style={{ borderLeftColor: color }}>
       <div className="src-head">
         <span className={`src-kind is-${s.kind}`}><Icon icon={KIND_ICON[s.kind]} size={13} />{t(KIND_KEY[s.kind])}</span>
+        <span className="src-swatch" style={{ background: color }} aria-hidden="true" />
         <strong className="src-name">{name}</strong>
       </div>
       {sub && <div className="src-sub muted">{sub}</div>}
@@ -276,7 +283,7 @@ function SourceItem({ source: s, unit, timezone, editable, isRef, share, busy, c
 /** Vue « par jour » : un mois, pour comparer une moyenne et un compteur sans leurs écarts d'une heure à l'autre. */
 const CHART_DAYS = 30
 
-function ComparisonBlock({ flow, unit, timezone, sources }: { flow: string; unit: string; timezone: string; sources: readonly FlowSource[] }) {
+function ComparisonBlock({ flow, unit, timezone, sources, colors }: { flow: string; unit: string; timezone: string; sources: readonly FlowSource[]; colors: ReadonlyMap<string, string> }) {
   const t = useT()
   const { resolved } = useTheme()
   const [granularity, setGranularity] = useState<'hour' | 'day'>('hour')
@@ -286,7 +293,7 @@ function ComparisonBlock({ flow, unit, timezone, sources }: { flow: string; unit
     if (!q.data) return null
     const names = new Map(sources.map((s) => [s.code, sourceLabel(s)]))
     const sensors = new Set(sources.filter((s) => s.kind === 'sensor').map((s) => s.code))
-    return buildComparison(q.data, (code) => names.get(code) ?? code, t('sources.chart.direct'), (code) => sensors.has(code))
+    return buildComparison({ ...q.data, sources: q.data.sources.filter((s) => names.has(s.code)) }, (code) => names.get(code) ?? code, t('sources.chart.direct'), (code) => sensors.has(code))
   }, [q.data, sources, t])
   const ok = comparison !== null && comparison.series.length > 0
   const gaps = ok && comparison.series.some((s) => s.gap.some(Boolean))
@@ -303,7 +310,7 @@ function ComparisonBlock({ flow, unit, timezone, sources }: { flow: string; unit
         {q.isError && <p className="form-error" role="alert"><ErrorText error={q.error} /></p>}
         {q.isLoading && <p className="muted">{t('sources.loading')}</p>}
         {comparison && !ok && <p className="muted">{t('sources.chart.empty')}</p>}
-        {comparison && ok && <SourcesChart comparison={comparison} unit={prettyUnit(unit)} timezone={timezone} theme={resolved} granularity={granularity} />}
+        {comparison && ok && <SourcesChart comparison={comparison} colors={colors} unit={prettyUnit(unit)} timezone={timezone} theme={resolved} granularity={granularity} />}
         {ok && <p className="muted">{t('sources.chart.help', { n: days })}{gaps ? ` ${t('sources.chart.gapHelp')}` : ''}</p>}
       </div>
     </Collapsible>

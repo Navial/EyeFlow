@@ -56,8 +56,14 @@ function bucketDate(date: string, granularity: Granularity): string {
   return date
 }
 
-/** `period` : `from` inclus, `to` exclu, en dates locales ou en instants ISO (période « 24 h »). */
-export function buildAxis(period: { from: string; to: string }, granularity: Granularity, tz: string): Axis {
+/** Début de l'heure en cours : les heures à partir de là ne sont pas terminées, elles ne peuvent pas encore avoir de valeur. */
+export const currentHour = (): number => Math.floor(Date.now() / HOUR) * HOUR
+
+/**
+ * `period` : `from` inclus, `to` exclu, en dates locales ou en instants ISO (période « 24 h »). `until` (`currentHour()`) : l'axe s'arrête là, une heure
+ * à venir n'est pas une heure sans valeur. Le jour en cours garde ses 24 heures attendues : sa barre reste marquée incomplète.
+ */
+export function buildAxis(period: { from: string; to: string }, granularity: Granularity, tz: string, until = Infinity): Axis {
   const axis: Axis = { times: [], expected: [], slot: new Map() }
   const end = instant(period.to, tz)
   const start = Math.ceil(instant(period.from, tz) / HOUR) * HOUR
@@ -67,12 +73,13 @@ export function buildAxis(period: { from: string; to: string }, granularity: Gra
   for (let t = start; t < end; t += HOUR) {
     const key = granularity === 'hour' ? toApiTime(t) : bucketDate(localDate(t, tz), granularity)
     if (key !== current) {
+      if (t >= until) break
       current = key
       axis.times.push(key)
       axis.expected.push(0)
     }
     axis.expected[axis.times.length - 1] += 1
-    axis.slot.set(t, axis.times.length - 1)
+    if (t < until) axis.slot.set(t, axis.times.length - 1)
   }
   return axis
 }

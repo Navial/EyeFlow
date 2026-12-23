@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { SeriesFlow } from '../../api/types'
 import { HOUR, startOfLocalDay, toApiTime } from '../../lib/time'
+import { closedBuckets } from './figures'
 import { MAX_PERIOD_DAYS, buildAxis, isDrawableRange, measuredCoverage, priceCoverage, rebucket } from './buckets'
 import { buildLayers, shownFlows, type EntityInfo } from './buildLayers'
 import { computeGap, externalEntities, findRelays, isUsable, mergeGaps } from './unattributed'
@@ -159,5 +160,25 @@ describe('non attribué', () => {
     expect(buildLayers(bucketed, { ...opts, mode: 'balance' }).layers.find((l) => l.unattributed)!.values).toEqual([-60])
     expect(buildLayers(bucketed, { ...opts, mode: 'production' }).layers.some((l) => l.unattributed)).toBe(false)
     expect(buildLayers(bucketed, { ...opts, mode: 'consumption', money: true }).layers.some((l) => l.unattributed)).toBe(true)
+  })
+})
+
+describe('buildAxis : une heure à venir n’est pas une heure sans valeur', () => {
+  const until = Date.parse('2026-12-23T01:00:00+01:00')
+  const period = { from: '2026-12-22', to: '2026-12-24' }
+  it('au pas horaire, l’axe s’arrête à la dernière heure terminée', () => {
+    const axis = buildAxis(period, 'hour', tz, until)
+    expect(axis.times).toHaveLength(25)
+    expect(axis.slot.size).toBe(25)
+  })
+  it('au pas du jour, le jour en cours reste incomplet (24 h attendues) et n’est pas dit fermé', () => {
+    const axis = buildAxis(period, 'day', tz, until)
+    expect(axis.times).toEqual(['2026-12-22', '2026-12-23'])
+    expect(axis.expected).toEqual([24, 24])
+    expect(axis.slot.size).toBe(25)
+    expect(closedBuckets(axis, new Set(axis.slot.keys()))).toEqual([true, false])
+  })
+  it('un jour entièrement à venir n’est pas dessiné', () => {
+    expect(buildAxis({ from: '2026-12-24', to: '2026-12-26' }, 'day', tz, until).times).toEqual([])
   })
 })

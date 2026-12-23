@@ -14,7 +14,7 @@ import { fmtInstant } from '../admin/model'
 import type { ResolvedTheme } from '../../state/theme'
 import { CHART_INK } from '../layers/palette'
 import { useRefills } from './hooks'
-import { buildAxis } from '../layers/buckets'
+import { buildAxis, currentHour } from '../layers/buckets'
 import { alignLevels, gapRuns, refillMarks, splitEstimated } from './stockLevel'
 
 echarts.use([LineChart, GridComponent, TooltipComponent, MarkLineComponent, MarkPointComponent, MarkAreaComponent, CanvasRenderer])
@@ -31,7 +31,8 @@ export function StockLevelCard({ entity, period, timezone, theme, unit }: {
   const t = useT()
   // Le niveau est relevé à l'heure : on le montre heure par heure jusqu'à 7 jours, puis jour par jour.
   const granularity = period.days <= 7 ? 'hour' : 'day'
-  const axis = useMemo(() => buildAxis(period, granularity, timezone), [period, granularity, timezone])
+  const until = currentHour()
+  const axis = useMemo(() => buildAxis(period, granularity, timezone, until), [period, granularity, timezone, until])
   const q = useStockLevel(entity, period.from, period.to, granularity)
   // Les pleins (prix compris) sont réservés à `finance.read` : sans ce droit la courbe est la même, sans repères.
   const refills = useRefills(canSeeCosts(useAuth().state)).data?.rows

@@ -49,6 +49,7 @@
 .src-item.is-ref { border-left-color: var(--accent); background: var(--accent-soft); }
 .src-item.is-retired { opacity: 0.72; background: var(--surface-2); border-style: dashed; border-left-style: dashed; }
 .src-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
+.src-swatch { flex: none; width: 14px; height: 4px; border-radius: 2px; }
 .src-name { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
 .src-sub { font-size: 12.5px; overflow-wrap: anywhere; }
 .src-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
