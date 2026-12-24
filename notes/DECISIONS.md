@@ -8,6 +8,12 @@ Le détail des analyses reste dans `NOTES_*.md` ; le Kanban n'est qu'une vue et 
 
 ## 23/12/2026
 
+**Nom d'une source de flux : déduit, plus saisi (demande de Victor).** Méthode + donnée principale, court : « Ratio · 1/10 de Eau osmosée → Cuve C3 », « Débit fixe · 145 m³/h », « Bilan de stock · Cuve C5 ». Raison : un nom écrit à la main devient faux dès qu'on change le réglage.
+- *Calcul :* `flowmon/source_names.py`, à la lecture, en fr / en / it ; même nom dans la fiche, le graphique, les alertes, les e-mails et le journal. Rien n'est stocké.
+- *Fraction :* « 1/n » seulement si elle tombe juste, sinon le nombre (0,08). Parenthèses des noms retirées. Doublon sur un même flux : « (2) ».
+- *Capteur :* nom saisi facultatif (principal, secours) ; vide = modèle, sinon code.
+- *Anciens noms* des estimations et relevés : gardés en base et dans le fichier d'usine, plus affichés.
+
 **Sources d'un flux : retirées masquées, couleurs repérables (demande de Victor).** Une source retirée n'est plus affichée (ni fiche, ni courbe) ; ses valeurs restent en base. Chaque fiche porte la couleur de sa courbe (petit trait et bord gauche). « Sert de référence » devient « Source utilisée » et suit la source de la dernière heure, relais compris (une mise en avant fixe de la priorité 1 a été essayée puis retirée : elle contredisait le graphique).
 
 **Une heure à venir n'est pas une heure sans valeur.** Niveau d'un stock et Consommations : l'axe s'arrête à la dernière heure terminée (`buildAxis`, `until`) ; plus de zone « Aucune valeur » dans le futur, et ces heures ne comptent plus dans « x h sur y ». La barre du jour en cours reste marquée incomplète.

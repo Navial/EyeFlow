@@ -15,7 +15,7 @@ Lecture (`router`, permission `data.read`, rangé dans la boucle de `app.py`) :
 * POST   /sensors                        ajouter un capteur (d'un flux ou du niveau d'un stock) ; PUT /sensors/{code} le régler ; DELETE /sensors/{code} le retirer
 * POST   /flows/{code}/sources          créer une source (origine `app`)
 * PUT    /sources/{code}                modifier (une source du fichier modifiée ici devient `app`)
-  Nom (création / modification) : un texte simple ; 409 `name_taken` s'il est déjà porté par une autre source non retirée du MÊME flux.
+  Nom : déduit (`flowmon/source_names.py`) ; seul un capteur peut porter un nom saisi (409 `name_taken` s'il est déjà celui d'un autre capteur du MÊME flux).
 * DELETE /sources/{code}                retirer (statut `retired`, les valeurs restent)
 * PUT    /flows/{code}/sources/order    nouvel ordre de priorité
 * POST   /sources/{code}/readings       saisir un relevé d'index ; DELETE /sources/{code}/readings/{id}
@@ -41,6 +41,7 @@ from .. import audit, ingest, storage
 from ..config import (DEFAULT_SENSOR_FACTOR, DEFAULT_SENSOR_MAX_GAP_MINUTES, DEFAULT_SENSOR_NATURE, I18N_LANGS, SENSOR_PROTOCOLS, SOURCE_CODE_RE,
                       sensor_settings_errors)
 from ..live import utc_now
+from ..source_names import source_names
 from .auth_deps import ApiError, require_permission
 from .i18n import Names, get_names
 from .queries import share_of
@@ -86,6 +87,11 @@ SOURCE_SELECT = """SELECT s.source_id, s.code, s.flow_id, f.code AS flow_code, s
                    FROM flow_source s JOIN flow f ON f.flow_id = s.flow_id LEFT JOIN sensor h ON h.sensor_id = s.sensor_id"""
 
 
+def _target(conn, code: str) -> tuple[str, str, str]:
+    """Cible du journal d'audit : la source et son nom affiché."""
+    return "source", code, source_names(conn)[code]["name"]
+
+
 def _source_or_404(conn, code: str) -> dict:
     row = conn.execute(SOURCE_SELECT + " WHERE s.code = %s", (code,)).fetchone()
     if row is None:
@@ -110,16 +116,16 @@ def _flow_payload(flow: dict, names: Names) -> dict:
             "unit": flow["unit"], "from_entity": flow["from_entity"], "to_entity": flow["to_entity"]}
 
 
-def _event_payload(r: dict, tz, ref_end: dt.datetime) -> dict:
+def _event_payload(r: dict, tz, ref_end: dt.datetime, labels: dict) -> dict:
     detail = r["detail"] or {}
     return {"id": r["event_id"], "flow_code": r["flow_code"], "flow_name": r["flow_name"], "source_code": r["source_code"],
-            "source_name": r["source_name"], "kind": r["kind"], "started_at": local_iso(r["started_at"], tz),
+            "source_name": labels[r["source_code"]]["name"], "source_names": labels[r["source_code"]]["names"], "kind": r["kind"], "started_at": local_iso(r["started_at"], tz),
             "ended_at": local_iso(r["ended_at"], tz), "hours": _hours_between(r["started_at"], r["ended_at"] or ref_end),
             "fallback_to": detail.get("fallback_to"), "against": detail.get("against"),
             "gap_pct": detail.get("gap_pct"), "tolerance_pct": detail.get("tolerance_pct")}
 
 
-EVENT_SELECT = """SELECT e.event_id, f.code AS flow_code, f.name AS flow_name, s.code AS source_code, s.name AS source_name, e.kind,
+EVENT_SELECT = """SELECT e.event_id, f.code AS flow_code, f.name AS flow_name, s.code AS source_code, e.kind,
                          e.started_at, e.ended_at, e.detail
                   FROM flow_source_event e JOIN flow f ON f.flow_id = e.flow_id JOIN flow_source s ON s.source_id = e.source_id"""
 
@@ -130,7 +136,8 @@ def _events(conn, tz, period: Period, ref_end, flow_id: int | None = None, open_
                              AND (%(flow)s::int IS NULL OR e.flow_id = %(flow)s) AND (NOT %(open)s OR e.ended_at IS NULL)
                            ORDER BY e.started_at DESC, e.event_id DESC""",
         {"s": period.start, "e": period.end, "flow": flow_id, "open": open_only}).fetchall()
-    return [_event_payload(r, tz, ref_end) for r in rows]
+    labels = source_names(conn) if rows else {}
+    return [_event_payload(r, tz, ref_end, labels) for r in rows]
 
 
 def _flow_sources(conn, flow: dict, period: Period, tz, names: Names) -> dict:
@@ -167,13 +174,14 @@ def _flow_sources(conn, flow: dict, period: Period, tz, names: Names) -> dict:
         by_kind[kinds.get(r["source_id"], "sensor")] += r["hours"]
     total = sum(by_kind.values())
     shares = {k: v / total if total else 0.0 for k, v in by_kind.items()}
-    out = []
+    out, labels = [], source_names(conn)
     for r in rows:
         v, g, sid = values.get(r["source_id"]), gaps.get(r["source_id"]), r["source_id"]
         state = source_state(r["status"], r["stale_after_hours"], last.get(sid), ref_end, sid in open_events)
         out.append({
-            "code": r["code"], "kind": r["kind"], "name": r["name"], "names": r["name_i18n"], "method": r["method"], "params": r["params"] or {},
-            "priority": r["priority"], "status": r["status"], "state": state,
+            "code": r["code"], "kind": r["kind"], **labels[r["code"]],     # `name` / `names` : le nom AFFICHÉ (déduit, ou saisi pour un capteur)
+            "custom_name": (r["name_i18n"] or r["name"]) if r["kind"] == "sensor" else None,
+            "method": r["method"], "params": r["params"] or {}, "priority": r["priority"], "status": r["status"], "state": state,
             "relayed": sid in open_events,                         # une autre source la remplace (bascule en cours à la fin de la période)
             "valid_from": local_iso(r["valid_from"], tz),
             "valid_to": local_iso(r["valid_to"], tz), "stale_after_hours": r["stale_after_hours"],
@@ -319,7 +327,7 @@ def put_source_day(code: str, day: str, body: DayIn, request: Request, user=Depe
             """INSERT INTO flow_source_day (source_id, day, quantity, created_by) VALUES (%s, %s, %s, %s)
                ON CONFLICT (source_id, day) DO UPDATE SET quantity = EXCLUDED.quantity, updated_at = now()""",
             (source["source_id"], the_day, body.quantity, user["id"] if user else None))
-        audit.record(conn, user, "config.source_day_set", project=project, target=("source", code, source["name"] or code), request=request,
+        audit.record(conn, user, "config.source_day_set", project=project, target=_target(conn, code), request=request,
                      details={"flow": flow["code"], "day": the_day, "changes": {"quantity": [None if before is None else before["quantity"], body.quantity]}})
     _write(request, conn, flow, work, manual=code)
     return _day_payload({"day": the_day, "quantity": body.quantity})
@@ -337,7 +345,7 @@ def delete_source_day(code: str, day: str, request: Request, user=Depends(requir
 
     def work():
         conn.execute("DELETE FROM flow_source_day WHERE source_id = %s AND day = %s", (source["source_id"], the_day))
-        audit.record(conn, user, "config.source_day_delete", project=project, target=("source", code, source["name"] or code), request=request,
+        audit.record(conn, user, "config.source_day_delete", project=project, target=_target(conn, code), request=request,
                      details={"flow": flow["code"], "day": the_day, "changes": {"quantity": [before["quantity"], None]}})
     _write(request, conn, flow, work, manual=code)
 
@@ -385,7 +393,7 @@ class SourceChange(_In):
     """Corps de PUT /sources/{code} : seuls les champs présents changent (`null` explicite vide name, names, valid_from, valid_to)."""
     code: str | None = Field(None, max_length=60)
     kind: str | None = None
-    name: str | None = Field(None, max_length=120)
+    name: str | None = Field(None, max_length=120, description="capteur seulement (facultatif) ; ignoré pour les autres types, dont le nom est déduit")
     names: dict[str, str] | None = None
     method: str | None = None
     params: dict | None = None
@@ -417,7 +425,8 @@ class DayIn(_In):
 
 
 def _slug(text: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "_", text.lower()).strip("_")
+    plain = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()
+    return re.sub(r"[^a-z0-9]+", "_", plain.lower()).strip("_")
 
 
 def _parse_when(text, tz, name: str, errors: list[str], date_only: bool = False):
@@ -464,9 +473,9 @@ def _merge(entry: dict, body: SourceChange, tz, errors: list[str]) -> dict:
         if entry.get("code") is not None and entry.get("kind") == "manual" and (body.params.get("entry") or "index") != (entry["params"].get("entry") or "index"):
             errors.append("`params.entry` : le mode de saisie d'une source manuelle ne se change pas (index cumulé ou quantité par jour)")
         out["params"] = body.params
-    if "name" in given:
+    if out["kind"] == "sensor" and "name" in given:
         out["name"] = body.name.strip() if body.name and body.name.strip() else None
-    if "names" in given:
+    if out["kind"] == "sensor" and "names" in given:
         names = {k: v.strip() for k, v in (body.names or {}).items() if isinstance(v, str) and v.strip()}
         bad = [k for k in names if k not in I18N_LANGS]
         if bad:
@@ -585,13 +594,13 @@ def _name_forms(name, names) -> set[str]:
 
 
 def _check_name_unique(conn, flow: dict, entry: dict, own_id: int | None = None, before: set[str] | None = None) -> None:
-    """Refuse (409 `name_taken`) un nom déjà porté par une AUTRE source non retirée du MÊME flux (toutes langues confondues). Deux flux peuvent avoir
+    """Refuse (409 `name_taken`) le nom saisi d'un capteur, déjà porté par un AUTRE capteur non retiré du MÊME flux (toutes langues confondues). Deux flux peuvent avoir
     des sources de même nom. Comme pour les éléments de l'usine, une forme que la source porte déjà (`before`) est acceptée : un doublon hérité du
     fichier ne bloque pas une modification qui ne change pas le nom."""
     wanted = _name_forms(entry.get("name"), entry.get("names")) - (before or set())
-    if not wanted:
+    if entry["kind"] != "sensor" or not wanted:
         return
-    for r in conn.execute("SELECT source_id, code, name, name_i18n FROM flow_source WHERE flow_id = %s AND status <> 'retired'", (flow["flow_id"],)).fetchall():
+    for r in conn.execute("SELECT source_id, code, name, name_i18n FROM flow_source WHERE flow_id = %s AND kind = 'sensor' AND status <> 'retired'", (flow["flow_id"],)).fetchall():
         if r["source_id"] != own_id and wanted & _name_forms(r["name"], r["name_i18n"]):
             raise ApiError(409, "name_taken", f"name already used by source '{r['code']}' of this flow", extra={"other": r["code"]})
 
@@ -701,7 +710,7 @@ def create_source(code: str, body: SourceIn, request: Request, user=Depends(requ
             (entry["code"], flow["flow_id"], entry["kind"], entry["name"], Jsonb(entry["names"]) if entry["names"] else None, sensor_id,
              entry["method"] if entry["kind"] == "estimate" else None, Jsonb(entry["params"]), entry["priority"], entry["status"],
              entry["valid_from"], entry["valid_to"], entry["stale_after_hours"], entry["drift_tolerance_pct"], user["id"] if user else None))
-        audit.record(conn, user, "config.source_add", project=project, target=("source", entry["code"], entry["name"] or entry["code"]), request=request,
+        audit.record(conn, user, "config.source_add", project=project, target=_target(conn, entry["code"]), request=request,
                      details={"flow": flow["code"], "changes": audit.added(_audit_view(entry), SOURCE_FIELDS)})
     _write(request, conn, flow, work, manual=entry["code"] if entry["kind"] == "manual" else None)
     return _one_source(conn, site, names, entry["code"])
@@ -740,7 +749,7 @@ def update_source(code: str, body: SourceChange, request: Request, conn=Depends(
             _close_open_events(conn, row["source_id"])
         changes = audit.diff(before, _audit_view(entry), SOURCE_FIELDS)
         if changes:
-            audit.record(conn, user, "config.source_edit", project=project, target=("source", code, entry["name"] or code), request=request,
+            audit.record(conn, user, "config.source_edit", project=project, target=_target(conn, code), request=request,
                          details={"flow": flow["code"], "changes": changes})
     _write(request, conn, flow, work, manual=code if row["kind"] == "manual" else None)
     return _one_source(conn, site, names, code)
@@ -773,7 +782,7 @@ def retire_source(code: str, request: Request, conn=Depends(get_conn), user=Depe
         if row["sensor_id"] is not None:
             conn.execute("UPDATE sensor SET status = 'removed' WHERE sensor_id = %s", (row["sensor_id"],))
         _close_open_events(conn, row["source_id"])
-        audit.record(conn, user, "config.source_delete", project=project, target=("source", code, row["name"] or code), request=request,
+        audit.record(conn, user, "config.source_delete", project=project, target=_target(conn, code), request=request,
                      details={"flow": flow["code"], "kind": row["kind"], "changes": {"status": [row["status"], "retired"]}})
     if row["status"] != "retired":
         _write(request, conn, flow, work)
@@ -827,7 +836,7 @@ def add_reading(code: str, body: ReadingIn, request: Request, user=Depends(requi
         row = conn.execute(
             "INSERT INTO flow_source_reading (source_id, ts, index_value, created_by) VALUES (%s, %s, %s, %s) RETURNING reading_id, ts, index_value",
             (source["source_id"], ts, body.index_value, user["id"] if user else None)).fetchone()
-        audit.record(conn, user, "config.reading_add", project=project, target=("source", code, source["name"] or code), request=request,
+        audit.record(conn, user, "config.reading_add", project=project, target=_target(conn, code), request=request,
                      details={"flow": flow["code"], "reading_id": row["reading_id"], "ts": row["ts"], "index_value": row["index_value"]})
         return row
     return _reading_payload(_write(request, conn, flow, work, manual=code), site["tz"])
@@ -844,7 +853,7 @@ def delete_reading(code: str, reading_id: int, request: Request, conn=Depends(ge
 
     def work():
         conn.execute("DELETE FROM flow_source_reading WHERE reading_id = %s", (reading_id,))
-        audit.record(conn, user, "config.reading_delete", project=project, target=("source", code, source["name"] or code), request=request,
+        audit.record(conn, user, "config.reading_delete", project=project, target=_target(conn, code), request=request,
                      details={"flow": flow["code"], "reading_id": reading_id, "ts": reading["ts"], "index_value": reading["index_value"]})
     _write(request, conn, flow, work, manual=code)
 

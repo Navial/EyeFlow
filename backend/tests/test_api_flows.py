@@ -143,8 +143,7 @@ def test_the_overview_flags_a_reference_that_comes_from_a_simulated_sensor_and_t
 def test_the_overview_says_which_source_gives_the_value_and_which_sensor_does_not_speak(setup):
     """Liste des flux : nom de la source de référence ; capteur en service jamais reçu (`never`) ou muet depuis N heures (`silent`) ; rien d'inventé sans capteur."""
     by = {r["code"]: r for r in call(setup["viewer"], "GET", "/flows/overview")}
-    name = sql("SELECT name FROM flow_source WHERE code = 'est_chaudiere_nominale'")[0]["name"]
-    assert by[BOILER]["reference_name"] == name
+    assert by[BOILER]["reference_name"] == "Puissance nominale · 4,5 kWh/h" and by[BOILER]["reference_names"]["en"] == "Nominal power · 4.5 kWh/h"
     assert by[OSMOSIS]["reference_name"] is None and by[OSMOSIS]["sensor_issue"] is None and by[NO_DATA]["sensor_issue"] is None      # sans source : rien à dire du capteur
     assert by[COMPRESSOR]["sensor_issue"] == {"state": "never", "hours": None}                               # capteur en service qui n'a jamais fourni de valeur
     ids = {r["code"]: r["source_id"] for r in sql("SELECT code, source_id FROM flow_source")}

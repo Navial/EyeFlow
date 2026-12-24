@@ -38,6 +38,7 @@ from psycopg.types.json import Jsonb
 from . import schedule as sched
 from . import storage
 from .db import floor_hour, query as _q
+from .source_names import source_names
 
 log = logging.getLogger("flowmon.alerts")
 
@@ -757,7 +758,7 @@ def _subjects_stock(conn, hours, start, end, params) -> list[Subject]:
 # ---------------------------------------------------------------------------- règles en miroir (événements de sources)
 def _mirror_events(conn, since: dt.datetime) -> list[dict]:
     return _q(conn, """SELECT e.event_id, e.flow_id, e.kind, e.started_at, e.ended_at, e.detail, f.code AS flow_code, f.from_entity, f.to_entity, f.is_loss,
-                              f.resource_code, r.unit, s.code AS source_code, s.name AS source_name, s.name_i18n AS source_names
+                              f.resource_code, r.unit, s.code AS source_code
                        FROM flow_source_event e JOIN flow f ON f.flow_id = e.flow_id JOIN resource r ON r.code = f.resource_code
                             JOIN flow_source s ON s.source_id = e.source_id
                        WHERE f.active AND (e.ended_at IS NULL OR e.ended_at >= %s) ORDER BY e.started_at, e.event_id""", (since,))
@@ -769,8 +770,8 @@ def _mirror(conn, settings: dict, as_of: dt.datetime, window_start: dt.datetime,
     Reconnue d'abord par sa clé `event:<id>`, puis par (règle, flux, source, première heure) : un rejeu d'historique qui renumérote les événements de dérive
     ne crée donc pas de doublon. Un événement qui disparaît (comblé par des valeurs retardataires) résout son alerte."""
     last_seen_open = as_of - HOUR
-    names = {r["code"]: (r["name"], r["name_i18n"]) for r in _q(conn, "SELECT code, name, name_i18n FROM flow_source")}
     events = _mirror_events(conn, window_start)
+    names = {code: (s["name"], s["names"]) for code, s in source_names(conn).items()} if events else {}
     for rule in MIRROR_RULES:
         cfg = settings[rule]
         kind = "fallback" if rule == "source_fallback" else "drift"
@@ -785,7 +786,7 @@ def _mirror(conn, settings: dict, as_of: dt.datetime, window_start: dt.datetime,
                 started, ended = _utc(e["started_at"]), _utc(e["ended_at"])
                 alert = by_key.get(key) or by_identity.get((e["flow_id"], e["source_code"], started))
                 detail: dict[str, Any] = {"unit": e["unit"], "event_id": e["event_id"], "kind": kind, "source": e["source_code"],
-                                          "source_name": e["source_name"] or e["source_code"], "source_names": e["source_names"],
+                                          "source_name": names[e["source_code"]][0], "source_names": names[e["source_code"]][1],
                                           "since": started.isoformat(), "hours": max(1, int(((ended or as_of) - started) / HOUR))}
                 raw = e["detail"] or {}
                 if kind == "fallback":

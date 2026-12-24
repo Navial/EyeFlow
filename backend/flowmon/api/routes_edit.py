@@ -24,6 +24,7 @@ from ..config import (DEFAULT_GROUP_ORDER, I18N_LANGS, RESOURCE_CATEGORIES, SITE
                       parse_config)
 from ..live import utc_now
 from ..loader import LoaderError, apply_config
+from ..source_names import source_names
 from .auth_deps import ApiError, require_permission
 from .util import get_conn
 
@@ -346,13 +347,14 @@ def update_entity(code: str, body: EntityIn, request: Request, conn=Depends(get_
 # ----------------------------------------------------------------------------- suppressions
 def _refuse_if_estimated_from(conn, codes: set[str]) -> None:
     """Une estimation d'un AUTRE flux qui lit un flux supprimé s'arrêterait sans bruit : on refuse, en nommant ces estimations (409 `in_use`)."""
-    rows = conn.execute("""SELECT s.name, s.code, s.params, fe.name AS from_name, te.name AS to_name FROM flow_source s
+    rows = conn.execute("""SELECT s.code, s.params, fe.name AS from_name, te.name AS to_name FROM flow_source s
                             JOIN flow f ON f.flow_id = s.flow_id JOIN entity fe ON fe.code = f.from_entity JOIN entity te ON te.code = f.to_entity
                            WHERE f.active AND s.kind = 'estimate' AND s.status <> 'retired' AND f.code <> ALL(%s::text[]) ORDER BY s.code""", (list(codes),)).fetchall()
     used = [r for r in rows if codes & {(r["params"] or {}).get("flow"), (r["params"] or {}).get("running_flow"), *((r["params"] or {}).get("ignore") or [])}]
     if used:
+        labels = source_names(conn)
         raise ApiError(409, "in_use", "Another flow is estimated from this one",
-                       extra={"errors": [f"{r['name'] or r['code']} ({r['from_name']} → {r['to_name']})" for r in used]})
+                       extra={"errors": [f"{labels[r['code']]['name']} ({r['from_name']} → {r['to_name']})" for r in used]})
 
 
 def _file_flows(request: Request, entity: str) -> list[str]:

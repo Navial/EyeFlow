@@ -608,8 +608,11 @@ export interface SourceStats {
 export interface FlowSource {
   code: string
   kind: SourceKind
+  /** Nom affiché : déduit de la méthode et de ses données, ou `custom_name`. */
   name: string | null
-  names?: NameMap
+  names?: NameMap | null
+  /** Nom saisi (capteur seulement) ; null = nom déduit. */
+  custom_name?: string | NameMap | null
   method: SourceMethod | null
   /** Paramètres de la méthode (voir NOTES_H.md §4) ; pour un capteur : null. */
   params: Record<string, unknown>
@@ -645,6 +648,7 @@ export interface SourceEvent {
   flow_name: string | null
   source_code: string
   source_name: string | null
+  source_names?: NameMap | null
   kind: 'fallback' | 'drift'
   started_at: string
   /** null = en cours. */

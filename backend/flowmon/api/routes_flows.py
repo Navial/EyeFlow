@@ -21,6 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from .. import audit
 from .. import config_edit as ce
 from ..config import I18N_LANGS
+from ..source_names import source_names
 from .auth_deps import ApiError, require_permission
 from .i18n import Names, get_names
 from .queries import share_of
@@ -75,7 +76,7 @@ def flows_overview(conn=Depends(get_conn), names: Names = Depends(get_names)):
     shares: dict = {}
     if end is not None:
         reference = {r["flow_id"]: r for r in conn.execute(      # source de la dernière valeur de chaque flux (dans la fenêtre)
-            """SELECT DISTINCT ON (m.flow_id) m.flow_id, s.code, s.kind, s.name, s.name_i18n, (m.source_id IS NOT NULL AND m.origin = 'simulated') AS simulated
+            """SELECT DISTINCT ON (m.flow_id) m.flow_id, s.code, s.kind, (m.source_id IS NOT NULL AND m.origin = 'simulated') AS simulated
                FROM measurement m LEFT JOIN flow_source s ON s.source_id = m.source_id
                WHERE m.ts >= %s AND m.ts < %s ORDER BY m.flow_id, m.ts DESC""", (start, end)).fetchall()}
         shares = {r["flow_id"]: share_of(r["est"], r["q"], r["est_n"], r["n"]) for r in conn.execute(
@@ -86,11 +87,12 @@ def flows_overview(conn=Depends(get_conn), names: Names = Depends(get_names)):
     open_events: dict = {}
     for r in conn.execute("SELECT flow_id, kind, count(*) AS n FROM flow_source_event WHERE ended_at IS NULL GROUP BY flow_id, kind").fetchall():
         open_events.setdefault(r["flow_id"], {})[r["kind"]] = r["n"]
-    out = []
+    out, labels = [], source_names(conn)
     for f in flows:
         fid, code = f["flow_id"], f["code"]
         description, descriptions = names.flow_description(code)
         ref = reference.get(fid)
+        label = labels.get(ref["code"]) if ref else None
         c = counts.get(fid)
         out.append({
             "code": code, "resource": f["resource"], "from": f["from_entity"], "to": f["to_entity"],
@@ -103,7 +105,7 @@ def flows_overview(conn=Depends(get_conn), names: Names = Depends(get_names)):
             "unit": f["unit"],
             "sources_count": c["n"] if c else 0, "active_sources_count": c["active_n"] if c else 0,
             "reference_kind": ref["kind"] if ref else None, "reference_source": ref["code"] if ref else None,
-            "reference_name": ref["name"] if ref else None, "reference_names": (ref["name_i18n"] or None) if ref else None,
+            "reference_name": label and label["name"], "reference_names": label and label["names"],
             "sensor_issue": sensor_issues.get(fid),          # capteur en service (le premier par priorité) qui ne parle pas : {state: never | silent, hours}
             "simulated": bool(ref and ref["simulated"]),     # la référence vient d'un capteur au protocole « simulated » (démo) : badge « Simulé » (NOTES_L.md §A)
             "estimated_share": shares.get(fid, 0.0),

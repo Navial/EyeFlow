@@ -69,16 +69,17 @@ describe('fenêtre de source : ajout', () => {
     expect(h).not.toContain('value="15"')
     expect(h).toContain('value="2"') // priorité proposée : après la source manuelle existante
   })
-  it('un seul champ « Nom » (plus un champ par langue), prérempli en français', () => {
+  it('nom : un seul champ facultatif, pour un capteur seulement, prérempli en français', () => {
     const h = dialog(null)
     for (const l of ['EN', 'FR', 'IT']) expect(h).not.toContain(`<span>${l}</span>`)
-    expect(h).toContain('Un seul nom, identique dans toutes les langues')
-    const s = src({ code: 'cpt', kind: 'sensor', name: 'Meter', names: { en: 'Meter', fr: 'Compteur' }, sensor: { code: 'cpt', model: null, protocol: 'other', status: 'installed', connection: {} } })
+    expect(h).toContain('Nom (facultatif)')
+    expect(dialog(src({ code: 'est', kind: 'estimate', method: 'fixed_rate', name: 'Débit fixe · 5 kWh/h', params: { quantity_per_hour: 5 } }))).not.toContain('Nom (facultatif)')
+    const s = src({ code: 'cpt', kind: 'sensor', name: 'Compteur', custom_name: { en: 'Meter', fr: 'Compteur' }, sensor: { code: 'cpt', model: null, protocol: 'other', status: 'installed', connection: {} } })
     expect(dialog(s, [s])).toContain('value="Compteur"')
   })
   it('doublon hérité du fichier : le nom actuel de la source modifiée ne bloque pas', () => {
-    const other = src({ code: 'est_a', name: 'Débit fixe' })
-    const mine = src({ code: 'est_b', name: 'débit fixe ' })
+    const other = src({ code: 'cpt_a', custom_name: 'Débitmètre' })
+    const mine = src({ code: 'cpt_b', custom_name: 'débitmètre ' })
     expect(dialog(mine, [other, mine])).not.toContain('déjà pris')
   })
   it('aucune erreur affichée avant le premier envoi', () => {

@@ -11,6 +11,22 @@ Un flux peut avoir plusieurs **sources**. Pour chaque heure, flowmon prend la pr
 | **Estimation** | une valeur calculée | puissance × temps de marche |
 | **Manuel** | un relevé fait par une personne | le compteur d'eau, chaque lundi |
 
+## Le nom d'une source
+
+Il se construit tout seul, à partir du type et du réglage principal. Si vous changez le réglage, le nom change aussi.
+
+| Source | Nom affiché |
+|---|---|
+| Ratio d'un autre flux | Ratio · 1/10 de Eau osmosée → Cuve C3 |
+| Débit fixe | Débit fixe · 145 m³/h |
+| Puissance nominale | Puissance nominale · 4,5 kWh/h |
+| Profil horaire | Profil horaire · 115 kWh/jour |
+| Bilan de stock | Bilan de stock · Cuve C5 |
+| Relevé manuel | Relevé de compteur, ou Saisie par jour |
+| Capteur | Capteur · son modèle, sinon son code |
+
+Seul un capteur peut recevoir un nom choisi, dans le champ **Nom (facultatif)** : utile pour distinguer un compteur principal de son secours. Deux noms identiques sur un même flux sont numérotés : « (2) ».
+
 ## Priorité et bascule
 
 Chaque source a une **priorité** : 1 est essayée d'abord. Si elle ne répond plus, la suivante prend le relais ; quand elle revient, elle reprend sa place. Tout est automatique.

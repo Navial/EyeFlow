@@ -10,7 +10,7 @@ import type { SourceDay } from '../../api/sourcesTypes'
 import { hasPermission, type AuthState } from '../../auth/model'
 import { getLocale, type TKey } from '../../i18n/core'
 import { addDays, localDate, parseDate, toApiTime, zonedParts, zonedToEpoch } from '../../lib/time'
-import { codeFromName, nameTakenBy, singleName, uniqueCode } from '../edit/codes'
+import { nameTakenBy, singleName } from '../edit/codes'
 
 // ----------------------------------------------------------------------------- constantes
 /**
@@ -180,7 +180,7 @@ const asCells = (v: unknown): string[] => (Array.isArray(v) && v.length === 24 &
 /** Formulaire prérempli depuis une source existante. Des paramètres inattendus donnent des champs vides, jamais une erreur. */
 export function formFromSource(s: FlowSource): SourceForm {
   const f = emptyForm(s.kind, s.priority)
-  f.name = singleName(s.names ?? s.name)
+  f.name = singleName(s.custom_name)
   f.status = s.status === 'planned' ? 'planned' : 'active'
   f.validFrom = (s.valid_from ?? '').slice(0, 10)
   f.validTo = (s.valid_to ?? '').slice(0, 10)
@@ -235,7 +235,7 @@ export type FieldKey =
   | 'weekday' | 'weekend' | 'total' | 'anchor' | 'factor' | 'rollover' | 'stock' | 'window' | 'minChange'
 
 export type ProblemCode =
-  | 'name_required' | 'priority_invalid' | 'date_invalid' | 'dates_order' | 'stale_invalid' | 'tolerance_invalid'
+  | 'priority_invalid' | 'date_invalid' | 'dates_order' | 'stale_invalid' | 'tolerance_invalid'
   | 'quantity_invalid' | 'schedule_days' | 'schedule_hours' | 'flow_required' | 'flow_same' | 'flow_unknown' | 'ratio_invalid' | 'offset_invalid'
   | 'power_invalid' | 'threshold_invalid' | 'load_invalid' | 'idle_invalid' | 'weights_invalid' | 'weights_zero' | 'total_invalid' | 'anchor_required'
   | 'factor_invalid' | 'rollover_invalid' | 'name_taken' | 'stock_required' | 'window_invalid' | 'min_change_invalid'
@@ -249,22 +249,22 @@ export interface FormContext {
   flowCodes: ReadonlySet<string>
   /** Sources manuelles du même flux (ancrage d'un profil horaire). */
   anchors: ReadonlySet<string>
-  /** Autres sources non retirées du MÊME flux : leur nom ne peut pas être repris (le serveur refuse aussi : 409 `name_taken`). */
+  /** Autres capteurs non retirés du MÊME flux qui ont un nom saisi : il ne peut pas être repris (le serveur refuse aussi : 409 `name_taken`). */
   siblings?: readonly SiblingName[]
   /** Code de la source modifiée (null à la création) : un nom qu'elle porte déjà n'est pas un doublon. */
   own?: string | null
 }
 
-/** Nom d'une source du flux, pour la règle d'unicité (texte simple ou traductions). */
+/** Nom saisi d'un capteur du flux, pour la règle d'unicité (texte simple ou traductions). */
 export interface SiblingName { code: string; name: ConfigName }
 
-/** Sources du flux dont le nom compte pour l'unicité : non retirées (la source modifiée comprise, voir `nameTakenBy`). */
-export const siblingNames = (sources: readonly Pick<FlowSource, 'code' | 'name' | 'names' | 'status'>[]): SiblingName[] =>
-  sources.filter((s) => s.status !== 'retired').map((s) => ({ code: s.code, name: s.names ?? s.name ?? '' }))
+/** Capteurs du flux dont le nom saisi compte pour l'unicité : non retirés (celui qu'on modifie compris, voir `nameTakenBy`). */
+export const siblingNames = (sources: readonly Pick<FlowSource, 'code' | 'custom_name' | 'status'>[]): SiblingName[] =>
+  sources.flatMap((s) => (s.status !== 'retired' && s.custom_name ? [{ code: s.code, name: s.custom_name }] : []))
 
-/** Source du même flux qui porte déjà ce nom (sans casse ni espaces en début / fin, toutes langues) ; null si le nom est libre. */
-export const nameClash = (f: Pick<SourceForm, 'name'>, ctx: Pick<FormContext, 'siblings' | 'own'>): SiblingName | null =>
-  nameTakenBy(f.name, ctx.siblings ?? [], ctx.own ?? null)
+/** Capteur du même flux qui porte déjà ce nom (sans casse ni espaces en début / fin, toutes langues) ; null si le nom est libre ou si la source n'est pas un capteur. */
+export const nameClash = (f: Pick<SourceForm, 'name' | 'kind'>, ctx: Pick<FormContext, 'siblings' | 'own'>): SiblingName | null =>
+  f.kind === 'sensor' ? nameTakenBy(f.name, ctx.siblings ?? [], ctx.own ?? null) : null
 
 const isDate = (s: string): boolean => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false
@@ -332,8 +332,7 @@ function sensorProblems(f: SourceForm): Problem[] {
 /** Problèmes d'un formulaire, au bon champ. Liste vide = on peut envoyer. */
 export function validateForm(f: SourceForm, ctx: FormContext): Problem[] {
   const out: Problem[] = []
-  if (!f.name.trim()) out.push({ field: 'name', code: 'name_required' })
-  else if (nameClash(f, ctx)) out.push({ field: 'name', code: 'name_taken' })
+  if (nameClash(f, ctx)) out.push({ field: 'name', code: 'name_taken' })
   if (parseIntegerIn(f.priority, 1, 9999) === null) out.push({ field: 'priority', code: 'priority_invalid' })
   const from = f.validFrom.trim(), to = f.validTo.trim()
   if (from && !isDate(from)) out.push({ field: 'validFrom', code: 'date_invalid' })
@@ -400,13 +399,6 @@ export function hardwareStatusChoices(current: string): string[] {
   return current && !(HARDWARE_STATUSES as readonly string[]).includes(current) ? [...HARDWARE_STATUSES, current] : [...HARDWARE_STATUSES]
 }
 
-/** Code d'une nouvelle source : préfixe du type + nom, unique parmi les codes déjà pris (cpt_ / est_ / rel_ comme dans les exemples du contrat). */
-export function newSourceCode(kind: SourceKind, name: string, taken: ReadonlySet<string>): string {
-  const prefix = kind === 'sensor' ? 'cpt' : kind === 'estimate' ? 'est' : 'rel'
-  const base = codeFromName(name).replace(/^x_/, '')
-  return uniqueCode(base ? `${prefix}_${base}`.slice(0, 48) : prefix, taken)
-}
-
 function profileParams(f: SourceForm): { weekday: number[]; weekend: number[] } {
   return { weekday: cellWeights(f.weekday).values, weekend: cellWeights(f.weekend).values }
 }
@@ -441,16 +433,14 @@ function estimateParams(f: SourceForm): Record<string, unknown> {
 }
 
 /**
- * Corps de POST / PUT. À n'appeler que si `validateForm` ne renvoie rien. `code` : seulement à la création.
+ * Corps de POST / PUT. À n'appeler que si `validateForm` ne renvoie rien. À la création, le serveur choisit le code.
  * Les dates vides sont envoyées en `null` (une modification peut ainsi les effacer) ; le délai de bascule n'existe que pour un capteur ou une source manuelle.
  */
-export function buildInput(f: SourceForm, code?: string): SourceInput {
+export function buildInput(f: SourceForm, creating = false): SourceInput {
   const body: SourceInput = {
-    ...(code ? { code } : {}),
     kind: f.kind,
-    // Un seul nom, en texte simple : `names: null` retire d'éventuelles traductions héritées (comme pour les éléments de l'usine).
-    name: f.name.trim() || null,
-    names: null,
+    // Capteur seulement (les autres noms sont déduits). Un texte simple : `names: null` retire d'éventuelles traductions héritées.
+    ...(f.kind === 'sensor' ? { name: f.name.trim() || null, names: null } : {}),
     priority: parseIntegerIn(f.priority, 1, 9999) ?? 1,
     status: f.kind === 'sensor' ? statusFromHardware(f.hardwareStatus) : f.status,
     valid_from: f.validFrom.trim() || null,
@@ -461,7 +451,7 @@ export function buildInput(f: SourceForm, code?: string): SourceInput {
   body.drift_tolerance_pct = parseTolerance(f.driftTolerance) ?? null
   if (f.kind === 'sensor') {
     body.sensor = {
-      ...(code ? { protocol: NEUTRAL_PROTOCOL } : {}), model: f.model.trim() || null, status: f.hardwareStatus,
+      ...(creating ? { protocol: NEUTRAL_PROTOCOL } : {}), model: f.model.trim() || null, status: f.hardwareStatus,
       nature: f.nature, factor: parseFactor(f.factor) ?? DEFAULT_SENSOR_FACTOR,
       // Le rebouclage n'a de sens que pour un index : une valeur instantanée l'efface (null).
       rollover: f.nature === 'index' ? (parseRollover(f.rollover) ?? null) : null,

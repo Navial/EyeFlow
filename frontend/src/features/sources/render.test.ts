@@ -28,7 +28,7 @@ function response(over: Partial<FlowSourcesResponse> = {}): FlowSourcesResponse 
     period: { from: '2026-11-12', to: '2026-11-19' }, current_reference: 'est_nominal',
     reference_shares: { sensor: 0.6, estimate: 0.3, manual: 0.1 },
     sources: [
-      src({ code: 'cpt_air', name: 'Débitmètre air', priority: 1, state: 'silent', sensor: { code: 'cpt_air', model: 'DM-1', protocol: 'modbus', status: 'installed', connection: {} }, stats: stats({ reference_hours: 100, last_ts: '2026-11-18T09:00:00+01:00' }) }),
+      src({ code: 'cpt_air', name: 'Débitmètre air', custom_name: 'Débitmètre air', priority: 1, state: 'silent', sensor: { code: 'cpt_air', model: 'DM-1', protocol: 'modbus', status: 'installed', connection: {} }, stats: stats({ reference_hours: 100, last_ts: '2026-11-18T09:00:00+01:00' }) }),
       src({ code: 'est_nominal', name: 'Puissance nominale', kind: 'estimate', method: 'nominal_power', priority: 2, stats: stats({ reference_hours: 40, gap_pct: -3.2, last_ts: '2026-11-18T13:00:00+01:00' }) }),
       src({ code: 'rel_index', name: 'Relevé index', kind: 'manual', priority: 3, state: 'planned', status: 'planned', stats: stats({ gap_pct: 12.34 }) }),
       src({ code: 'cpt_ancien', name: 'Ancien capteur', priority: 4, status: 'retired', state: 'retired' }),

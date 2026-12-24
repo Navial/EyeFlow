@@ -8,7 +8,7 @@ import { displayName } from '../edit/codes'
 import { prettyUnit } from '../../lib/format'
 import { ServerError } from './ConfirmDialog'
 import {
-  DEFAULT_DRIFT_TOLERANCE, KINDS, METHODS, buildInput, nameClash, siblingNames, emptyForm, flowChoices, formFromSource, hardwareStatusChoices, isDayEntry, newSourceCode, nextPriority, problemFor,
+  DEFAULT_DRIFT_TOLERANCE, KINDS, METHODS, buildInput, nameClash, siblingNames, emptyForm, flowChoices, formFromSource, hardwareStatusChoices, isDayEntry, nextPriority, problemFor,
   stockChoices, validateForm, type FieldKey, type FlowChoice, type Problem, type ProblemCode, type SourceForm, type StockChoice,
 } from './model'
 import { ScheduleEditor } from './ScheduleEditor'
@@ -29,7 +29,7 @@ const HARDWARE_KEY: Record<string, TKey> = {
   planned: 'sources.hw.planned', installed: 'sources.hw.installed', faulty: 'sources.hw.faulty', removed: 'sources.hw.removed', simulated: 'sources.hw.simulated',
 }
 const PROBLEM_KEY: Record<ProblemCode, TKey> = {
-  name_required: 'sources.problem.name', name_taken: 'sources.problem.nameTaken', priority_invalid: 'sources.problem.priority', date_invalid: 'sources.problem.date', dates_order: 'sources.problem.datesOrder',
+  name_taken: 'sources.problem.nameTaken', priority_invalid: 'sources.problem.priority', date_invalid: 'sources.problem.date', dates_order: 'sources.problem.datesOrder',
   stale_invalid: 'sources.problem.stale',
   factor_invalid: 'sources.problem.factor', rollover_invalid: 'sources.problem.rollover', tolerance_invalid: 'sources.problem.tolerance', quantity_invalid: 'sources.problem.quantity',
   schedule_days: 'sources.problem.scheduleDays', schedule_hours: 'sources.problem.scheduleHours', flow_required: 'sources.problem.flowRequired',
@@ -118,8 +118,7 @@ export function SourceDialog({ flow, unit, sources, source, initialKind, onClose
     if (source) {
       update.mutate({ code: source.code, body: buildInput(form) }, { onSuccess: () => { onSaved?.(); onClose() } })
     } else {
-      const taken = new Set(sources.map((s) => s.code))
-      create.mutate(buildInput(form, newSourceCode(form.kind, form.name, taken)), { onSuccess: () => { onSaved?.(); onClose() } })
+      create.mutate(buildInput(form, true), { onSuccess: () => { onSaved?.(); onClose() } })
     }
   }
 
@@ -141,9 +140,11 @@ export function SourceDialog({ flow, unit, sources, source, initialKind, onClose
           <p className="src-kindline"><strong>{t(KIND_KEY[k])}</strong><span className="muted"> · {source.code}</span></p>
         )}
 
-        <Field id={`${uid}-name`} label={t('edit.name')} hint={t('sources.form.nameHint')} error={nameError} wide>
-          <input {...aria(`${uid}-name`, nameError, true)} value={form.name} onChange={(e) => set('name', e.target.value)} autoComplete="off" maxLength={200} />
-        </Field>
+        {k === 'sensor' && (
+          <Field id={`${uid}-name`} label={t('sources.form.name')} hint={t('sources.form.nameHint')} error={nameError} wide>
+            <input {...aria(`${uid}-name`, nameError, true)} value={form.name} onChange={(e) => set('name', e.target.value)} autoComplete="off" maxLength={120} />
+          </Field>
+        )}
 
         {k === 'sensor' && (
           <div className="src-grid">

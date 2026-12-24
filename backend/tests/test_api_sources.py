@@ -208,7 +208,8 @@ def test_a_flow_with_three_sources_is_read_with_state_stats_and_events(admin):
     open_event, closed = r["events"]
     assert open_event["ended_at"] is None and open_event["started_at"] == local(FALLBACK_HOUR) and open_event["hours"] == 36
     assert open_event["fallback_to"] == "est_fixed" and open_event["kind"] == "fallback" and open_event["flow_code"] == F1
-    assert open_event["source_name"] == "Compteur principal"
+    assert open_event["source_name"] == "Compteur principal" and s["cpt_main"]["custom_name"] == "Compteur principal"
+    assert s["est_fixed"]["name"] == "Débit fixe · 8 kWh/h" and s["rel_manual"]["name"] == "Relevé de compteur"
     assert closed["started_at"] == local(10) and closed["ended_at"] == local(14) and closed["hours"] == 4
 
 
@@ -379,7 +380,7 @@ def test_creating_an_estimate_recomputes_the_flow_and_its_dependents(admin, role
     made = call(roles["manager"], "POST", f"/flows/{F3}/sources", body, 201)                  # le responsable (config.edit) peut écrire
     assert made["code"] == "est_f3_fixe" and made["kind"] == "estimate" and made["method"] == "fixed_rate" and made["params"] == {"quantity_per_hour": 5}
     assert made["origin"] == "app" and made["status"] == "active" and made["priority"] == 1 and made["stale_after_hours"] == 3
-    assert made["name"] == "Débit fixe F3" and made["names"] == {"en": "Fixed rate", "fr": "Débit fixe"} and made["sensor"] is None
+    assert made["name"] == "Débit fixe · 5 kWh/h" and made["names"]["it"] == "Portata fissa · 5 kWh/h" and made["custom_name"] is None and made["sensor"] is None   # le nom envoyé est ignoré : il est déduit
     assert set(made["stats"]) == {"hours", "total", "reference_hours", "gap_pct", "last_ts"}
     row = sources_of(F3)[0]
     assert row["created_by"] is not None and row["valid_from"] is None
@@ -421,11 +422,11 @@ def test_modifying_a_source_of_the_file_makes_it_an_app_source(admin, spy):
     with psycopg.connect(URL, autocommit=True) as conn:
         _source(conn, "est_du_fichier", F5, "estimate", 10, method="fixed_rate", params={"quantity_per_hour": 3}, origin="file", name="Du fichier")
     r = call(admin, "PUT", "/sources/est_du_fichier", {"name": "Modifiée", "params": {"quantity_per_hour": 4}, "valid_to": "2027-01-01", "priority": 9}, 200)
-    assert r["origin"] == "app" and r["name"] == "Modifiée" and r["params"] == {"quantity_per_hour": 4} and r["priority"] == 9
+    assert r["origin"] == "app" and r["name"] == "Débit fixe · 4 m³/h" and r["params"] == {"quantity_per_hour": 4} and r["priority"] == 9
     assert r["valid_to"] == "2027-01-01T00:00:00+01:00" and r["method"] == "fixed_rate" and r["stale_after_hours"] == 3     # inchangés
     assert spy.calls and spy.calls[-1][0] == "refresh_all"
     cleared = call(admin, "PUT", "/sources/est_du_fichier", {"valid_to": None, "name": None}, 200)
-    assert cleared["valid_to"] is None and cleared["name"] is None and cleared["params"] == {"quantity_per_hour": 4}
+    assert cleared["valid_to"] is None and cleared["name"] == "Débit fixe · 4 m³/h" and cleared["params"] == {"quantity_per_hour": 4}
     # statut d'un capteur : le matériel suit
     faulty = call(admin, "PUT", "/sources/cpt_air", {"status": "faulty"}, 200)
     assert faulty["state"] == "faulty" and faulty["sensor"]["status"] == "faulty"
@@ -535,7 +536,7 @@ def test_invalid_bodies_are_refused_with_the_list_of_errors(admin):
     assert "protocole" in post({"kind": "sensor", "sensor": {"protocol": "telepathie"}})
     assert "kind" in post({"kind": "inconnu"})
     assert "`status`" in post({"kind": "manual", "status": "dormant"})
-    assert "`names`" in post({"kind": "manual", "names": {"de": "Zähler"}})
+    assert "`names`" in post({"kind": "sensor", "sensor": {"protocol": "modbus"}, "names": {"de": "Zähler"}})
     assert "`valid_from`" in post({"kind": "manual", "valid_from": "2026-12-01", "valid_to": "2026-11-01"})
     assert "`valid_from`" in post({"kind": "manual", "valid_from": "hier"})
     assert "code invalide" in post({"kind": "manual", "code": "avec espace"})
@@ -699,17 +700,27 @@ def test_graph_edges_say_whether_the_value_is_simulated(admin):
     assert edge(j(admin, "/graph?at=2026-10-11T10:00"), FR)["simulated"] is False                     # pas de valeur
 
 
-def test_a_source_name_is_unique_among_the_sources_of_its_flow_only(admin):
-    """T3 (sources) : un seul nom en texte simple ; 409 `name_taken` s'il est déjà porté par une autre source non retirée du MÊME flux."""
-    body = {"kind": "estimate", "method": "fixed_rate", "params": {"quantity_per_hour": 1}, "name": "  jamais REÇU ", "names": None}
+def test_a_sensor_name_is_unique_among_the_sensors_of_its_flow_only(admin):
+    """T3 (sources) : le nom saisi d'un capteur est un texte simple ; 409 `name_taken` s'il est déjà celui d'un autre capteur non retiré du MÊME flux."""
+    body = {"kind": "sensor", "sensor": {"protocol": "modbus"}, "name": "  jamais REÇU ", "names": None}
     r = admin.post(f"/api/v1/flows/{FN}/sources", json=body)
     assert r.status_code == 409 and r.json()["code"] == "name_taken"
     made = call(admin, "POST", f"/flows/{FR}/sources", body, 201)                     # même nom sur un autre flux : accepté
-    assert made["name"] == "jamais REÇU" and made["names"] is None
+    assert made["name"] == made["custom_name"] == "jamais REÇU" and made["names"] is None and made["code"] == "cpt_jamais_recu"
+    cleared = call(admin, "PUT", f"/sources/{made['code']}", {"name": None}, 200)      # nom effacé : déduit du modèle, à défaut du code
+    assert cleared["name"] == "Capteur · cpt_jamais_recu" and cleared["custom_name"] is None
     kept = call(admin, "PUT", "/sources/cpt_jamais", {"name": "Jamais reçu", "names": None, "stale_after_hours": 4}, 200)   # son propre nom
     assert kept["name"] == "Jamais reçu" and kept["names"] is None
     with psycopg.connect(URL, autocommit=True) as conn:
-        _source(conn, "est_autre_fn", FN, "estimate", 5, method="fixed_rate", params={"quantity_per_hour": 1}, name="Autre")
-    r = admin.put("/api/v1/sources/est_autre_fn", json={"name": "jamais reçu"})
+        _source(conn, "cpt_autre_fn", FN, "sensor", 5, name="Autre", sensor="installed")
+    r = admin.put("/api/v1/sources/cpt_autre_fn", json={"name": "jamais reçu"})
     assert r.status_code == 409 and r.json()["code"] == "name_taken"
-    assert sql("SELECT name FROM flow_source WHERE code = 'est_autre_fn'")[0]["name"] == "Autre"
+    assert sql("SELECT name FROM flow_source WHERE code = 'cpt_autre_fn'")[0]["name"] == "Autre"
+
+
+def test_two_sources_with_the_same_deduced_name_are_numbered(admin):
+    body = {"kind": "estimate", "method": "fixed_rate", "params": {"quantity_per_hour": 3.25}, "status": "planned"}
+    first, second = (call(admin, "POST", f"/flows/{FN}/sources", body, 201) for _ in range(2))
+    assert (first["name"], second["name"], second["names"]["en"]) == ("Débit fixe · 3,25 m³/h", "Débit fixe · 3,25 m³/h (2)", "Fixed rate · 3.25 m³/h (2)")
+    changed = call(admin, "PUT", f"/sources/{second['code']}", {"params": {"quantity_per_hour": 4}}, 200)      # le nom suit le réglage
+    assert changed["name"] == "Débit fixe · 4 m³/h"

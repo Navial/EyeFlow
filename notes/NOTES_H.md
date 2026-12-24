@@ -81,7 +81,7 @@ flows:
           params: { weekday: [0,0,0,0,0,0,1,3,4,4,4,4,3,4,4,4,3,1,0,0,0,0,0,0], weekend: [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0], total_per_day: 2400 } }
       - { code: rel_air_index, kind: manual, params: { distribute: flat } }
 ```
-Champs d'une source : `code` (obligatoire, unique dans toute l'usine ET différent des codes de capteurs de `sensor:`), `kind` (sensor|estimate|manual), `name` (texte ou {en,fr,it} comme les entités), `priority`,
+Champs d'une source : `code` (obligatoire, unique dans toute l'usine ET différent des codes de capteurs de `sensor:`), `kind` (sensor|estimate|manual), `name` (texte ou {en,fr,it} ; affiché pour un capteur seulement, les autres noms sont déduits : `source_names.py`), `priority`,
 `status` (défaut `active` ; un capteur `status: planned`/`installed`... : pour kind sensor, `status` du YAML est celui du MATÉRIEL (`sensor.status` : planned|installed|simulated|faulty|removed) ; la source est `active` si le matériel est
 `installed`/`simulated`, `planned` si `planned`, `faulty` si `faulty`, `retired` si `removed`), `valid_from`/`valid_to` (dates ISO, fuseau du site), `stale_after_hours` (défaut 3),
 capteur : `protocol` (obligatoire), `model`, `connection` ; estimation : `method` + `params` ; manuel : `params` facultatifs.

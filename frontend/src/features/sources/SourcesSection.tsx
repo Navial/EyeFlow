@@ -17,7 +17,7 @@ import { CATEGORICAL } from '../layers/palette'
 import { ConfirmDialog, ServerError } from './ConfirmDialog'
 import { DaysPanel } from './DaysPanel'
 import { ReadingsPanel } from './ReadingsPanel'
-import { KIND_KEY, METHOD_KEY, SourceDialog } from './SourceDialog'
+import { KIND_KEY, SourceDialog } from './SourceDialog'
 import { SourceStarter } from './SourceStarter'
 import { SourcesChart } from './SourcesChart'
 import {
@@ -230,9 +230,7 @@ function SourceItem({ source: s, color, unit, timezone, editable, isRef, share, 
   const name = sourceLabel(s)
   const retired = s.status === 'retired' || s.state === 'retired'
   const gap = fmtGap(s.stats.gap_pct)
-  const sub = s.kind === 'estimate' && s.method ? t(METHOD_KEY[s.method])
-    : s.kind === 'sensor' && s.sensor ? (s.sensor.model ?? '')
-    : ''
+  const sub = s.custom_name ? (s.sensor?.model ?? '') : ''     // sans nom saisi, le modèle est déjà dans le nom
   return (
     <li className={`src-item is-${s.state}${isRef ? ' is-ref' : ''}`} style={{ borderLeftColor: color }}>
       <div className="src-head">
